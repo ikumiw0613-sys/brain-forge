@@ -1,7 +1,9 @@
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
-from app.main import app
+from app.core.config import Settings
+from app.main import app, create_app
 
 
 def test_health():
@@ -26,3 +28,17 @@ def test_unlisted_origin():
         )
     assert response.status_code == 400
     assert "access-control-allow-origin" not in response.headers
+
+
+def test_custom_cors_origin_from_settings(monkeypatch):
+    monkeypatch.setenv("CORS_ALLOW_ORIGINS", "https://brain-forge.vercel.app/, http://localhost:5173")
+    custom_app = create_app()
+    with TestClient(custom_app) as client:
+        response = client.get("/api/v1/health", headers={"Origin": "https://brain-forge.vercel.app"})
+    assert response.headers["access-control-allow-origin"] == "https://brain-forge.vercel.app"
+
+
+@pytest.mark.parametrize("invalid_origin", ["*", "https://example.org/path", "ftp://example.org"])
+def test_invalid_cors_origin_rejected(invalid_origin):
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, cors_allow_origins=invalid_origin)

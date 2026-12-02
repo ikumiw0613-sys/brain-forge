@@ -117,7 +117,8 @@ if (!(Test-Path apps/api/.env.local)) { Copy-Item apps/api/.env.example apps/api
 | `apps/web/.env.local` | `VITE_API_BASE_URL` | 既定値は `http://localhost:8000`。API のオリジンを指定 |
 | 同上 | `VITE_SUPABASE_URL` | Supabase の Project URL |
 | 同上 | `VITE_SUPABASE_PUBLISHABLE_KEY` | ブラウザー用の公開キー（`sb_publishable_` で始まる値） |
-| `apps/api/.env.local` | `SUPABASE_URL` | Web と同じ Supabase Project URL |
+| `apps/api/.env.local` | `CORS_ALLOW_ORIGINS` | カンマ区切りの許可オリジン。既定値は `http://localhost:5173,http://127.0.0.1:5173` |
+| 同上 | `SUPABASE_URL` | Web と同じ Supabase Project URL |
 | 同上 | `SUPABASE_PUBLISHABLE_KEY` | Web と同じ公開キー。Supabase Auth にトークンの確認を依頼する際に使用 |
 | 同上 | `SUPABASE_DB_URL` | `brain_forge_api` ロール用の PostgreSQL 接続文字列 |
 
@@ -194,6 +195,22 @@ try {
 3. 上記の環境変数を設定して Web と API を再起動します。工場画面で ST-001 が始まり、同じブラウザーで再読み込みすると直前の挑戦を復元します。`GET /api/v1/me/progress` は本人のベストスキャン数とクリア回数を返します。
 
 PostgreSQL を使う統合テストは、マイグレーション適用済みのテスト DB を `BRAIN_FORGE_TEST_ADMIN_DSN` と `BRAIN_FORGE_TEST_API_DSN` で指定して `pnpm.cmd test:api` を実行します。テスト DB で後者は `brain_forge_api` ロールを使います。
+
+## Vercel での Web 公開
+
+リポジトリルートの `vercel.json` でモノレポのビルド・出力先（`apps/web/dist`）・トレーリングスラッシュ・Pyodide キャッシュおよびセキュリティヘッダーを定義しています。
+
+1. Vercel でこの Git リポジトリをインポートします。**Root Directory はリポジトリルート（未指定）のまま**にしてください（`apps/web` が `packages/contracts` とルートの `pnpm-lock.yaml` を参照するため）。
+2. Vercel プロジェクトの Environment Variables に必要な値を設定します。
+
+| 変数 | 必須条件 | 値・用途 |
+| --- | --- | --- |
+| `VITE_API_BASE_URL` | FastAPI 連携時 | デプロイした FastAPI の公開 URL（例：`https://api.example.com`、末尾スラッシュなし） |
+| `VITE_SUPABASE_URL` | ST-001 プレイ時 | Supabase の Project URL（工場マップ `/map/` のみなら未設定で可） |
+| `VITE_SUPABASE_PUBLISHABLE_KEY` | ST-001 プレイ時 | Supabase の公開キー（`sb_publishable_` で始まる値） |
+
+3. FastAPI サーバー側（Linux サーバー等）の環境変数 `CORS_ALLOW_ORIGINS` に Vercel の公開オリジン（例：`https://<your-project>.vercel.app`）をカンマ区切りで設定し、API を再起動します。
+4. 公開後は `/map/`（工場拠点マップ）や `/`（ST-001 検品ライン）にアクセスして動作と API 接続状況を確認してください。
 
 ## 品質チェック
 

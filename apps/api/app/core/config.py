@@ -1,11 +1,37 @@
 import re
+from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import AnyHttpUrl, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pathlib import Path
 
 API_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_CORS_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"
+
+
+def parse_cors_origins(raw: str) -> list[str]:
+    origins: list[str] = []
+    for item in raw.split(","):
+        origin = item.strip()
+        if not origin:
+            continue
+        parsed = urlsplit(origin)
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.netloc
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.path not in {"", "/"}
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ValueError(f"Invalid CORS origin: {origin!r}")
+        normalized = f"{parsed.scheme}://{parsed.netloc}"
+        if normalized not in origins:
+            origins.append(normalized)
+    return origins
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -18,6 +44,7 @@ class Settings(BaseSettings):
         hide_input_in_errors=True,
     )
 
+    cors_allow_origins: str = DEFAULT_CORS_ORIGINS
     supabase_url: AnyHttpUrl | None = None
     supabase_publishable_key: SecretStr | None = None
     supabase_db_url: SecretStr | None = None
@@ -33,6 +60,16 @@ class Settings(BaseSettings):
     judge0_request_timeout: float = Field(default=3, gt=0, le=30)
     judge0_max_poll_seconds: float = Field(default=15, gt=0, le=60)
     judge0_max_poll_attempts: int = Field(default=30, gt=0, le=120)
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return parse_cors_origins(self.cors_allow_origins)
+
+    @field_validator("cors_allow_origins")
+    @classmethod
+    def validate_cors_allow_origins(cls, raw: str) -> str:
+        parse_cors_origins(raw)
+        return raw
 
     @property
     def judge0_enabled(self) -> bool:

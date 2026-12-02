@@ -66,23 +66,27 @@ async def lifespan(app: FastAPI):
             app.state.judge0 = None
 
 
-app = FastAPI(title="Brain Forge API", lifespan=lifespan)
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
-    allow_methods=["GET", "POST"],
-    allow_headers=["Authorization"],
-)
+def create_app(cors_origins: list[str] | None = None) -> FastAPI:
+    origins = cors_origins if cors_origins is not None else Settings().cors_origin_list
+    application = FastAPI(title="Brain Forge API", lifespan=lifespan)
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins,
+        allow_methods=["GET", "POST"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
+
+    @application.exception_handler(psycopg.Error)
+    async def handle_database_error(_request: Request, error: psycopg.Error) -> JSONResponse:
+        logging.getLogger("uvicorn.error").warning("Game database request failed (%s).", type(error).__name__)
+        return JSONResponse(status_code=503, content={"detail": "database_unavailable"})
+
+    application.add_exception_handler(AttemptError, handle_attempt_error)
+    application.add_exception_handler(Judge0Error, handle_judge0_error)
+    application.include_router(health_router, prefix="/api/v1")
+    application.include_router(attempts_router, prefix="/api/v1")
+    application.include_router(judge0_router, prefix="/api/v1")
+    return application
 
 
-@app.exception_handler(psycopg.Error)
-async def handle_database_error(_request: Request, error: psycopg.Error) -> JSONResponse:
-    logging.getLogger("uvicorn.error").warning("Game database request failed (%s).", type(error).__name__)
-    return JSONResponse(status_code=503, content={"detail": "database_unavailable"})
-
-
-app.add_exception_handler(AttemptError, handle_attempt_error)
-app.add_exception_handler(Judge0Error, handle_judge0_error)
-app.include_router(health_router, prefix="/api/v1")
-app.include_router(attempts_router, prefix="/api/v1")
-app.include_router(judge0_router, prefix="/api/v1")
+app = create_app()
