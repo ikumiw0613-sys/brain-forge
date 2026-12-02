@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    name: Web (Lint, Typecheck, Test, Build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck and OpenAPI contract check
+        run: pnpm typecheck
+
+      - name: Unit and integration tests (Vitest)
+        run: pnpm test:web
+
+      - name: Production build
+        run: pnpm build
+
+  api:
+    name: API (OpenAPI Check, Test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync Python dependencies
+        run: uv sync --directory apps/api --locked
+
+      - name: Verify OpenAPI schema matches FastAPI
+        run: uv run --directory apps/api --locked python ../../packages/contracts/export_openapi.py --check
+
+      - name: Unit and API tests (pytest)
+        run: uv run --directory apps/api --locked pytest

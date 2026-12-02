@@ -236,7 +236,7 @@ API クライアントと型生成の詳細は [M4-2 ゲーム API クライア�
 | `apps/api/tests` | API の自動テスト |
 | `packages/contracts` | 将来 Web と API で共有するデータ契約 |
 | `supabase/migrations` | PostgreSQL テーブルと RLS の変更履歴を配置する予定 |
-| `docs` | [MVP設計書](docs/mvp-design.md)などの設計資料 |
+| `docs` | [プロダクト全体設計](docs/product-design.md)・[ロードマップ](docs/roadmap.md)・[アーキテクチャ・セキュリティ](docs/architecture-and-security.md)・[テスト・ハーネス](docs/testing-and-harness.md)・[MVP設計書](docs/mvp-design.md)（開発規範は [AGENTS.md](AGENTS.md)） |
 
 ## 今後の開発予定
 

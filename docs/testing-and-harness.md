@@ -1,0 +1,74 @@
+# Brain Forge — テスト戦略・品質ハーネス設計書
+
+| 項目 | 内容 |
+| --- | --- |
+| 文書ID | BF-TEST-001 |
+| バージョン | 1.0.0 |
+| 作成日 | 2026-12-02 |
+| 対象 | 型システム・自動テスト・CI 品質ハーネス |
+| 関連文書 | [product-design.md](product-design.md) / [roadmap.md](roadmap.md) / [architecture-and-security.md](architecture-and-security.md) / [AGENTS.md](../AGENTS.md) |
+
+## 1. 型システムと契約整合性
+
+| 領域 | ツール・設定 | 現状 | 規約 |
+| --- | --- | --- | --- |
+| フロントエンド静的型 | TypeScript 5.9 (`strict: true`, `noUnusedLocals`, `noUnusedParameters`, `verbatimModuleSyntax`) | **導入済み** | `tsc --noEmit` がエラー 0 で通ること |
+| `any` 型禁止 | ESLint 10 (`typescript-eslint` recommended: `@typescript-eslint/no-explicit-any` エラー、`--max-warnings=0`) | **導入済み** | 原則 `any` 禁止。やむを得ず扱う外部境界は `unknown` と型ガードで絞る |
+| バックエンド型・入力検証 | Python 3.13 型ヒント + Pydantic v2（`StrictStr`, `Field`, `ConfigDict` 等） | **導入済み** | 全エンドポイント・サービス境界で型ヒントと Pydantic 検証を使用 |
+| バックエンド静的型チェック | mypy または pyright | **未導入** | 第13回（12/18）を目安に導入し CI へ追加する（残存課題） |
+| Web / API 契約整合性 | `packages/contracts/export_openapi.py --check` + `openapi-typescript --check` | **導入済み** | API スキーマ変更時は `pnpm contracts:export` と `pnpm contracts:generate` を必ず同時コミットする |
+
+## 2. テストフレームワーク方針
+
+既存のテスト環境を尊重し、重複導入を避ける。
+
+| レイヤー | フレームワーク | 現状 | 実行コマンド |
+| --- | --- | --- | --- |
+| フロントエンド（単体・結合） | **Vitest** (`jsdom`) | **導入済み**（25ファイル・242テスト） | `pnpm test:web` |
+| バックエンド（単体・API・DB/RLS） | **pytest** (`TestClient`, `psycopg`, `httpx2.MockTransport`) | **導入済み**（7ファイル・165テスト） | `pnpm test:api` |
+| E2E（ブラウザー通し検証） | **Playwright** | **未導入**（第13〜14回で導入予定） | 導入後に `pnpm test:e2e` を定義 |
+
+## 3. 主なテスト対象と現状カバレッジ（2026-12-02 時点）
+
+| テスト対象 | 現状の検証場所 | 充足度 | 備考・今後の補強点 |
+| --- | --- | --- | --- |
+| アルゴリズムの実行結果 | `sortingCases.test.ts`, `runSortingCase.test.ts`, `test_attempts.py`, `test_judge0.py`, `test_sorting_benchmark.py` | **高** | 正解・不正解・型違反・順序違反・境界ケースをカバー |
+| 工場シミュレーション | `factory.test.ts`（20,000 Tick FIFO保存等）, `conveyor.test.ts`, `manufacturing/engine.test.ts`, `warehouse/engine.test.ts`, `robotMotion.test.ts`, `dispatchMotion.test.ts` | **高** | Tick 遷移、一時停止・速度変更、コンベア保存則をカバー |
+| 生産量・処理コスト・利益の計算 | `factoryGrowthBalance.test.ts`, `benchmarkEngine.test.ts`, `factoryProgress.test.ts`, `ManufacturingPrototype.test.tsx` | **高** | 注文ランク別収益、計量コスト（2 Tick / 10 pt）、拡張購入と残高計算をカバー |
+| API の正常系・異常系 | `test_health.py`, `test_attempts.py`, `test_judge0.py`, `gameApi.test.ts`, `sortingJudgeProxy.test.ts` | **高** | 冪等リトライ、競合(409)、検証エラー(422)、タイムアウト、CORS、プロキシ防御をカバー |
+| データ保存と復元 | `FactoryApp.test.tsx`, `GameLayout.test.tsx`, `windowLayout.test.ts`, `Workspace.test.tsx`, `test_postgres_attempts.py` | **中〜高** | `localStorage` の保存・破損データ復元・保存失敗時ロールバックをカバー。PostgreSQL テストは DB 環境変数設定時のみ実行 |
+| 利用者ごとのアクセス権限 | `test_auth.py`, `test_postgres_attempts.py`（他ユーザー挑戦遮断・RLS検証） | **中〜高** | ユニットモックは常時実行、実 PostgreSQL RLS テストは専用 DB 接続時のみ実行（CI での自動実行は未設定） |
+| Python コードの実行制限 | `test_judge0.py`, `test_sorting_benchmark.py`, `runSortingCase.test.ts`, `ManufacturingPrototype.test.tsx`, `sortingJudgeProxy.test.ts` | **中〜高** | タイムアウト・ソース長上限・同時実行制限・異常出力拒否を検証。本番用 Judge0 プロセス分離テストは未実装 |
+| 主要な利用者シナリオ（E2E） | コンポーネント結合テスト（`FactoryApp.test.tsx`, `GameLayout.test.tsx`, `CalibrationFlow.test.tsx`）のみ | **低（実ブラウザー未導入）** | **Playwright による実ブラウザー・実 Pyodide 通し E2E テストが未導入** |
+
+## 4. ローカル検証・CI ハーネス
+
+### 4.1 主要コマンド
+
+| コマンド | 検証内容 |
+| --- | --- |
+| `pnpm lint` | ESLint（警告 0 必須、`any` 禁止含む） |
+| `pnpm typecheck` | OpenAPI 生成型整合チェック (`contracts:check`) + TypeScript strict 型チェック |
+| `pnpm contracts:verify` | FastAPI ソースと `openapi.json` の一致検証 + `openapi.d.ts` の一致検証 |
+| `pnpm test:web` | Vitest（フロントエンド全テスト） |
+| `pnpm test:api` | pytest（バックエンド全テスト） |
+| `pnpm build` | TypeScript 型チェック + Vite 本番ビルド（Pyodide 同梱確認） |
+| `pnpm verify` | 上記すべてのローカル一括検証 |
+
+### 4.2 GitHub Actions CI（`.github/workflows/ci.yml`）
+
+Pull Request および `main` への Push 時に、以下の 2 ジョブを自動実行する：
+
+1. **`web` ジョブ**: Node 24 + pnpm 10 で依存インストール → `lint` → `typecheck` → `test:web` → `build`
+2. **`api` ジョブ**: Python 3.13 + uv で依存同期 → `export_openapi.py --check` → `pytest`
+
+## 5. 残存するハーネス課題
+
+1. **Vitest 高並列実行時のタイムアウト耐性**:
+   - Windows 環境等で 25 ワーカー同時起動すると jsdom 初期化の CPU 競合により `FactoryApp.test.tsx` / `WeightSearchPrototype.test.tsx` が 5,000ms の既定タイムアウトを超えるケースが確認されている（ワーカー数を絞ると全 242 テストが安定通過）。テストの検証条件を緩めずに実行安定性（ワーカー上限やセットアップ最適化）を改善する余地がある。
+2. **Playwright E2E テストの未導入**:
+   - 実ブラウザーでの Pyodide ロード・コード実行・工場稼働・リロード復元・ST-001 通信フローを通し検証する Playwright 環境を第13回で導入する。
+3. **Python 静的型チェック（mypy / pyright）の未導入**:
+   - バックエンドに型ヒントは記述されているが CI で強制されていないため、第13回で導入を検討する。
+4. **PostgreSQL / RLS 統合テストの CI 自動実行**:
+   - 現状 `test_postgres_attempts.py` は `BRAIN_FORGE_TEST_ADMIN_DSN` / `BRAIN_FORGE_TEST_API_DSN` が未設定だとスキップされる。CI で PostgreSQL サービスコンテナを立てて RLS テストを常時実行する拡張が望ましい。

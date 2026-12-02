@@ -3,10 +3,18 @@
 | 項目 | 内容 |
 |---|---|
 | 文書ID | BF-MVP-001 |
-| バージョン | 0.1.0（設計ドラフト） |
+| バージョン | 0.1.0（初期MVP設計書・現行実装との差分を末尾に記録） |
 | 作成日 | 2026-11-20 |
-| 対象 | Web学習ゲーム「Brain Forge」初期MVP |
-| ステータス | 実装前レビュー用。仕様案の数値・期間は検証により調整する |
+| 最終確認日 | 2026-12-02 |
+| 対象 | Web学習ゲーム「Brain Forge」初期MVP（ST-001） |
+| ステータス | 初期MVP（ST-001）の設計基準。プロダクト全体・ロードマップ・セキュリティ・ハーネスは関連設計書を参照 |
+
+> **関連設計書**
+> - プロダクト全体設計・未決定事項: [product-design.md](product-design.md)
+> - 開発計画・垂直スライスロードマップ: [roadmap.md](roadmap.md)
+> - アーキテクチャ・セキュリティ設計: [architecture-and-security.md](architecture-and-security.md)
+> - テスト・品質ハーネス設計: [testing-and-harness.md](testing-and-harness.md)
+> - APIクライアント契約: [game-api-client.md](game-api-client.md)
 
 ## 1. プロジェクト概要
 
@@ -305,3 +313,20 @@ brain-forge/
 - React Three Fiber: https://r3f.docs.pmnd.rs/getting-started/installation
 
 **設計原則**：MVPで最も重要なのは「実装量」ではなく、「プレイヤーが探索の無駄に自分で気づく体験」を再現できること。
+
+---
+
+## 付録：実装との差分・現状メモ（2026-12-02 確認）
+
+本文の初期MVP設計に対して、現行実装では以下の差分および先行実装が存在する（既存の設計判断を尊重しつつ事実関係を記録する）。
+
+1. **API パスおよびエンドポイントの差分**（[game-api-client.md](game-api-client.md) も参照）
+   - 挑戦取得・スキャンのパスパラメータ名は `{id}` ではなく `{attempt_id}` で実装されている。
+   - `GET /api/v1/stages/ST-001` は API 未実装であり、フロントエンドの静的定義（`apps/web/src/features/stages/st001.ts`）を参照している。
+2. **DB スキーマ（`private.stage_attempts`）の正規化**
+   - 8.1 章に記載の `lo` / `hi` / `scans_used` / `status` カラムはテーブルに持たず、`events`（JSONB）からサーバー側ロジック（`Attempt`）が都度導出する設計で実装されている（不整合を構造的に防止）。
+   - `qualities` は JSONB ではなく `smallint[]` 配列＋DB `CHECK` 制約で実装されている。
+3. **P1以降機能の先行実装と未完了のMVP検証**
+   - 2.2 章で P1 以降とされていた工場シミュレーション、Python コード実行（Pyodide Web Worker）、倉庫拡張・資源経済、性能比較（ベンチマーク・ソート試験）は `/map/` および `/prototypes/*/` で先行実装されている。
+   - 一方で、11 章の M5（5〜10人の利用者検証・プレイテスト）および FR-09（操作履歴再生）は未実施・未実装である。
+   - `/`（ST-001）の完了・戻り先導線は現在 `/prototypes/conveyor/` を向いており、`/map/` との統合導線は未確定である。
