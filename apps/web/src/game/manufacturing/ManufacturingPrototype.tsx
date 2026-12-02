@@ -24,9 +24,9 @@ export function ManufacturingPrototype({ runtime }: { runtime: FactoryRuntime })
         <span>Gameplay Prototype 04-B</span>
       </div></header>
       <section className="manufacturing-dashboard" aria-label="生産ダッシュボード">
-        <p>生産指標 · 直近{dashboardWindowTicks} Tick</p>
+        <p>生産指標 · 速度と稼働率は直近 {dashboardWindowTicks} Tick</p>
         <dl>
-          <div><dt>累計売上</dt><dd>{dashboard.revenue.toLocaleString('ja-JP')}<small> Cr</small></dd></div>
+          <div><dt>累計売上</dt><dd>{line.growth.revenue.toLocaleString('ja-JP')}<small> Cr</small></dd></div>
           <div><dt>生産速度</dt><dd>{dashboard.productionRate.toFixed(2)}<small> 個/100 Tick</small></dd></div>
           <div><dt>製造機械稼働率</dt><dd>{dashboard.utilization.toFixed(1)}<small> %</small></dd></div>
           <div><dt>部品待ち率</dt><dd>{dashboard.waitingRate.toFixed(1)}<small> %</small></dd></div>
@@ -78,12 +78,12 @@ export function ManufacturingPrototype({ runtime }: { runtime: FactoryRuntime })
             <div className="manufacturing-buttons">
               <button type="button" className="manufacturing-primary" onClick={line.toggle}>
                 {preparing ? '仕分けを中止' : sortingError ? '再試行' : state.running ? '一時停止' : started ? '再開' : '開始'}</button>
-              <button type="button" onClick={line.reset}>リセット</button>
+              <button type="button" onClick={line.reset} title="所持金と倉庫拡張は保持します">ラインをリセット</button>
             </div>
           </aside>
         </div>
         <section className="manufacturing-panel manufacturing-stats" aria-labelledby="stats-title">
-          <div className="manufacturing-panel-heading"><h2 id="stats-title">生産統計</h2></div>
+          <div className="manufacturing-panel-heading"><h2 id="stats-title">今回の生産統計</h2></div>
           <dl>
             <div><dt>経過時間</dt><dd>{state.tick}<small> Tick</small></dd></div>
             <div><dt>製造完了数</dt><dd>{state.completed}<small> 個</small></dd></div>

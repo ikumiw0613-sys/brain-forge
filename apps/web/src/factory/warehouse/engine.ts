@@ -96,8 +96,8 @@ function beginOrder(weights: readonly number[], sample: number, previous?: Order
   }
 }
 
-export function advanceWeightSearchOrder(state: State, sample: number): State {
-  return { ...state, ...beginOrder(state.weights, sample, state.order) }
+export function advanceWeightSearchOrder(state: State, sample: number, sortedWeights = state.weights): State {
+  return { ...state, weights: sortedWeights, ...beginOrder(sortedWeights, sample, state.order) }
 }
 
 export function createWeightSearch(weights: readonly number[], sample: number, options?: { allowDuplicates?: boolean }): State {

@@ -23,7 +23,7 @@ export function createBenchmark(
   distribution: BenchmarkDistribution = defaultBenchmarkDistribution,
 ): PythonSupply {
   const weights = generateBenchmarkWeights(seed, warehouseSize, distribution)
-  const state = createPythonSupply(16, seed, weights)
+  const state = createPythonSupply(16, seed, weights, productRevenue)
   return { ...state, line: { ...state.line, running: true } }
 }
 
@@ -50,9 +50,8 @@ export function produceBenchmarkPart(state: PythonSupply, index: number, ticks: 
 }
 
 export function getBenchmarkResult(state: PythonSupply) {
-  const { tick: ticks, completed } = state.line
+  const { tick: ticks, completed, revenue } = state.line
   const power = state.search.totalPower
-  const revenue = completed * productRevenue
   return { ticks, completed, revenue, power, measurements: power / powerPerWeigh,
     revenueRate: ticks === 0 ? 0 : revenue * 100 / ticks }
 }

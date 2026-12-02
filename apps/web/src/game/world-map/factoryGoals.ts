@@ -1,0 +1,76 @@
+import { useEffect, useState } from 'react'
+
+type SearchReceipt = {
+  orderId: string
+  measurements: number
+  linearMeasurements: number
+  program: string
+}
+
+export type FactoryGoalProgress = {
+  first: SearchReceipt | null
+  reviewed: boolean
+  revised: SearchReceipt | null
+}
+
+const emptyProgress: FactoryGoalProgress = { first: null, reviewed: false, revised: null }
+
+export function useFactoryGoals({ started, orderId, measurements, linearMeasurements, program }: {
+  started: boolean
+  orderId?: string
+  measurements: number
+  linearMeasurements: number
+  program: string
+}) {
+  const [progress, setProgress] = useState(emptyProgress)
+
+  useEffect(() => {
+    if (!started) {
+      setProgress(emptyProgress)
+    } else if (orderId) {
+      setProgress(current => {
+        const receipt = { orderId, measurements, linearMeasurements, program }
+        if (!current.first) return { ...current, first: receipt }
+        if (current.first.orderId === orderId || current.first.program === program) return current
+        return current.revised?.orderId === orderId ? current : { ...current, revised: receipt }
+      })
+    }
+  }, [started, orderId, measurements, linearMeasurements, program])
+
+  function review() {
+    setProgress(current => current.first && !current.reviewed ? { ...current, reviewed: true } : current)
+  }
+
+  return { ...progress, review }
+}
+
+type GoalContext = {
+  started: boolean
+  completed: number
+  progress: FactoryGoalProgress
+  paused: boolean
+  changedProgram: boolean
+}
+
+type Goal = {
+  title: string
+  achieved: (context: GoalContext) => boolean
+  hint: (context: GoalContext) => string
+  action?: 'review' | 'warehouse'
+}
+
+export const factoryGoals: readonly Goal[] = [
+  { title: '工場を起動する', achieved: ({ started }) => started,
+    hint: () => '「起動」で部品の初期仕分けを始めましょう。' },
+  { title: '初回の生産と部品出荷を確認する',
+    achieved: ({ completed, progress }) => completed > 0 && progress.first !== null,
+    hint: ({ paused }) => paused ? '工場を再開し、部品の到着と製造完了を待ちましょう。' : '部品が製造工場に届き、最初の製品が完成するまで待ちましょう。' },
+  { title: '倉庫探索の計量回数を確認する', achieved: ({ progress }) => progress.reviewed,
+    hint: ({ progress }) => `${progress.first?.orderId} の探索は ${progress.first?.measurements} 回の計量で部品を出荷しました。`, action: 'review' },
+  { title: 'Python で探索を見直す', achieved: ({ progress, changedProgram }) => progress.revised !== null || changedProgram,
+    hint: () => '部品倉庫で warehouse.py を編集し、「適用」を押しましょう。', action: 'warehouse' },
+  { title: '変更後の計量回数を比べる', achieved: ({ progress }) => progress.revised !== null,
+    hint: ({ paused }) => paused
+      ? '工場を再開しましょう。適用したコードは次の注文から使われます。'
+      : '次の注文から新しいコードで探索します。部品が出荷されると、計量回数を比較できます。' },
+]

@@ -19,7 +19,7 @@ export type SiteLayout = Readonly<{
 
 export const wideSite: SiteLayout = {
   width: 1090, height: 600, scale: 1,
-  positions: { warehouse: [153, 136], factory: [475, 152], shipping: [797, 168], analysis: [469, 396], sorting: [161, 390], logistics: [801, 401] },
+  positions: { warehouse: [153, 136], factory: [475, 152], shipping: [797, 168], analysis: [469, 406], sorting: [161, 390], logistics: [801, 401] },
   connections: [
     { from: ['warehouse', 'east'], to: ['factory', 'west'], via: [[291, 260], [352, 195]], kind: 'main' },
     { from: ['factory', 'east'], to: ['shipping', 'west'], via: [[616, 278], [678, 211]], kind: 'main' },
@@ -31,13 +31,13 @@ export const wideSite: SiteLayout = {
 
 export const narrowSite: SiteLayout = {
   width: 370, height: 1020, scale: .61,
-  positions: { warehouse: [119, 104], factory: [119, 288], shipping: [119, 472], analysis: [119, 686], sorting: [76, 879], logistics: [249, 879] },
+  positions: { warehouse: [119, 104], factory: [119, 332], shipping: [119, 516], analysis: [119, 686], sorting: [76, 879], logistics: [249, 879] },
   connections: [
-    { from: ['warehouse', 'east'], to: ['factory', 'east'], via: [[258, 196], [258, 327]], kind: 'main' },
-    { from: ['factory', 'west'], to: ['shipping', 'west'], via: [[29, 333], [29, 492]], kind: 'main' },
-    { from: ['factory', 'east'], to: ['analysis', 'east'], via: [[281, 384], [269, 715]], kind: 'analysis' },
+    { from: ['warehouse', 'east'], to: ['factory', 'east'], via: [[258, 196], [258, 371]], kind: 'main' },
+    { from: ['factory', 'west'], to: ['shipping', 'west'], via: [[29, 377], [29, 536]], kind: 'main' },
+    { from: ['factory', 'east'], to: ['analysis', 'east'], via: [[281, 428], [269, 715]], kind: 'analysis' },
     { from: ['sorting', 'west'], to: ['warehouse', 'west'], via: [[16, 831], [16, 172]], kind: 'sorting' },
-    { from: ['shipping', 'east'], to: ['logistics', 'east'], via: [[346, 566], [346, 892]], kind: 'future' },
+    { from: ['shipping', 'east'], to: ['logistics', 'east'], via: [[346, 610], [346, 892]], kind: 'future' },
   ],
 }
 

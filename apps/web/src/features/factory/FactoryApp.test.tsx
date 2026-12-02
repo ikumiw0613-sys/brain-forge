@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { initialPythonCode } from '../../factory/warehouse/initialPythonCode'
+import { factoryProgressKey } from '../../factory/runtime/useFactoryProgress'
 import { defaultSupplySeed, generateSupplyWeights } from '../manufacturing/pythonSupply'
 import type { SortingCommand, SortingEvent } from '../sorting/sortingProtocol'
 import { benchmarkDistributions, sortingBenchmarkPath } from '../sorting/sortingBenchmarkProtocol'
@@ -273,15 +274,13 @@ it('allows both editors to be used when localStorage access throws', async () =>
   expect(editor('sorting').state.doc.toString()).toBe('# sorting without storage')
 })
 
-it('prepares the selected capacity from a single startup snapshot and keeps the factory across screens and pauses', async () => {
+it('prepares the starting inventory from a single startup snapshot and keeps the factory across screens and pauses', async () => {
   vi.useFakeTimers()
   await act(async () => root.render(<FactoryApp />))
   await click('[data-facility="warehouse"] a')
-  const size = container.querySelector<HTMLSelectElement>('.factory-warehouse select')!
-  await act(async () => {
-    size.value = '64'
-    size.dispatchEvent(new Event('change', { bubbles: true }))
-  })
+  expect(container.querySelector('.factory-growth-metrics')?.textContent).toContain('倉庫容量16 部品')
+  expect(container.querySelector('.factory-growth-offer')?.textContent).toContain('あと 1,000 Cr 必要')
+  expect(container.querySelector<HTMLButtonElement>('.factory-growth-offer button')?.disabled).toBe(true)
   expect(container.querySelector('#manufacturing-warehouse + span')?.textContent).toBe('注文待ち')
   await click('.factory-warehouse a[href="/map/"]')
   await click('[data-facility="sorting"] a')
@@ -300,7 +299,7 @@ it('prepares the selected capacity from a single startup snapshot and keeps the 
   expect(SortingWorker.instances).toHaveLength(1)
   const preparation = SortingWorker.instances[0]
   const [command] = preparation.postMessage.mock.calls[0]
-  const expected = generateSupplyWeights(defaultSupplySeed, 64)
+  const expected = generateSupplyWeights(defaultSupplySeed, 16)
   expect(command).toEqual({ code: sortCode, input: expect.any(Array), sampleCount: 1 })
   expect(command.input).not.toEqual(expected)
   expect([...command.input].sort((a, b) => a - b)).toEqual(expected)
@@ -326,7 +325,7 @@ it('prepares the selected capacity from a single startup snapshot and keeps the 
   expect(container.querySelector('.map-preparation-status')?.textContent).toContain('準備完了')
   expect(tick()).toBe('0 Tick')
   expect(container.querySelector('.map-process')?.textContent).toContain('ORD-001')
-  expect(SortingWorker.instances[2].postMessage.mock.calls[0][0]).toMatchObject({ type: 'run', n: 64, code: initialPythonCode })
+  expect(SortingWorker.instances[2].postMessage.mock.calls[0][0]).toMatchObject({ type: 'run', n: 16, code: initialPythonCode })
   await click('.map-run-control')
   expect(state()).toBe('一時停止中')
   await click('[data-facility="sorting"] a')
@@ -388,6 +387,89 @@ it('cancels startup, rejects corrupt weights and retries with the edited sorting
   expect(state()).toBe('稼働中')
   expect(container.querySelector('.map-sorting-error')).toBeNull()
   expect(SortingWorker.instances).toHaveLength(4)
+})
+
+it('restores a paid pending expansion on reload and resets progress separately from drafts and layout', async () => {
+  const layoutKey = 'brain-forge:workspace-layout'
+  const clickButton = (name: string) => act(async () =>
+    Array.from(container.querySelectorAll('button')).find(button => button.textContent === name)!.click())
+  const saved = () => JSON.parse(localStorage.getItem(factoryProgressKey)!)
+  const metrics = () => container.querySelector('.factory-growth-metrics')?.textContent
+  localStorage.setItem(factoryProgressKey, JSON.stringify({
+    revenue: 1_200, shipped: 12, run: 7, creditedInRun: 12, expansions: [],
+  }))
+  await act(async () => root.render(<FactoryApp />))
+  await click('[data-facility="warehouse"] a')
+  await clickButton('購入を確認')
+  await clickButton('キャンセル')
+  expect(saved().expansions).toEqual([])
+  await clickButton('購入を確認')
+  await clickButton('購入する')
+  expect(saved().expansions).toEqual([{ capacity: 64, price: 1_000, applied: false }])
+
+  await remount()
+  expect(metrics()).toContain('所持金200 Cr倉庫容量16 部品')
+  expect(metrics()).toContain('累計売上1,200 Cr累計投資額1,000 Cr')
+  expect(container.querySelector('.factory-growth-status')?.textContent).toContain('次に工場を起動')
+  expect(SortingWorker.instances).toHaveLength(0)
+  await click('.factory-warehouse a[href="/map/"]')
+  await click('.map-run-control')
+  const sort = SortingWorker.instances[0]
+  const input = sort.postMessage.mock.calls[0][0].input
+  expect(input).toHaveLength(64)
+  await act(async () => {
+    sort.emit({ type: 'ready' })
+    sort.emit({ type: 'finished', samples: [{ ms: .5, output: [...input].sort((a, b) => a - b) }] })
+  })
+  expect(SortingWorker.instances[1].postMessage.mock.calls[0][0]).toMatchObject({ type: 'run', n: 64 })
+  expect(saved()).toMatchObject({
+    revenue: 1_200, shipped: 12, run: 8, creditedInRun: 0, expansions: [{ capacity: 64, price: 1_000, applied: true }],
+  })
+  const beforeLayoutReset = saved()
+  await clickButton('配置を初期化')
+  expect(saved()).toEqual(beforeLayoutReset)
+  await click('[data-facility="warehouse"] a')
+  expect(metrics()).toContain('所持金200 Cr倉庫容量64 部品')
+  expect(container.querySelector('.factory-growth-status')?.textContent).toContain('拡張完了')
+  await remount()
+  expect(metrics()).toContain('所持金200 Cr倉庫容量64 部品')
+
+  const preferences = {
+    [warehouseKey]: JSON.stringify({ version: 1, facilityId: 'warehouse', code: '# saved warehouse' }),
+    [sortingKey]: JSON.stringify({ version: 1, facilityId: 'sorting', code: '# saved sorting' }),
+    [layoutKey]: 'saved layout',
+  }
+  for (const [key, value] of Object.entries(preferences)) localStorage.setItem(key, value)
+  await clickButton('工場進行を初期化')
+  expect(saved().revenue).toBe(1_200)
+  await clickButton('進行を初期化する')
+  expect(saved()).toMatchObject({ revenue: 0, shipped: 0, run: 9, creditedInRun: 0, expansions: [] })
+  expect(metrics()).toContain('所持金0 Cr倉庫容量16 部品')
+  for (const [key, value] of Object.entries(preferences)) expect(localStorage.getItem(key)).toBe(value)
+  await remount()
+  expect(metrics()).toContain('所持金0 Cr倉庫容量16 部品')
+}, 15_000)
+
+it('keeps the purchase uncharged if browser storage rejects the transaction', async () => {
+  localStorage.setItem(factoryProgressKey, JSON.stringify({
+    revenue: 1_000, shipped: 10, run: 1, creditedInRun: 10, expansions: [],
+  }))
+  window.history.replaceState(null, '', '/map/?view=warehouse')
+  await act(async () => root.render(<FactoryApp />))
+  await click('.factory-growth-offer button')
+  const setItem = Storage.prototype.setItem
+  const fail = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+    if (key === factoryProgressKey) throw new Error('Storage is full')
+    setItem.call(this, key, value)
+  })
+  await click('.factory-growth-confirm button')
+  expect(container.querySelector('.factory-growth-error')?.textContent).toContain('保存できません')
+  expect(container.querySelector('.factory-growth-metrics')?.textContent).toContain('所持金1,000 Cr')
+  expect(JSON.parse(localStorage.getItem(factoryProgressKey)!).expansions).toEqual([])
+  fail.mockRestore()
+  await click('.factory-growth-confirm button')
+  expect(container.querySelector('.factory-growth-metrics')?.textContent).toContain('所持金0 Cr')
+  expect(container.querySelector('.factory-growth-error')).toBeNull()
 })
 
 it('shares the warehouse draft and runs the sorting draft independently of window actions and the factory', async () => {

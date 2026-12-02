@@ -33,7 +33,7 @@ it('renders the production and support facilities and exposes only available one
       '部品倉庫', '製造工場', '出荷センター', '分析室', '仕分け施設', '物流センター',
     ])
     expect(facilities.map(item => item.querySelector('.map-facility-status')?.textContent?.slice(2))).toEqual([
-      '利用可能', '利用可能', '準備中', '利用可能', '利用可能', '未解放',
+      '注文受信', '部品待ち', '準備中', '待機中', '仕分け待ち', '未解放',
     ])
     expect(facilities.every(item => item.querySelector('.map-building'))).toBe(true)
     expect(container.querySelectorAll('svg.map-site')).toHaveLength(1)
@@ -94,19 +94,19 @@ it('limits the event window and displays confirmed measurements, receipts and Py
   }
 })
 
-it('uses live activity and mounts cargo once per new dispatch without replaying dispatches from before entry', async () => {
+it('shows the accepted handoff only until production starts and retains the phase while paused', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const container = document.createElement('div')
   document.body.append(container)
   const root = createRoot(container)
-  const previous = { orderId: 'ORD-001', index: 4, weight: 20 }
   const next = { orderId: 'ORD-002', index: 0, weight: 10 }
   const render = (activity: ComponentProps<typeof WorldMap>) => act(async () => root.render(<WorldMap {...activity} />))
   const cargo = () => container.querySelector('.map-cargo')
   try {
-    await render({ delivery: previous, machineStatus: 'WAITING', measurementIndex: 0, running: true })
+    await render({ order: { id: next.orderId, requiredWeight: 10 }, machineStatus: 'WAITING',
+      measurement: { index: 0, elapsedTicks: 0 }, running: true })
     expect(container.querySelector('[data-activity="weighing"]')).not.toBeNull()
-    expect(container.querySelector('[data-weighing] a')?.getAttribute('aria-label')).toContain('棚 0 · 計量中')
+    expect(container.querySelector('[data-weighing] a')?.getAttribute('aria-label')).toContain('棚 0 · 0/2 Tick')
     expect(container.querySelector('[data-activity="producing"]')).toBeNull()
     expect(cargo()).toBeNull()
     await render({ delivery: next, machineStatus: 'RECEIVED', running: true })
@@ -116,24 +116,51 @@ it('uses live activity and mounts cargo once per new dispatch without replaying 
     const first = cargo()
     expect(first?.getAttribute('data-delivery')).toBe('ORD-002')
     expect(first?.parentElement?.getAttribute('data-to')).toBe('factory')
+    await render({ delivery: next, machineStatus: 'RECEIVED', running: false })
+    expect(cargo()).toBe(first)
     await render({ delivery: next, machineStatus: 'PROCESSING', progress: 6, running: true })
     expect(container.querySelector('[data-activity="producing"]')).not.toBeNull()
     expect(container.querySelector('.map-progress')?.getAttribute('data-progress')).toBe('6')
-    expect(container.querySelector('[data-facility="factory"] a')?.getAttribute('aria-label')).toContain('製造中 · 6/20')
-    expect(cargo()).toBe(first)
+    expect(container.querySelector('[data-facility="factory"] a')?.getAttribute('aria-label')).toContain('製造中、30% · 6/20 Tick')
+    expect(cargo()).toBeNull()
     await render({ delivery: next, machineStatus: 'PROCESSING', progress: 6, running: false })
-    expect(container.querySelector('[data-activity]')).toBeNull()
-    expect(cargo()).toBe(first)
+    expect(container.querySelector('[data-activity="producing"]')).not.toBeNull()
+    expect(container.querySelector('[data-facility="factory"]')?.getAttribute('data-state')).toBe('paused')
     await render({ delivery: next, machineStatus: 'COMPLETED', progress: 20, running: true })
     expect(container.querySelector('[data-activity]')).toBeNull()
     await act(async () => root.render(null))
     await render({ delivery: next, machineStatus: 'WAITING', running: true })
     expect(cargo()).toBeNull()
-    await render({ delivery: { orderId: 'ORD-003', index: 7, weight: 34 }, machineStatus: 'RECEIVED', running: true })
-    expect(cargo()?.getAttribute('data-delivery')).toBe('ORD-003')
+    expect(container.querySelector('[data-to="shipping"][data-handoff]')).toBeNull()
   } finally {
     await act(async () => root.unmount())
     container.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('shows only a positive revenue increment from a matching recent shipment receipt', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const gain = () => container.querySelector('.map-shipment-gain')?.textContent
+  const render = (shipment?: ComponentProps<typeof WorldMap>['shipment'], elapsedTicks = 20) => act(async () =>
+    root.render(<WorldMap machineStatus="COMPLETED" progress={20} completed={2} revenue={225}
+      elapsedTicks={elapsedTicks} shipment={shipment} />))
+  try {
+    await render()
+    expect(gain()).toBeUndefined()
+    await render({ tick: 20, shipped: 2, orderId: 'ORD-002', revenueDelta: 0 })
+    expect(gain()).toBeUndefined()
+    await render({ tick: 20, shipped: 1, orderId: 'ORD-001', revenueDelta: 125 })
+    expect(gain()).toBeUndefined()
+    await render({ tick: 20, shipped: 2, orderId: 'ORD-002', revenueDelta: 125 })
+    expect(gain()).toBe('+125 Cr')
+    expect(container.querySelector('.map-facility-shipment')?.textContent).toContain('出荷済み 2 個')
+    await render({ tick: 20, shipped: 2, orderId: 'ORD-002', revenueDelta: 125 }, 24)
+    expect(gain()).toBeUndefined()
+  } finally {
+    await act(async () => root.unmount())
     vi.unstubAllGlobals()
   }
 })

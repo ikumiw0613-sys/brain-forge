@@ -37,8 +37,19 @@ describe('manufacturing fixed tick simulation', () => {
   })
 
   it.each([[100, 5, 500], [200, 6, 300]])('normalizes confirmed sales over %i elapsed ticks', (tick, completed, revenueRate) => {
-    const state = { ...createManufacturingState(), tick, completed }
+    const state = { ...createManufacturingState(), tick, completed, revenue: completed * 100 }
     expect(getManufacturingDashboard(state)).toMatchObject({ revenue: completed * 100, revenueRate, windowTicks: tick })
+  })
+
+  it('sums mixed shipment rewards and expires each actual amount from the rolling window', () => {
+    let state = { ...createManufacturingState(), running: true }
+    for (const reward of [100, 180, 300]) {
+      state = tickManufacturing({ ...state, status: 'PROCESSING', progress: 19 }, false, reward)
+    }
+    expect(getManufacturingDashboard(state)).toMatchObject({ revenue: 580, revenueRate: 58_000 / 3 })
+    state = { ...state, status: 'WAITING' }
+    for (let i = 0; i < 498; i++) state = tickManufacturing(state, false)
+    expect(getManufacturingDashboard(state)).toMatchObject({ revenue: 580, revenueRate: 96, windowTicks: 500 })
   })
 
   it('starts paused and leaves paused state unchanged', () => {

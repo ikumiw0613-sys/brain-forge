@@ -1,3 +1,5 @@
+import { memo } from 'react'
+import { warehouseExpansions } from '../../factory/runtime/factoryProgress'
 import { projectedPoints, projectedTranslate } from '../../renderers/conveyorProjection'
 
 type Box = readonly [x: number, y: number, width: number, depth: number, height: number, base?: number]
@@ -87,10 +89,12 @@ const structures = {
 
 export type FacilityKind = keyof typeof structures
 
-export function FacilityBuilding({ kind, lamp }: { kind: FacilityKind; lamp?: 'weighing' | 'producing' }) {
+const factoryPipe = projectedPoints([1.76, .65, 47], [1.93, .65, 47], [1.93, .65, 19], [1.93, 1.27, 19], [1.93, 1.27, 5])
+
+const Building = memo(function Building({ kind, warehouseCapacity }: { kind: FacilityKind; warehouseCapacity?: number }) {
   const { boxes, doors } = structures[kind]
   return (
-    <g className="map-building" aria-hidden="true">
+    <g className="map-building" aria-hidden="true" data-warehouse-capacity={warehouseCapacity}>
       <Structure box={[0, 0, 2.05, 2.02, 9, -9]} />
       <polygon className="map-platform-edge" points={projectedPoints([.06, .07, 1], [1.99, .07, 1], [1.99, 1.95, 1], [.06, 1.95, 1])} />
       <g className="map-buildings">
@@ -101,11 +105,13 @@ export function FacilityBuilding({ kind, lamp }: { kind: FacilityKind; lamp?: 'w
           </g>
         ))}
       </g>
-      {kind === 'factory' && <polyline className="map-factory-pipe" points={projectedPoints(
-        [1.76, .65, 47], [1.93, .65, 47], [1.93, .65, 19], [1.93, 1.27, 19], [1.93, 1.27, 5],
-      )} />}
+      {kind === 'factory' && <polyline className="map-factory-pipe" points={factoryPipe} />}
       {doors.map(([x, y]) => <LoadingDoor key={x} x={x} y={y} wide={kind === 'warehouse' || kind === 'shipping'} />)}
       {kind === 'warehouse' && <><PalletStack x={.25} y={1.57} /><PalletStack x={.62} y={1.68} /></>}
+      {warehouseCapacity && warehouseCapacity >= warehouseExpansions[0].capacity ? <g className="map-warehouse-extension">
+        <Structure box={[.63, .96, .32, .28, 9, 63]} />
+        {warehouseCapacity >= warehouseExpansions[1].capacity && <Structure box={[1.08, .96, .33, .28, 12, 63]} />}
+      </g> : null}
       {kind === 'shipping' && <>
         <polyline className="map-dock-paint" points={projectedPoints([.35, 1.39, 9], [.35, 1.79, 9], [1.53, 1.79, 9])} />
         <PalletStack x={.53} y={1.60} /><LoadingTruck />
@@ -118,10 +124,40 @@ export function FacilityBuilding({ kind, lamp }: { kind: FacilityKind; lamp?: 'w
           points={projectedPoints([x - .06, 1.42, 31], [x + .06, 1.42, 31], [x + .06, 1.42, 37], [x - .06, 1.42, 37])} />
       ))}
       <path className="map-route-mark" d={`M${projectedPoints([.21, 1.86])}L${projectedPoints([1.77, 1.86])}`} />
-      {lamp && <g transform={projectedTranslate(lamp === 'weighing' ? [1.7, .42, 63] : [1.55, .68, 50])}>
-        <circle className="map-activity-lamp" data-activity={lamp} r="8" />
-        <circle className="map-activity-core" r="3.5" />
-      </g>}
     </g>
+  )
+})
+
+export function FacilityBuilding({ kind, weighingTick, productionTick, shipped, warehouseCapacity }: {
+  kind: FacilityKind
+  weighingTick?: number
+  productionTick?: number
+  shipped: boolean
+  warehouseCapacity?: number
+}) {
+  return (
+    <>
+      <Building kind={kind} warehouseCapacity={warehouseCapacity} />
+      <g className="map-building-signals" aria-hidden="true">
+        {weighingTick !== undefined && <g data-activity="weighing" transform={projectedTranslate([1.7, .42, 63])}>
+          <path className="map-scale-frame" d="M-36 6V-14h23V6m-25 0h27" />
+          <path className="map-scale-head map-tick-motion" d="M-31-8h13m-6.5 0v-6"
+            transform={`translate(0 ${weighingTick * 5})`} />
+          <circle className="map-activity-lamp" r="8" />
+          <circle className="map-activity-core" r="3.5" />
+        </g>}
+        {productionTick !== undefined && <g data-activity="producing">
+          <polyline className="map-pipe-flow map-tick-motion" points={factoryPipe} strokeDashoffset={-productionTick * 5} />
+          <g transform={projectedTranslate([1.55, .68, 50])}>
+            <circle className="map-activity-lamp" r="8" />
+            <circle className="map-activity-core" r="3.5" />
+          </g>
+        </g>}
+        {shipped && <g className="map-outbound-mark" data-activity="shipping" transform={projectedTranslate([1.79, 1.75, 19])}>
+          <circle r="10" />
+          <path d="M-5 0l3 3 7-7" />
+        </g>}
+      </g>
+    </>
   )
 }

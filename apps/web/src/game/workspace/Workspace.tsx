@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { KeyboardEvent, PointerEvent, ReactNode } from 'react'
 import { fitWindow, resizeWindow, windowIds, windowRect, workspaceWindows } from './windowLayout'
 import type { Bounds, ResizeDirection, WindowId, WindowRect, WorkspaceLayout, WorkspaceScope } from './windowLayout'
@@ -13,17 +13,21 @@ const subscribeToDesktop = (update: () => void) => {
 const isDesktop = () => window.matchMedia?.(desktopQuery).matches ?? true
 const frameId = (id: WindowId) => `workspace-${id}`
 
-export function Workspace({ layout: { windows, dispatch, tabs, setTabs, resetLayout, resetVersion }, panels, titleActions, defaultTab = 'python', scope = 'map' }: {
+export function Workspace({ layout: { windows, dispatch, tabs, setTabs, resetLayout, resetVersion }, panels, titleActions, defaultTab = 'python', scope = 'map', startMinimized = false }: {
   layout: WorkspaceLayout
   panels: Partial<Record<WindowId, ReactNode>>
   titleActions?: Partial<Record<WindowId, ReactNode>>
   defaultTab?: WindowId
   scope?: WorkspaceScope
+  startMinimized?: boolean
 }) {
   const ids = windowIds.filter(id => id in panels)
   const selectedTab = tabs[scope]
   const activeTab = selectedTab === undefined ? defaultTab : selectedTab
   const desktop = useSyncExternalStore(subscribeToDesktop, isDesktop)
+  const [minimized, setMinimized] = useState(startMinimized)
+  const toolsHidden = desktop && minimized
+  const surfaceId = useId()
   const surface = useRef<HTMLDivElement>(null)
   const toolbar = useRef<HTMLDivElement>(null)
   const [bounds, setBounds] = useState<Bounds>({ width: 0, height: 0 })
@@ -47,21 +51,30 @@ export function Workspace({ layout: { windows, dispatch, tabs, setTabs, resetLay
     const observer = new ResizeObserver(measure)
     observer.observe(layer)
     return () => observer.disconnect()
-  }, [desktop])
+  }, [desktop, toolsHidden])
 
   return (
     <section className="workspace-windows" data-desktop={desktop} aria-label="工場の操作ウィンドウ">
       <div ref={toolbar} className="workspace-toolbar" role="group" aria-label="ウィンドウを表示">
         {ids.map(id => (
           <button key={id} data-window-button={id} type="button" aria-controls={frameId(id)}
-            aria-expanded={desktop ? windows[id].isOpen : activeTab === id}
-            onClick={() => desktop ? dispatch({ type: 'open', id }) : selectTab(activeTab === id ? null : id)}>
+            aria-expanded={desktop ? !toolsHidden && windows[id].isOpen : activeTab === id}
+            onClick={() => {
+              if (desktop) {
+                setMinimized(false)
+                dispatch({ type: 'open', id })
+              } else selectTab(activeTab === id ? null : id)
+            }}>
             {workspaceWindows[id]}
           </button>
         ))}
         {desktop && <button type="button" onClick={resetLayout}>配置を初期化</button>}
+        {desktop && startMinimized && <button type="button" className="workspace-visibility" aria-expanded={!toolsHidden}
+          aria-controls={surfaceId} onClick={() => setMinimized(hidden => !hidden)}>
+          {toolsHidden ? '作業ウィンドウを表示' : '作業ウィンドウを隠す'}
+        </button>}
       </div>
-      <div className="workspace-surface" ref={surface}>
+      <div className="workspace-surface" ref={surface} id={surfaceId} hidden={toolsHidden}>
         {ids.map(id => {
           const item = windows[id]
           const rect = windowRect(id, item, bounds, ids.length === windowIds.length)

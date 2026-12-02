@@ -1,8 +1,10 @@
 import { useRef, useState } from 'react'
 import { ManufacturingCodePanel } from './ManufacturingCodePanel'
 import { StackedWarehouse } from '../../features/weight-search/StackedWarehouse'
-import { getWeightSearchView, warehouseSizes } from '../../factory/warehouse/engine'
+import { getWeightSearchView } from '../../factory/warehouse/engine'
 import type { FactoryRuntime } from '../../factory/runtime/useFactoryRuntime'
+import { WarehouseGrowth } from './WarehouseGrowth'
+import { FactoryOrderStatus } from './FactoryOrderStatus'
 
 export function FactoryWarehouse({ runtime }: { runtime: FactoryRuntime }) {
   const { line, instant, setInstant, draft, setDraft } = runtime
@@ -22,7 +24,11 @@ export function FactoryWarehouse({ runtime }: { runtime: FactoryRuntime }) {
       </div></header>
       <div className="manufacturing-workspace">
         <main className="manufacturing-main">
-          <div className="manufacturing-title"><div><p>部品供給</p><h1>部品倉庫</h1></div></div>
+          <div className="manufacturing-title warehouse-title">
+            <div><p>部品供給</p><h1>部品倉庫</h1></div>
+            <FactoryOrderStatus {...line} showShipment />
+          </div>
+          <WarehouseGrowth {...line} allowReset />
           <div className="manufacturing-layout">
             <section className="manufacturing-panel manufacturing-python" aria-labelledby="manufacturing-warehouse">
               <div className="manufacturing-panel-heading"><h2 id="manufacturing-warehouse">製造工場からの依頼</h2><span>{order?.id ?? '注文待ち'}</span></div>
@@ -43,11 +49,6 @@ export function FactoryWarehouse({ runtime }: { runtime: FactoryRuntime }) {
               <p><a className="manufacturing-map-link" href={`${import.meta.env.BASE_URL}map/?view=benchmark`}>アルゴリズム性能試験</a></p>
               <p>製造ラインの稼働中は、Pythonで選んだ部品を確認し、自動で製造工場へ送ります。</p>
               <p>{delivery ? `直近の発送：${delivery.orderId} · 棚 ${delivery.index} · ${delivery.weight} kg` : 'まだ発送していません'}</p>
-              <label>部品数 n<select value={line.warehouseSize} disabled={line.started || line.preparation.status === 'preparing'}
-                onChange={event => line.resizeWarehouse(Number(event.target.value))}>
-                {warehouseSizes.map(size => <option key={size} value={size}>{size.toLocaleString('ja-JP')} 個</option>)}
-              </select></label>
-              {line.started && <p>部品数を変えるには、製造工場でリセットしてください。</p>}
               <label>計量速度<select value={instant ? 'instant' : 'normal'} onChange={event => setInstant(event.target.value === 'instant')}>
                 <option value="normal">再生速度に合わせる</option><option value="instant">即時</option>
               </select></label>

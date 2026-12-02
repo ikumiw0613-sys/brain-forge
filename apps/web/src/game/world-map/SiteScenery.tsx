@@ -6,7 +6,7 @@ const wideRoads = [
 ]
 const narrowRoads = [
   'M317 72V928L277 962H249',
-  'M317 137H170 M317 308H183 M317 486H183 M317 682H185',
+  'M317 137H170 M317 352H183 M317 530H183 M317 682H185',
 ]
 
 function Fence({ points }: { points: readonly Point[] }) {
@@ -63,10 +63,10 @@ export function SiteScenery({ narrow }: { narrow: boolean }) {
   const roads = narrow ? narrowRoads : wideRoads
   const scale = narrow ? .63 : 1
   const trees: readonly Point[] = narrow
-    ? [[43, 93], [333, 119], [336, 251], [53, 278], [61, 492], [333, 458], [57, 701], [332, 780], [45, 998], [331, 995]]
+    ? [[43, 93], [333, 119], [336, 251], [53, 322], [61, 536], [333, 502], [57, 701], [332, 780], [45, 998], [331, 995]]
     : [[170, 85], [195, 78], [346, 93], [698, 96], [1036, 115], [1052, 135], [1070, 399], [57, 557], [83, 569], [306, 569], [690, 566], [1020, 568], [1050, 552]]
   const lights: readonly Point[] = narrow
-    ? [[298, 166], [299, 297], [302, 485], [297, 691], [318, 871]]
+    ? [[298, 166], [299, 341], [302, 529], [297, 691], [318, 871]]
     : [[320, 114], [672, 114], [994, 196], [928, 366], [618, 371], [271, 365], [1016, 491]]
   const fence: readonly Point[] = narrow
     ? [[16, 141], [16, 51], [44, 25], [311, 25], [354, 67], [354, 322]]
@@ -85,7 +85,7 @@ export function SiteScenery({ narrow }: { narrow: boolean }) {
       <Fence points={narrow ? [[16, 968], [16, 1004], [221, 1004], [354, 1004], [354, 963]] : [[18, 450], [18, 543], [80, 581], [1021, 581], [1070, 533], [1070, 439]]} />
       {trees.map(at => <Tree key={at.join(',')} at={at} scale={scale} />)}
       {lights.map(at => <StreetLight key={at.join(',')} at={at} scale={scale} />)}
-      <YardSign at={narrow ? [289, 571] : [952, 356]} scale={scale} />
+      <YardSign at={narrow ? [289, 615] : [952, 356]} scale={scale} />
       <g className="map-ground-marker" transform={`translate(${narrow ? '294 112' : '68 152'}) scale(${scale})`}>
         <path d="M-10 0h19m-4-4 4 4-4 4" />
       </g>

@@ -10,6 +10,7 @@ import { WorldMap } from '../../game/world-map/WorldMap'
 import { useFactoryRuntime } from '../../factory/runtime/useFactoryRuntime'
 import { FactoryWarehouse } from '../../game/warehouse/FactoryWarehouse'
 import { MapPythonEditor } from '../../game/world-map/MapOperations'
+import { useFactoryGoals } from '../../game/world-map/factoryGoals'
 import { useWindowLayout } from '../../game/workspace/windowLayout'
 
 const mapPath = `${import.meta.env.BASE_URL}map/`
@@ -30,6 +31,13 @@ export function FactoryApp() {
   const workspace = useWindowLayout()
   const [screen, setScreen] = useState(currentScreen)
   const { line, search, lastDelivery, started } = runtime.line
+  const currentDelivery = lastDelivery && lastDelivery.orderId === search?.order.id ? lastDelivery : null
+  const goals = useFactoryGoals({
+    started, orderId: currentDelivery?.orderId, measurements: search?.log.length ?? 0,
+    // A verified delivery identifies the first qualifying shelf in the sorted warehouse.
+    linearMeasurements: (currentDelivery?.index ?? -1) + 1, program: runtime.line.program.active,
+  })
+  const partsDispatched = line.completed + Number(line.status === 'RECEIVED' || line.status === 'PROCESSING')
   const dashboard = screen === 'map' ? getManufacturingDashboard(line) : undefined
   const warehouseEditor = {
     draft: runtime.draft, onChange: runtime.setDraft, onApply: () => runtime.line.applyCode(runtime.draft),
@@ -71,14 +79,17 @@ export function FactoryApp() {
           : screen === 'benchmark' ? <BenchmarkScreen initialCode={runtime.draft} />
           : screen === 'sorting' ? <SortingScreen code={sortingDraft} onChange={setSortingDraft}
             workspace={workspace} warehouseEditor={<MapPythonEditor data={warehouseEditor} />} />
-          : <MapScreen measurementIndex={search?.pending?.index ?? null} running={line.running}
+          : <MapScreen measurement={search?.pending} running={line.running}
             workspace={workspace}
             machineStatus={started ? line.status : undefined} progress={line.progress} delivery={lastDelivery}
+            shipment={runtime.line.lastShipment}
             started={started} preparation={runtime.line.preparation} onToggleRunning={runtime.line.toggle}
-            elapsedTicks={line.tick} completed={line.completed} order={search?.order}
+            elapsedTicks={line.tick} completed={line.completed} order={search?.order} partsDispatched={partsDispatched}
+            goals={goals}
             editor={warehouseEditor}
             sortingEditor={<SortingEditor code={sortingDraft} onChange={setSortingDraft} />}
-            revenue={dashboard?.revenue} revenueRate={dashboard?.revenueRate} windowTicks={dashboard?.windowTicks} />}
+            growthData={runtime.line}
+            revenue={runtime.line.growth.revenue} revenueRate={dashboard?.revenueRate} windowTicks={dashboard?.windowTicks} />}
     </div>
   )
 }
