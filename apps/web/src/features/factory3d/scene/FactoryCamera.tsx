@@ -4,12 +4,21 @@ import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import type { ComponentRef } from 'react'
 
-export const INITIAL_CAMERA_TARGET: readonly [number, number, number] = [2.0, 0.5, -1.0]
-export const INITIAL_CAMERA_POSITION: readonly [number, number, number] = [24.0, 23.0, 22.0]
-export const INITIAL_CAMERA_ZOOM = 27
-const MIN_ZOOM = 14
-const MAX_ZOOM = 66
+// Isometric 3/4 framing tuned for the expanded full-viewport 3D stage (~85%+ height)
+export const INITIAL_CAMERA_TARGET: readonly [number, number, number] = [1.4, 0.7, -0.4]
+export const INITIAL_CAMERA_POSITION: readonly [number, number, number] = [22.4, 21.4, 21.2]
+export const INITIAL_CAMERA_ZOOM = 34
+const MIN_ZOOM = 15
+const MAX_ZOOM = 76
 const TARGET_BOUNDS = { minX: -18, maxX: 22, minZ: -14, maxZ: 14 } as const
+
+function computeResponsiveInitialZoom(width: number, height: number): number {
+  // Scales smoothly so the full factory fills ~80% of the expanded viewport without clipping edges
+  const widthScale = width / 1380
+  const heightScale = height / 760
+  const scale = Math.min(widthScale, heightScale)
+  return Math.max(20, Math.min(40, Math.round(INITIAL_CAMERA_ZOOM * Math.max(0.68, Math.min(1.18, scale)))))
+}
 
 function isTextInputFocused(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
@@ -20,11 +29,12 @@ function isTextInputFocused(target: EventTarget | null): boolean {
 export function FactoryCamera({ resetNonce }: { resetNonce: number }) {
   const controlsRef = useRef<ComponentRef<typeof OrbitControls>>(null)
   const keys = useRef<Set<string>>(new Set())
-  const { camera } = useThree()
+  const { camera, size } = useThree()
   const forward = useRef(new THREE.Vector3())
   const right = useRef(new THREE.Vector3())
   const move = useRef(new THREE.Vector3())
   const up = useRef(new THREE.Vector3(0, 1, 0))
+  const initializedZoom = useRef(false)
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -49,19 +59,29 @@ export function FactoryCamera({ resetNonce }: { resetNonce: number }) {
     }
   }, [])
 
+  // Apply responsive initial zoom ONCE on initial mount — never resets on resize or panel toggles
+  useEffect(() => {
+    if (initializedZoom.current || size.width === 0 || size.height === 0) return
+    if (camera instanceof THREE.OrthographicCamera) {
+      camera.zoom = computeResponsiveInitialZoom(size.width, size.height)
+      camera.updateProjectionMatrix()
+      initializedZoom.current = true
+    }
+  }, [camera, size.width, size.height])
+
   useEffect(() => {
     if (resetNonce === 0) return
     const controls = controlsRef.current
     camera.position.set(...INITIAL_CAMERA_POSITION)
     if (camera instanceof THREE.OrthographicCamera) {
-      camera.zoom = INITIAL_CAMERA_ZOOM
+      camera.zoom = computeResponsiveInitialZoom(size.width || 1380, size.height || 760)
       camera.updateProjectionMatrix()
     }
     if (controls) {
       controls.target.set(...INITIAL_CAMERA_TARGET)
       controls.update()
     }
-  }, [resetNonce, camera])
+  }, [resetNonce, camera, size.width, size.height])
 
   useFrame((_, delta) => {
     const controls = controlsRef.current

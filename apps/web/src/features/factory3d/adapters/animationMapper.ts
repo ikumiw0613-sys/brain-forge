@@ -8,9 +8,33 @@ export function lerp(start: number, end: number, t: number): number {
   return start + (end - start) * clamped
 }
 
+/**
+ * Shortest-arc angular interpolation (radians) so containers rotate smoothly around 90° conveyor turns.
+ */
+export function lerpAngle(start: number, end: number, t: number): number {
+  const clamped = Math.max(0, Math.min(1, t))
+  let diff = ((end - start + Math.PI) % (Math.PI * 2)) - Math.PI
+  if (diff < -Math.PI) diff += Math.PI * 2
+  return start + diff * clamped
+}
+
 export function easeInOutCubic(t: number): number {
   const x = Math.max(0, Math.min(1, t))
   return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2
+}
+
+/**
+ * Advances a visual animation phase strictly when the simulation is running & active,
+ * scaled proportionally by simulation speed so pause freezes mid-stroke and resume continues seamlessly.
+ */
+export function advanceAnimationPhase(
+  currentPhase: number,
+  deltaSeconds: number,
+  active: boolean,
+  speed: ConveyorSpeed,
+): number {
+  if (!active || deltaSeconds <= 0) return currentPhase
+  return currentPhase + Math.min(deltaSeconds, 0.1) * speed
 }
 
 /**

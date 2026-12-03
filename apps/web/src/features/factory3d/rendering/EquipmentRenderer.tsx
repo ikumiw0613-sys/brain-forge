@@ -1,7 +1,5 @@
-import { Html } from '@react-three/drei'
-import { EQUIPMENT_PLACEMENTS } from '../adapters/coordinateMapper'
 import type { EquipmentId } from '../adapters/coordinateMapper'
-import type { EquipmentRenderState, Factory3DRenderSnapshot, VisualEquipmentState } from '../adapters/factoryRenderAdapter'
+import type { Factory3DRenderSnapshot } from '../adapters/factoryRenderAdapter'
 import { ManufacturingLineModel } from '../models/ManufacturingLineModel'
 import type { SharedMaterialSet } from '../models/sharedMaterials'
 import { ShippingGateModel } from '../models/ShippingGateModel'
@@ -10,54 +8,28 @@ import { AnalysisLabModel, LogisticsLockedModel } from '../models/SupportBuildin
 import { WarehouseModel } from '../models/WarehouseModel'
 import { WeighingMachineModel } from '../models/WeighingMachineModel'
 
-const STATE_SYMBOLS: Readonly<Record<VisualEquipmentState, string>> = {
-  active: '▶',
-  waiting: '○',
-  complete: '✓',
-  paused: 'Ⅱ',
-  error: '!',
-  locked: '×',
-  uninstalled: '＋',
-}
-
-function EquipmentTag({
-  equipment,
-  selected,
-}: {
-  equipment: EquipmentRenderState
-  selected: boolean
-}) {
-  const height = EQUIPMENT_PLACEMENTS[equipment.id].height + 0.75
-  return (
-    <Html position={[0, height, 0]} center distanceFactor={28} zIndexRange={[10, 0]} style={{ pointerEvents: 'none' }}>
-      <div className="f3d-tag" data-state={equipment.state} data-selected={selected}>
-        <span className="f3d-tag-name">{equipment.name}</span>
-        <span className="f3d-tag-status">
-          <i aria-hidden="true">{STATE_SYMBOLS[equipment.state]}</i> {equipment.statusLabel}
-        </span>
-        {equipment.progressText && <span className="f3d-tag-meta">{equipment.progressText}</span>}
-      </div>
-    </Html>
-  )
-}
-
 export function EquipmentRenderer({
   snapshot,
   materials,
   selectedId,
-  showLabels,
+  hoveredId,
   onSelect,
+  onHover,
 }: {
   snapshot: Factory3DRenderSnapshot
   materials: SharedMaterialSet
   selectedId: EquipmentId | null
-  showLabels: boolean
+  hoveredId: EquipmentId | null
   onSelect: (id: EquipmentId) => void
+  onHover: (id: EquipmentId | null) => void
 }) {
+  const isResetState = snapshot.tick === 0 && !snapshot.started
+
   return (
     <group name="factory-equipments">
       {snapshot.equipments.map(equipment => {
         const selected = selectedId === equipment.id
+        const hovered = hoveredId === equipment.id
         return (
           <group
             key={equipment.id}
@@ -71,21 +43,36 @@ export function EquipmentRenderer({
             onPointerOver={event => {
               event.stopPropagation()
               document.body.style.cursor = 'pointer'
+              onHover(equipment.id)
             }}
-            onPointerOut={() => {
+            onPointerOut={event => {
+              event.stopPropagation()
               document.body.style.cursor = 'auto'
+              if (hoveredId === equipment.id) onHover(null)
             }}
           >
             {equipment.id === 'sorting' && (
-              <SortingStationModel equipment={equipment} materials={materials} selected={selected} />
+              <SortingStationModel
+                equipment={equipment}
+                speed={snapshot.speed}
+                resetFlag={isResetState}
+                materials={materials}
+                selected={selected}
+                hovered={hovered}
+              />
             )}
             {equipment.id === 'warehouse' && (
               <WarehouseModel
                 equipment={equipment}
                 capacity={snapshot.warehouseCapacity}
                 slots={snapshot.warehouseSlots}
+                running={snapshot.running}
+                speed={snapshot.speed}
+                dispatching={snapshot.warehouseDispatching}
+                resetFlag={isResetState}
                 materials={materials}
                 selected={selected}
+                hovered={hovered}
               />
             )}
             {equipment.id === 'scale' && (
@@ -93,34 +80,53 @@ export function EquipmentRenderer({
                 scaleActive={snapshot.scaleActive !== null}
                 queueLength={snapshot.scaleQueueLength}
                 running={snapshot.running}
+                speed={snapshot.speed}
+                resetFlag={isResetState}
                 materials={materials}
                 selected={selected}
+                hovered={hovered}
               />
             )}
             {(equipment.id === 'factory-A' || equipment.id === 'factory-B') && (
               <ManufacturingLineModel
                 equipment={equipment}
                 running={snapshot.running}
+                speed={snapshot.speed}
                 justInstalled={equipment.id === 'factory-B' && snapshot.lineBJustInstalled}
+                resetFlag={isResetState}
                 materials={materials}
                 selected={selected}
+                hovered={hovered}
               />
             )}
             {equipment.id === 'shipping' && (
               <ShippingGateModel
                 equipment={equipment}
                 gateOpenness={snapshot.shippingGateOpenness}
+                lastShipmentLineId={snapshot.lastShipmentLineId}
+                running={snapshot.running}
+                speed={snapshot.speed}
+                resetFlag={isResetState}
                 materials={materials}
                 selected={selected}
+                hovered={hovered}
               />
             )}
             {equipment.id === 'analysis' && (
-              <AnalysisLabModel equipment={equipment} materials={materials} selected={selected} />
+              <AnalysisLabModel
+                equipment={equipment}
+                materials={materials}
+                selected={selected}
+                hovered={hovered}
+              />
             )}
             {equipment.id === 'logistics' && (
-              <LogisticsLockedModel materials={materials} selected={selected} />
+              <LogisticsLockedModel
+                materials={materials}
+                selected={selected}
+                hovered={hovered}
+              />
             )}
-            {showLabels && <EquipmentTag equipment={equipment} selected={selected} />}
           </group>
         )
       })}

@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useId, useMemo, useState, useSyncExternalStore } from 'react'
+import { lazy, memo, Suspense, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 import { dashboardWindowTicks, productionTicks } from '../../factory/manufacturing/engine'
 import type { MachineStatus } from '../../factory/manufacturing/engine'
@@ -198,11 +198,32 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
       lineB ? `B:${lineStatusDescriptor(lineB, running, started).label} ${lineB.manufacturingProgressTicks}/${productionTicks}` : '',
     ].filter(Boolean),
   } : machineStatus ? factoryStates[machineStatus] : { state: 'waiting', label: '待機中' }
+
   // Keep the latest booked sale visible for a few simulation ticks, including while paused.
   const recentShipment = shipment && shipment.shipped === completed && elapsedTicks !== undefined &&
     elapsedTicks >= shipment.tick && elapsedTicks - shipment.tick < shipmentFeedbackTicks ? shipment : null
   const shipmentGain = recentShipment && recentShipment.revenueDelta > 0
     ? `+${recentShipment.revenueDelta.toLocaleString('ja-JP')} Cr` : undefined
+
+  // Auto-fading latest event toast pill for non-intrusive status visibility over the 3D scene
+  const [toastText, setToastText] = useState<string | null>(null)
+  const lastShipmentKey = useRef<string | null>(null)
+  useEffect(() => {
+    if (!shipment) {
+      lastShipmentKey.current = null
+      setToastText(null)
+      return
+    }
+    const key = `${shipment.tick}:${shipment.orderId}:${shipment.shipped}`
+    if (lastShipmentKey.current === key) return
+    lastShipmentKey.current = key
+    const lineTag = shipment.lineId ? ` [ライン${shipment.lineId}]` : ''
+    const gainTag = shipment.revenueDelta > 0 ? ` +${shipment.revenueDelta.toLocaleString('ja-JP')} Cr` : ''
+    setToastText(`✓ 出荷完了 ${shipment.orderId}${lineTag}${gainTag}`)
+    const timer = window.setTimeout(() => setToastText(null), 3200)
+    return () => window.clearTimeout(timer)
+  }, [shipment])
+
   const facilityActivities: Record<FacilityKind, FacilityActivity> = {
     warehouse: { ...warehouseState, details: warehouseDetails },
     factory: factoryActivity,
@@ -212,16 +233,69 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
       label: sortingActivity ?? '仕分け待ち' },
     logistics: { state: 'locked', label: '未解放' },
   }
+
+  // Collapsible Production Metrics panel (contains factory-wide KPIs + per-line & scale status cards)
   const performance = (
     <div className="map-info">
-      <dl className="map-revenue" aria-label="分析・比較指標">
-        <div className="map-rate"><dt>売上レート（分析指標）</dt><dd>{revenueRate.toLocaleString('ja-JP', { maximumFractionDigits: 2 })} <small>Cr/100 Tick</small></dd></div>
-        <div><dt>累計売上</dt><dd>{revenue.toLocaleString('ja-JP')} <small>Cr</small></dd></div>
-        <div className="map-revenue-window"><dt>計測区間</dt><dd>{windowTicks === dashboardWindowTicks ? '直近' : '経過'}{windowTicks} Tick</dd></div>
-      </dl>
-      {completed !== undefined && <dl className="map-completed">
-        <div><dt>製造完了数</dt><dd>{completed.toLocaleString('ja-JP')} <small>個</small></dd></div>
-      </dl>}
+      <section className="map-perf-section" aria-label="工場全体の指標">
+        <h3 className="map-perf-heading">工場全体の指標</h3>
+        <dl className="map-revenue" aria-label="分析・比較指標">
+          <div className="map-rate"><dt>売上レート（分析指標）</dt><dd>{revenueRate.toLocaleString('ja-JP', { maximumFractionDigits: 2 })} <small>Cr/100 Tick</small></dd></div>
+          <div><dt>累計売上</dt><dd>{revenue.toLocaleString('ja-JP')} <small>Cr</small></dd></div>
+          <div className="map-revenue-window"><dt>計測区間</dt><dd>{windowTicks === dashboardWindowTicks ? '直近' : '経過'}{windowTicks} Tick</dd></div>
+        </dl>
+        {completed !== undefined && <dl className="map-completed">
+          <div><dt>製造完了数</dt><dd>{completed.toLocaleString('ja-JP')} <small>個</small></dd></div>
+        </dl>}
+      </section>
+
+      {metrics && <section className="map-lines-panel" aria-label="製造ラインと共有計量機の状態">
+        <h3 className="map-perf-heading">ライン・計量機の稼働状況</h3>
+        {metrics.lines.map(item => {
+          const desc = lineStatusDescriptor(item, running, started)
+          return (
+            <div key={item.lineId} className="map-line-card" data-line-card={item.lineId}
+              data-installed={item.installed} data-state={desc.state}>
+              <div className="map-line-card-head">
+                <strong>ライン{item.lineId}</strong>
+                <span className="map-line-badge" data-state={desc.state}>{desc.icon} {desc.label}</span>
+              </div>
+              {item.installed ? <>
+                <div className="map-line-card-meta">
+                  <span>{item.currentOrderId ?? '待機中'}</span>
+                  <span>進捗 {item.manufacturingProgressTicks}/{productionTicks} Tick</span>
+                </div>
+                <progress max={productionTicks} value={item.manufacturingProgressTicks}
+                  aria-label={`ライン${item.lineId}の製造進捗`} />
+                <div className="map-line-card-stats">
+                  <span>待ち {item.totalWaitingTicks} Tick</span>
+                  <span>稼働 {item.utilization.toFixed(0)}%</span>
+                  <span>出荷 {item.completedCount}個</span>
+                </div>
+              </> : <p className="map-line-uninstalled">未設置 · 設備拡張から {lineBPrice.toLocaleString('ja-JP')} Cr で増設できます</p>}
+            </div>
+          )
+        })}
+        <div className="map-line-card map-scale-card" data-scale-busy={metrics.scaleBusy}
+          data-scale-bottleneck={metrics.scaleUtilization >= 85}>
+          <div className="map-line-card-head">
+            <strong>共有計量機（1台）</strong>
+            <span className="map-line-badge" data-state={metrics.scaleBusy ? (running ? 'active' : 'paused') : 'waiting'}>
+              {metrics.scaleBusy ? (running ? '▶ 計量中' : 'Ⅱ 一時停止') : '○ 待機中'}
+            </span>
+          </div>
+          <div className="map-line-card-meta">
+            <span>{scaleActive ? `ライン${scaleActive.lineId} · 棚 ${scaleActive.index} (${scaleActive.orderId})` : '稼働待ち'}</span>
+            <span>キュー {metrics.scaleQueueLength} 件</span>
+          </div>
+          <div className="map-line-card-stats">
+            <span>使用率 {metrics.scaleUtilization.toFixed(0)}%</span>
+            <span>平均計量 {metrics.averageMeasurements.toFixed(1)}回</span>
+            <span>1回 {ticksPerWeigh} Tick</span>
+          </div>
+        </div>
+      </section>}
+
       {metrics && <div className="map-bottleneck" aria-label="ボトルネック分析">
         <h3>ボトルネック分析</h3>
         <dl className="map-bottleneck-list">
@@ -230,6 +304,7 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
           <div><dt>計量機使用率</dt><dd data-bottleneck={metrics.scaleUtilization >= 85}>{metrics.scaleUtilization.toFixed(1)} %</dd></div>
           <div><dt>計量待ちキュー</dt><dd>{metrics.scaleQueueLength} 件（最大 {metrics.scaleMaxQueueLength}）</dd></div>
           <div><dt>平均計量回数</dt><dd>{metrics.averageMeasurements.toLocaleString('ja-JP', { maximumFractionDigits: 2 })} 回/注文</dd></div>
+          <div><dt>累計電力指標</dt><dd>{metrics.totalPower.toLocaleString('ja-JP')} pt</dd></div>
         </dl>
         <ul className="map-line-breakdown">
           {metrics.lines.map(item => {
@@ -243,7 +318,9 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
           })}
         </ul>
       </div>}
+
       <a className="map-performance-link" href={`${import.meta.env.BASE_URL}${routes.analysis}`}>性能試験を開く</a>
+
       {(order || editor || machineStatus) && <div className="map-current-order">
         <h3 id="map-process-title">
           {narrow ? <button type="button" aria-expanded={orderDetailsOpen} aria-controls="map-order-details"
@@ -265,6 +342,7 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
       </div>}
     </div>
   )
+
   const snapshot3D = useMemo(() => {
     if (!show3D || !metrics) return null
     return buildFactory3DSnapshot({
@@ -339,146 +417,214 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
     </svg>
   )
 
+  const displayBalance = growthData ? growthData.growth.balance : revenue
+  const balanceLabel = growthData ? '所持金' : '累計売上'
+  const runControlText = preparing ? '仕分けを中止' : sortingError ? '再試行' : running ? '一時停止' : started ? '再開' : '起動'
+  const hasTimeControls = Boolean(onToggleRunning || onChangeSpeed || (onReset && started))
+
   return (
-    <div className="world-map" data-running={running} data-run-state={runState}>
-      <header className="map-header"><div className="map-shell">
-        <div className="map-brand"><span className="map-brand-mark" aria-hidden="true">◈</span><strong>Brain Forge</strong></div>
-        {partsDispatched !== undefined && <dl className="map-home-metrics" aria-label="工場の実績">
-          <div><dt>累計売上</dt><dd>{revenue.toLocaleString('ja-JP')} <small>Cr</small></dd></div>
-          <div><dt>部品出荷</dt><dd>{partsDispatched.toLocaleString('ja-JP')} <small>個</small></dd></div>
-          <div><dt>製造ライン</dt><dd>{installedLines} <small>/ 2 ライン</small></dd></div>
-          {metrics && <div><dt>計量機使用率</dt><dd>{metrics.scaleUtilization.toFixed(0)} <small>%</small></dd></div>}
-        </dl>}
-        <div className="map-header-status">
-          {elapsedTicks !== undefined && <span>{elapsedTicks.toLocaleString('ja-JP')} Tick</span>}
-          <span className="map-live-status" role="status" data-state={runState}>
-            {preparing || sortingError ? sortingActivity : running ? '稼働中' : searchFailed ? '探索エラー' : started ? '一時停止中' : '停止中'}
-          </span>
-          {onChangeSpeed && <select className="map-speed-select" aria-label="工場シミュレーション速度" value={speed}
-            onChange={event => {
-              const next = conveyorSpeeds.find(option => option === Number(event.target.value))
-              if (next) onChangeSpeed(next)
-            }}>
-            {conveyorSpeeds.map(option => <option key={option} value={option}>{option}×</option>)}
-          </select>}
-          {onToggleRunning && <button className="map-run-control" type="button" onClick={onToggleRunning}>
-            {preparing ? '仕分けを中止' : sortingError ? '再試行' : running ? '一時停止' : started ? '再開' : '起動'}
-          </button>}
-          {onReset && started && <button className="map-reset-control" type="button" onClick={onReset}
-            title="所持金・設備拡張を保持したまま今回の稼働を初期化">リセット</button>}
-        </div>
-      </div></header>
-      <div className="map-shell map-workspace">
-        <nav className="map-nav" aria-label="工場内ナビゲーション">
-          {navigation.map(({ label, route, icon }) => (
-            <a key={route} href={`${import.meta.env.BASE_URL}${route}`} aria-current={route === routes.map ? 'page' : undefined}>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d={icon} />
-              </svg>
-              {label}
-            </a>
-          ))}
-        </nav>
-      <main className="map-main" aria-labelledby="map-title">
-        <div className="map-overview">
-          <h1 id="map-title">工場拠点マップ</h1>
-          {webglSupported && metrics && <div className="map-view-switch" role="group" aria-label="表示モード切替">
-            <button type="button" aria-pressed={viewMode === '3d'} onClick={() => setViewMode('3d')}>3D 工場</button>
-            <button type="button" aria-pressed={viewMode === '2d'} onClick={() => setViewMode('2d')}>2.5D 設計図</button>
-          </div>}
-          {growthData && <FactoryOrderStatus {...growthData} />}
-          {growthData && <details className="map-growth">
-            <summary>設備・倉庫拡張 · {growthData.growth.capacity} 部品 · {growthData.growth.lines} ライン · 所持金 {growthData.growth.balance.toLocaleString('ja-JP')} Cr
-              {growthData.growth.pending ? ' · 適用待ち' : growthData.growth.history.length || growthData.growth.lines > 1 ? ' · 拡張済み' : ''}
-            </summary>
-            <WarehouseGrowth {...growthData} />
-          </details>}
-          {lineBJustInstalled && <p className="map-line-b-banner" role="status">
-            <span aria-hidden="true">✓</span> 製造ラインBを増設しました（2ライン並列製造・共有計量機で稼働）
-          </p>}
-          {preparation?.status === 'ready' && <p className="map-instruction map-preparation-status"><span>仕分け施設</span> 準備完了</p>}
-          {sortingError && <div className="map-sorting-error" role="alert">
-            <pre>{preparation.detail}</pre>
-            <a href={`${import.meta.env.BASE_URL}${routes.sorting}`}>sorting.py を編集</a>
-          </div>}
-          {!running && searchFailed && <p className="map-search-error" role="alert">
-            部品倉庫で warehouse.py を確認し、修正後に工場を再開してください。
-            <a href={`${import.meta.env.BASE_URL}${routes.warehouse}`}>部品倉庫を開く</a>
-          </p>}
-          {goals && <FactoryObjectives started={started} completed={completed ?? 0} progress={goals}
-            paused={started && !running} changedProgram={changedProgram} preparing={preparing}
-            onReview={goals.review} warehouseHref={`${import.meta.env.BASE_URL}${routes.warehouse}`} />}
-          {metrics && <section className="map-lines-panel" aria-label="製造ラインと共有計量機の状態">
-            {metrics.lines.map(item => {
-              const desc = lineStatusDescriptor(item, running, started)
-              return (
-                <div key={item.lineId} className="map-line-card" data-line-card={item.lineId}
-                  data-installed={item.installed} data-state={desc.state}>
-                  <div className="map-line-card-head">
-                    <strong>ライン{item.lineId}</strong>
-                    <span className="map-line-badge" data-state={desc.state}>{desc.icon} {desc.label}</span>
-                  </div>
-                  {item.installed ? <>
-                    <div className="map-line-card-meta">
-                      <span>{item.currentOrderId ?? '待機中'}</span>
-                      <span>進捗 {item.manufacturingProgressTicks}/{productionTicks} Tick</span>
-                    </div>
-                    <progress max={productionTicks} value={item.manufacturingProgressTicks}
-                      aria-label={`ライン${item.lineId}の製造進捗`} />
-                    <div className="map-line-card-stats">
-                      <span>待ち {item.totalWaitingTicks} Tick</span>
-                      <span>稼働 {item.utilization.toFixed(0)}%</span>
-                      <span>出荷 {item.completedCount}個</span>
-                    </div>
-                  </> : <p className="map-line-uninstalled">未設置 · 設備拡張から {lineBPrice.toLocaleString('ja-JP')} Cr で増設できます</p>}
-                </div>
-              )
-            })}
-            <div className="map-line-card map-scale-card" data-scale-busy={metrics.scaleBusy}
-              data-scale-bottleneck={metrics.scaleUtilization >= 85}>
-              <div className="map-line-card-head">
-                <strong>共有計量機（1台）</strong>
-                <span className="map-line-badge" data-state={metrics.scaleBusy ? (running ? 'active' : 'paused') : 'waiting'}>
-                  {metrics.scaleBusy ? (running ? '▶ 計量中' : 'Ⅱ 一時停止') : '○ 待機中'}
-                </span>
-              </div>
-              <div className="map-line-card-meta">
-                <span>{scaleActive ? `ライン${scaleActive.lineId} · 棚 ${scaleActive.index} (${scaleActive.orderId})` : '稼働待ち'}</span>
-                <span>キュー {metrics.scaleQueueLength} 件</span>
-              </div>
-              <div className="map-line-card-stats">
-                <span>使用率 {metrics.scaleUtilization.toFixed(0)}%</span>
-                <span>平均計量 {metrics.averageMeasurements.toFixed(1)}回</span>
-                <span>1回 {ticksPerWeigh} Tick</span>
-              </div>
+    <div className="world-map" data-running={running} data-run-state={runState} data-view-mode={show3D ? '3d' : '2d'}>
+      {/* Single compact single-row top game HUD */}
+      <header className="map-header">
+        <div className="map-hud-bar">
+          <div className="map-hud-left">
+            <div className="map-brand">
+              <span className="map-brand-mark" aria-hidden="true">◈</span>
+              <strong>Brain Forge</strong>
+              <h1 id="map-title" className="map-hud-title">工場拠点マップ</h1>
             </div>
-          </section>}
+            <nav className="map-nav" aria-label="工場内ナビゲーション">
+              {navigation.map(({ label, route, icon }) => (
+                <a key={route} href={`${import.meta.env.BASE_URL}${route}`} aria-current={route === routes.map ? 'page' : undefined}>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d={icon} />
+                  </svg>
+                  <span>{label}</span>
+                </a>
+              ))}
+            </nav>
+          </div>
+
+          {partsDispatched !== undefined && (
+            <dl className="map-home-metrics" aria-label="工場の実績">
+              <div><dt>{balanceLabel}</dt><dd>{displayBalance.toLocaleString('ja-JP')} <small>Cr</small></dd></div>
+              <div><dt>部品出荷</dt><dd>{partsDispatched.toLocaleString('ja-JP')} <small>個</small></dd></div>
+              {metrics && <div><dt>消費電力</dt><dd>{metrics.totalPower.toLocaleString('ja-JP')} <small>pt</small></dd></div>}
+              <div><dt>ライン</dt><dd>{installedLines}<small>/2</small></dd></div>
+              {metrics && (
+                <div data-bottleneck={metrics.scaleUtilization >= 85}>
+                  <dt>計量率</dt>
+                  <dd>{metrics.scaleUtilization.toFixed(0)}<small>%</small></dd>
+                </div>
+              )}
+            </dl>
+          )}
+
+          <div className="map-hud-right">
+            <div className="map-header-status">
+              {elapsedTicks !== undefined && <span>{elapsedTicks.toLocaleString('ja-JP')} Tick</span>}
+              <span className="map-live-status" role="status" data-state={runState}>
+                {preparing || sortingError ? sortingActivity : running ? '稼働中' : searchFailed ? '探索エラー' : started ? '一時停止中' : '停止中'}
+              </span>
+            </div>
+
+            {webglSupported && metrics && (
+              <div className="map-view-switch" role="group" aria-label="表示モード切替">
+                <button type="button" aria-pressed={viewMode === '3d'} onClick={() => setViewMode('3d')}>3D</button>
+                <button type="button" aria-pressed={viewMode === '2d'} onClick={() => setViewMode('2d')}>2.5D</button>
+              </div>
+            )}
+
+            {growthData && (
+              <details className="map-growth">
+                <summary title="設備・倉庫拡張パネルを開閉">
+                  拡張 · {growthData.growth.capacity} 部品 · {growthData.growth.lines} ライン · 所持金 {growthData.growth.balance.toLocaleString('ja-JP')} Cr
+                  {growthData.growth.pending ? ' · 適用待ち' : growthData.growth.history.length || growthData.growth.lines > 1 ? ' · 拡張済み' : ''}
+                </summary>
+                <div className="map-growth-popover" onWheel={event => event.stopPropagation()}>
+                  <FactoryOrderStatus {...growthData} />
+                  <WarehouseGrowth {...growthData} />
+                </div>
+              </details>
+            )}
+          </div>
         </div>
+      </header>
+
+      {/* Main full-bleed factory viewport */}
+      <main className="map-main" aria-labelledby="map-title">
         <div className="map-scene" data-tools={Boolean(editor && workspace)} data-view-mode={show3D ? '3d' : '2d'}>
-        {show3D && snapshot3D ? (
-          <Suspense fallback={svgMap}>
-            <Factory3DView snapshot={snapshot3D} fallback={svgMap} />
-          </Suspense>
-        ) : svgMap}
-        {editor && workspace ? <Workspace layout={workspace} defaultTab={sortingEditor ? 'sorting' : 'python'} startMinimized
-          titleActions={{ python: <MapPythonActions {...editor} /> }} panels={{
-          python: <MapPythonEditor data={editor} />,
-          ...(sortingEditor ? { sorting: sortingEditor } : {}),
-          events: <MapEventLog orderId={order?.id} started={started} measurements={editor.measurements} delivery={delivery}
-            status={machineStatus} completed={completed} report={editor.report} />,
-          performance,
-        }} /> : performance}
+          {show3D && snapshot3D ? (
+            <Suspense fallback={svgMap}>
+              <Factory3DView snapshot={snapshot3D} fallback={svgMap} />
+            </Suspense>
+          ) : svgMap}
+
+          {/* Floating top-left compact mission objective pill (collapsible, zero canvas shrink) */}
+          {goals && (
+            <div className="map-hud-objectives" onPointerDown={event => event.stopPropagation()}>
+              <FactoryObjectives
+                started={started}
+                completed={completed ?? 0}
+                progress={goals}
+                paused={started && !running}
+                changedProgram={changedProgram}
+                preparing={preparing}
+                onReview={goals.review}
+                warehouseHref={`${import.meta.env.BASE_URL}${routes.warehouse}`}
+              />
+            </div>
+          )}
+
+          {/* Floating top-center transient notifications & alerts */}
+          {(lineBJustInstalled || sortingError || (!running && searchFailed) || toastText || preparation?.status === 'ready') && (
+            <div className="map-hud-alerts">
+              {lineBJustInstalled && (
+                <p className="map-line-b-banner" role="status">
+                  <span aria-hidden="true">✓</span> 製造ラインBを増設しました（2ライン並列製造・共有計量機で稼働）
+                </p>
+              )}
+              {sortingError && (
+                <div className="map-sorting-error" role="alert">
+                  <pre>{preparation.detail}</pre>
+                  <a href={`${import.meta.env.BASE_URL}${routes.sorting}`}>sorting.py を編集</a>
+                </div>
+              )}
+              {!running && searchFailed && (
+                <p className="map-search-error" role="alert">
+                  部品倉庫で warehouse.py を確認し、修正後に工場を再開してください。
+                  <a href={`${import.meta.env.BASE_URL}${routes.warehouse}`}>部品倉庫を開く</a>
+                </p>
+              )}
+              {toastText && !sortingError && !searchFailed && (
+                <p className="map-event-toast" role="status" aria-live="polite">{toastText}</p>
+              )}
+              {preparation?.status === 'ready' && (
+                <p className="map-instruction map-preparation-status" data-compact={Boolean(toastText || started)}>
+                  <span>仕分け施設</span> 準備完了
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Bottom-center floating time-control dock (authoritative runtime actions only) */}
+          {hasTimeControls && (
+            <div
+              className="map-time-dock"
+              role="toolbar"
+              aria-label="時間と稼働の操作"
+              onPointerDown={event => event.stopPropagation()}
+              onWheel={event => event.stopPropagation()}
+            >
+              {onToggleRunning && (
+                <button
+                  className="map-run-control"
+                  type="button"
+                  data-state={runState}
+                  onClick={onToggleRunning}
+                >
+                  {runControlText}
+                </button>
+              )}
+              {onChangeSpeed && (
+                <div className="map-speed-group" role="group" aria-label="シミュレーション速度">
+                  {conveyorSpeeds.map(option => (
+                    <button
+                      key={option}
+                      type="button"
+                      className="map-speed-btn"
+                      aria-pressed={speed === option}
+                      onClick={() => onChangeSpeed(option)}
+                    >
+                      {option}×
+                    </button>
+                  ))}
+                </div>
+              )}
+              {onReset && started && (
+                <button
+                  className="map-reset-control"
+                  type="button"
+                  onClick={onReset}
+                  title="所持金・設備拡張を保持したまま今回の稼働を初期化"
+                >
+                  リセット
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Collapsible Workspace drawers (Python editor, Sorting editor, Event Log, Production Metrics) */}
+          {editor && workspace ? (
+            <Workspace
+              layout={workspace}
+              defaultTab={sortingEditor ? 'sorting' : 'python'}
+              startMinimized
+              drawerMode
+              titleActions={{ python: <MapPythonActions {...editor} /> }}
+              panels={{
+                python: <MapPythonEditor data={editor} />,
+                ...(sortingEditor ? { sorting: sortingEditor } : {}),
+                events: <MapEventLog orderId={order?.id} started={started} measurements={editor.measurements} delivery={delivery}
+                  status={machineStatus} completed={completed} report={editor.report} />,
+                performance,
+              }}
+            />
+          ) : performance}
         </div>
-        <div className="map-legend">
-          <span><i className="map-legend-main" aria-hidden="true" />主搬送路</span>
-          <span><i className="map-legend-sorting" aria-hidden="true" />初期仕分け</span>
-          <span><i className="map-legend-analysis" aria-hidden="true" />分析室への連絡路</span>
-          <span><i className="map-legend-future" aria-hidden="true" />将来の分岐</span>
-          <span><i className="map-legend-road" aria-hidden="true" />構内道路</span>
-          {delivery && <span>直近の部品発送：{delivery.orderId}</span>}
-        </div>
+
+        {/* 2.5D blueprint legend (only shown in 2.5D mode so 3D viewport keeps full height) */}
+        {!show3D && (
+          <div className="map-legend">
+            <span><i className="map-legend-main" aria-hidden="true" />主搬送路</span>
+            <span><i className="map-legend-sorting" aria-hidden="true" />初期仕分け</span>
+            <span><i className="map-legend-analysis" aria-hidden="true" />分析室への連絡路</span>
+            <span><i className="map-legend-future" aria-hidden="true" />将来の分岐</span>
+            <span><i className="map-legend-road" aria-hidden="true" />構内道路</span>
+            {delivery && <span>直近の部品発送：{delivery.orderId}</span>}
+          </div>
+        )}
       </main>
-      </div>
     </div>
   )
 }

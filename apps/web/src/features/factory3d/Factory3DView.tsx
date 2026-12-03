@@ -1,11 +1,14 @@
-import { Component, useState } from 'react'
+import { Component, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Canvas } from '@react-three/fiber'
+import * as THREE from 'three'
 import type { EquipmentId } from './adapters/coordinateMapper'
 import type { Factory3DRenderSnapshot } from './adapters/factoryRenderAdapter'
 import { FactoryScene } from './scene/FactoryScene'
 import { CameraControls } from './ui/CameraControls'
 import { EquipmentInspector } from './ui/EquipmentInspector'
+import { FloatingLabelsOverlay } from './ui/FloatingLabelsOverlay'
+import type { ContainerLivePositionMap, LabelMode, LabelNodeMap } from './ui/FloatingLabelsOverlay'
 import './factory3d.css'
 
 class Factory3DErrorBoundary extends Component<
@@ -31,9 +34,12 @@ export function Factory3DView({
   fallback?: ReactNode
 }) {
   const [selectedId, setSelectedId] = useState<EquipmentId | null>(null)
-  const [showLabels, setShowLabels] = useState(true)
+  const [hoveredId, setHoveredId] = useState<EquipmentId | null>(null)
+  const [labelMode, setLabelMode] = useState<LabelMode>('auto')
   const [emphasizeRoutes, setEmphasizeRoutes] = useState(false)
   const [resetCameraNonce, setResetCameraNonce] = useState(0)
+  const labelNodesRef = useRef<LabelNodeMap>(new Map())
+  const containerPositionsRef = useRef<ContainerLivePositionMap>(new Map())
 
   const selectedEquipment = selectedId ? snapshot.equipmentById[selectedId] : null
 
@@ -43,25 +49,43 @@ export function Factory3DView({
     >
       <div className="f3d-stage" data-running={snapshot.running} data-tick={snapshot.tick}>
         <Canvas
-          shadows
+          shadows="percentage"
           dpr={[1, 2]}
-          gl={{ antialias: true, powerPreference: 'high-performance' }}
+          gl={{
+            antialias: true,
+            powerPreference: 'high-performance',
+            toneMapping: THREE.ACESFilmicToneMapping,
+            toneMappingExposure: 1.06,
+          }}
           aria-label="Brain Forge 3D 工場マップ"
         >
           <FactoryScene
             snapshot={snapshot}
             selectedId={selectedId}
-            showLabels={showLabels}
+            hoveredId={hoveredId}
+            labelMode={labelMode}
             emphasizeRoutes={emphasizeRoutes}
             resetCameraNonce={resetCameraNonce}
+            labelNodesRef={labelNodesRef}
+            containerPositionsRef={containerPositionsRef}
             onSelectEquipment={setSelectedId}
+            onHoverEquipment={setHoveredId}
           />
         </Canvas>
 
+        <FloatingLabelsOverlay
+          equipments={snapshot.equipments}
+          containers={snapshot.containers}
+          labelMode={labelMode}
+          selectedId={selectedId}
+          hoveredId={hoveredId}
+          labelNodesRef={labelNodesRef}
+        />
+
         <CameraControls
-          showLabels={showLabels}
+          labelMode={labelMode}
           emphasizeRoutes={emphasizeRoutes}
-          onToggleLabels={() => setShowLabels(v => !v)}
+          onChangeLabelMode={setLabelMode}
           onToggleRoutes={() => setEmphasizeRoutes(v => !v)}
           onResetCamera={() => setResetCameraNonce(n => n + 1)}
         />
@@ -69,6 +93,7 @@ export function Factory3DView({
         {selectedEquipment && (
           <EquipmentInspector
             equipment={selectedEquipment}
+            onSelectEquipment={setSelectedId}
             onClose={() => setSelectedId(null)}
           />
         )}

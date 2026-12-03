@@ -16,20 +16,56 @@ import type { EquipmentId, RouteId, Vec3 } from './coordinateMapper'
 
 export type VisualEquipmentState = 'active' | 'waiting' | 'complete' | 'paused' | 'error' | 'locked' | 'uninstalled'
 
+export type EquipmentUnitCode = 'SR-01' | 'WH-01' | 'SC-01' | 'LN-A' | 'LN-B' | 'SH-01' | 'AN-01' | 'LG-02'
+
+export const EQUIPMENT_UNIT_CODES: Readonly<Record<EquipmentId, EquipmentUnitCode>> = {
+  sorting: 'SR-01',
+  warehouse: 'WH-01',
+  scale: 'SC-01',
+  'factory-A': 'LN-A',
+  'factory-B': 'LN-B',
+  shipping: 'SH-01',
+  analysis: 'AN-01',
+  logistics: 'LG-02',
+}
+
+const INPUT_CONNECTIONS_BY_ID: Readonly<Record<EquipmentId, readonly EquipmentId[]>> = (() => {
+  const map: Record<EquipmentId, EquipmentId[]> = {
+    sorting: [],
+    warehouse: [],
+    scale: [],
+    'factory-A': [],
+    'factory-B': [],
+    shipping: [],
+    analysis: [],
+    logistics: [],
+  }
+  for (const eq of Object.values(EQUIPMENT_PLACEMENTS)) {
+    for (const target of eq.connections) {
+      map[target].push(eq.id)
+    }
+  }
+  return map
+})()
+
 export type EquipmentRenderState = Readonly<{
   id: EquipmentId
+  unitCode: EquipmentUnitCode
   name: string
   category: typeof EQUIPMENT_PLACEMENTS[EquipmentId]['category']
   position: Vec3
   rotationY: number
   state: VisualEquipmentState
   statusLabel: string
+  warning: string | null
   installed: boolean
   route?: string
   orderId: string | null
   progressRatio: number | null
   progressText: string | null
+  processedCountLabel: string | null
   details: readonly string[]
+  inputConnections: readonly EquipmentId[]
   connections: readonly EquipmentId[]
 }>
 
@@ -81,9 +117,12 @@ export type Factory3DRenderSnapshot = Readonly<{
   installedLines: 1 | 2
   lineBJustInstalled: boolean
   shippingGateOpenness: number
+  lastShipmentLineId: LineId | null
+  warehouseDispatching: boolean
   scaleActive: Readonly<{ lineId: LineId; orderId: string; index: number; elapsedTicks: number }> | null
   scaleQueueLength: number
   scaleUtilization: number
+  totalPower: number
   equipments: readonly EquipmentRenderState[]
   equipmentById: Readonly<Record<EquipmentId, EquipmentRenderState>>
   warehouseSlots: readonly WarehouseSlotVisual[]
@@ -117,18 +156,22 @@ function buildLineState(
   if (!installed) {
     return {
       id: placement.id,
+      unitCode: EQUIPMENT_UNIT_CODES[placement.id],
       name: placement.name,
       category: placement.category,
       position: placement.position,
       rotationY: placement.rotationY,
       state: 'uninstalled',
       statusLabel: '未設置',
+      warning: null,
       installed: false,
       route: placement.route,
       orderId: null,
       progressRatio: null,
       progressText: null,
+      processedCountLabel: null,
       details: ['設備・倉庫拡張から 500 Cr で増設可能'],
+      inputConnections: INPUT_CONNECTIONS_BY_ID[placement.id],
       connections: placement.connections,
     }
   }
@@ -138,6 +181,7 @@ function buildLineState(
   const orderId = metric?.currentOrderId ?? null
   let visualState: VisualEquipmentState
   let statusLabel: string
+  let warning: string | null = null
 
   if (!input.started) {
     visualState = 'waiting'
@@ -145,6 +189,7 @@ function buildLineState(
   } else if (metric?.orderStatus === 'FAILED') {
     visualState = 'error'
     statusLabel = '探索エラー'
+    warning = '探索エラー'
   } else if (status === 'PROCESSING') {
     visualState = input.running ? 'active' : 'paused'
     statusLabel = input.running ? '製造中' : '一時停止'
@@ -160,31 +205,38 @@ function buildLineState(
   } else if (metric?.queuePosition !== null && (metric?.queuePosition ?? 0) > 0) {
     visualState = 'waiting'
     statusLabel = `計量待ち (${metric?.queuePosition})`
+    warning = `計量待ち (${metric?.queuePosition})`
   } else {
     visualState = 'waiting'
     statusLabel = '部品待ち'
   }
 
+  const completedCount = metric?.completedCount ?? 0
+
   return {
     id: placement.id,
+    unitCode: EQUIPMENT_UNIT_CODES[placement.id],
     name: placement.name,
     category: placement.category,
     position: placement.position,
     rotationY: placement.rotationY,
     state: visualState,
     statusLabel,
+    warning,
     installed: true,
     route: placement.route,
     orderId,
     progressRatio: input.started ? progress / productionTicks : 0,
     progressText: `${progress}/${productionTicks} Tick`,
+    processedCountLabel: `${completedCount.toLocaleString('ja-JP')} 個`,
     details: [
       orderId ? `担当注文: ${orderId}` : '担当注文: なし',
       `進捗: ${progress}/${productionTicks} Tick`,
       `稼働率: ${(metric?.utilization ?? 0).toFixed(1)} %`,
       `累計部品待ち: ${metric?.totalWaitingTicks ?? 0} Tick`,
-      `出荷数: ${metric?.completedCount ?? 0} 個`,
+      `出荷数: ${completedCount} 個`,
     ],
+    inputConnections: INPUT_CONNECTIONS_BY_ID[placement.id],
     connections: placement.connections,
   }
 }
@@ -249,10 +301,11 @@ export function buildFactory3DSnapshot(input: Factory3DAdapterInput): Factory3DR
     ? tick - lastShipment.tick
     : null
   const shippingGateOpenness = computeShippingGateOpenness(ticksSinceShipment, shipmentVisualWindowTicks)
+  const lastShipmentLineId: LineId | null = ticksSinceShipment !== null ? (lastShipment?.lineId ?? 'A') : null
 
-  // Build equipment states from authoritative runtime metrics & simulation state
   const sortingState: EquipmentRenderState = {
     id: 'sorting',
+    unitCode: EQUIPMENT_UNIT_CODES.sorting,
     name: EQUIPMENT_PLACEMENTS.sorting.name,
     category: 'supply',
     position: EQUIPMENT_PLACEMENTS.sorting.position,
@@ -263,46 +316,60 @@ export function buildFactory3DSnapshot(input: Factory3DAdapterInput): Factory3DR
     statusLabel: preparation.status === 'preparing' ? '仕分け中'
       : preparation.status === 'error' ? '仕分けエラー'
         : preparation.status === 'ready' ? '準備完了' : '待機中',
+    warning: preparation.status === 'error' ? '仕分けエラー' : null,
     installed: true,
     route: EQUIPMENT_PLACEMENTS.sorting.route,
     orderId: null,
     progressRatio: null,
     progressText: null,
+    processedCountLabel: `${warehouseCapacity} 部品`,
     details: [
       `倉庫目標容量: ${warehouseCapacity} 部品`,
       preparation.status === 'error' ? preparation.detail : 'sorting.py による初期・拡張仕分け',
     ],
+    inputConnections: INPUT_CONNECTIONS_BY_ID.sorting,
     connections: EQUIPMENT_PLACEMENTS.sorting.connections,
   }
 
   const warehouseState: EquipmentRenderState = {
     id: 'warehouse',
+    unitCode: EQUIPMENT_UNIT_CODES.warehouse,
     name: EQUIPMENT_PLACEMENTS.warehouse.name,
     category: 'warehouse',
     position: EQUIPMENT_PLACEMENTS.warehouse.position,
     rotationY: EQUIPMENT_PLACEMENTS.warehouse.rotationY,
     state: searchFailed ? 'error'
       : scaleActive ? (running ? 'active' : 'paused')
-        : started ? 'waiting' : 'waiting',
+        : 'waiting',
     statusLabel: searchFailed ? '探索エラー'
       : scaleActive ? (running ? `探索中 (棚 ${scaleActive.index})` : '一時停止')
         : started ? '在庫保管中' : '待機中',
+    warning: searchFailed ? '探索エラー' : null,
     installed: true,
     route: EQUIPMENT_PLACEMENTS.warehouse.route,
     orderId: scaleActive?.orderId ?? simulation?.lines.A.currentOrderId ?? null,
     progressRatio: null,
     progressText: `${warehouseCapacity} スロット`,
+    processedCountLabel: `計量 ${metrics.totalMeasurements.toLocaleString('ja-JP')} 回`,
     details: [
       `倉庫容量: ${warehouseCapacity} 部品`,
       `累計計量回数: ${metrics.totalMeasurements.toLocaleString('ja-JP')} 回`,
       `累計電力指標: ${metrics.totalPower.toLocaleString('ja-JP')} pt`,
       `平均計量回数: ${metrics.averageMeasurements.toFixed(2)} 回/注文`,
     ],
+    inputConnections: INPUT_CONNECTIONS_BY_ID.warehouse,
     connections: EQUIPMENT_PLACEMENTS.warehouse.connections,
   }
 
+  const scaleWarning = scaleQueue.length > 0
+    ? `計量待ち ${scaleQueue.length} 件`
+    : metrics.scaleUtilization >= 85
+      ? `高負荷 ${metrics.scaleUtilization.toFixed(0)}%`
+      : null
+
   const scaleState: EquipmentRenderState = {
     id: 'scale',
+    unitCode: EQUIPMENT_UNIT_CODES.scale,
     name: EQUIPMENT_PLACEMENTS.scale.name,
     category: 'scale',
     position: EQUIPMENT_PLACEMENTS.scale.position,
@@ -311,17 +378,20 @@ export function buildFactory3DSnapshot(input: Factory3DAdapterInput): Factory3DR
     statusLabel: scaleActive
       ? (running ? `計量中 [ライン${scaleActive.lineId}]` : '計量一時停止')
       : '待機中',
+    warning: scaleWarning,
     installed: true,
     route: EQUIPMENT_PLACEMENTS.scale.route,
     orderId: scaleActive?.orderId ?? null,
     progressRatio: scaleActive ? scaleActive.elapsedTicks / ticksPerWeigh : 0,
     progressText: scaleActive ? `${scaleActive.elapsedTicks}/${ticksPerWeigh} Tick` : `1回 ${ticksPerWeigh} Tick`,
+    processedCountLabel: `${metrics.totalMeasurements.toLocaleString('ja-JP')} 回`,
     details: [
       scaleActive ? `計量対象: 棚 ${scaleActive.index} (${scaleActive.orderId})` : '計量対象: なし',
       `計量待ちキュー: ${scaleQueue.length} 件（最大 ${metrics.scaleMaxQueueLength}）`,
       `計量機使用率: ${metrics.scaleUtilization.toFixed(1)} %`,
       '全ライン共有・1台 FIFO 処理',
     ],
+    inputConnections: INPUT_CONNECTIONS_BY_ID.scale,
     connections: EQUIPMENT_PLACEMENTS.scale.connections,
   }
 
@@ -330,57 +400,69 @@ export function buildFactory3DSnapshot(input: Factory3DAdapterInput): Factory3DR
 
   const shippingState: EquipmentRenderState = {
     id: 'shipping',
+    unitCode: EQUIPMENT_UNIT_CODES.shipping,
     name: EQUIPMENT_PLACEMENTS.shipping.name,
     category: 'shipping',
     position: EQUIPMENT_PLACEMENTS.shipping.position,
     rotationY: EQUIPMENT_PLACEMENTS.shipping.rotationY,
     state: shippingGateOpenness > 0 ? 'complete' : started && running ? 'active' : 'waiting',
     statusLabel: shippingGateOpenness > 0 ? '出荷ゲート開放中' : started ? '出荷待機' : '停止中',
+    warning: null,
     installed: true,
     orderId: lastShipment?.orderId ?? null,
     progressRatio: shippingGateOpenness,
     progressText: `累計 ${metrics.shipped} 個`,
+    processedCountLabel: `${metrics.shipped.toLocaleString('ja-JP')} 個`,
     details: [
       `今回稼働出荷数: ${metrics.shipped.toLocaleString('ja-JP')} 個`,
       lastShipment ? `直近出荷: ${lastShipment.orderId} (+${lastShipment.revenueDelta} Cr)` : '直近出荷: なし',
     ],
+    inputConnections: INPUT_CONNECTIONS_BY_ID.shipping,
     connections: EQUIPMENT_PLACEMENTS.shipping.connections,
   }
 
   const analysisState: EquipmentRenderState = {
     id: 'analysis',
+    unitCode: EQUIPMENT_UNIT_CODES.analysis,
     name: EQUIPMENT_PLACEMENTS.analysis.name,
     category: 'analysis',
     position: EQUIPMENT_PLACEMENTS.analysis.position,
     rotationY: EQUIPMENT_PLACEMENTS.analysis.rotationY,
     state: 'waiting',
     statusLabel: '性能試験待機',
+    warning: null,
     installed: true,
     route: EQUIPMENT_PLACEMENTS.analysis.route,
     orderId: null,
     progressRatio: null,
     progressText: null,
+    processedCountLabel: `${metrics.revenueRate.toFixed(1)} Cr/100T`,
     details: [
       `売上レート: ${metrics.revenueRate.toFixed(1)} Cr/100 Tick`,
       `ライン平均稼働率: ${metrics.lineUtilization.toFixed(1)} %`,
       'アルゴリズム性能試験画面へ遷移可能',
     ],
+    inputConnections: INPUT_CONNECTIONS_BY_ID.analysis,
     connections: EQUIPMENT_PLACEMENTS.analysis.connections,
   }
 
   const logisticsState: EquipmentRenderState = {
     id: 'logistics',
+    unitCode: EQUIPMENT_UNIT_CODES.logistics,
     name: EQUIPMENT_PLACEMENTS.logistics.name,
     category: 'logistics',
     position: EQUIPMENT_PLACEMENTS.logistics.position,
     rotationY: EQUIPMENT_PLACEMENTS.logistics.rotationY,
     state: 'locked',
     statusLabel: '未解放',
+    warning: null,
     installed: false,
     orderId: null,
     progressRatio: null,
     progressText: null,
+    processedCountLabel: null,
     details: ['将来の拡張予定設備（現在は非稼働）'],
+    inputConnections: INPUT_CONNECTIONS_BY_ID.logistics,
     connections: EQUIPMENT_PLACEMENTS.logistics.connections,
   }
 
@@ -403,6 +485,7 @@ export function buildFactory3DSnapshot(input: Factory3DAdapterInput): Factory3DR
   const lineBHasInbound = lineBState.installed && lineBState.statusLabel === '部品受取'
   const lineAShipping = shippingGateOpenness > 0 && lastShipment?.lineId === 'A'
   const lineBShipping = shippingGateOpenness > 0 && lastShipment?.lineId === 'B'
+  const warehouseDispatching = running && (lineAHasInbound || lineBHasInbound || scaleActive !== null)
 
   const conveyors: readonly ConveyorRenderState[] = CONVEYOR_ROUTES.map(route => {
     switch (route.id) {
@@ -546,9 +629,12 @@ export function buildFactory3DSnapshot(input: Factory3DAdapterInput): Factory3DR
     installedLines: metrics.installedLines,
     lineBJustInstalled,
     shippingGateOpenness,
+    lastShipmentLineId,
+    warehouseDispatching,
     scaleActive,
     scaleQueueLength: scaleQueue.length,
     scaleUtilization: metrics.scaleUtilization,
+    totalPower: metrics.totalPower,
     equipments,
     equipmentById,
     warehouseSlots: buildWarehouseSlots(simulation, warehouseCapacity),

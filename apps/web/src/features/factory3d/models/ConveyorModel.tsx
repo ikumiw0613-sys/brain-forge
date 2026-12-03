@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import * as THREE from 'three'
+import type * as THREE from 'three'
 import { computeBeltAdvance } from '../adapters/animationMapper'
 import { CONVEYOR_ROUTES } from '../adapters/coordinateMapper'
 import type { ConveyorRoute } from '../adapters/coordinateMapper'
 import type { ConveyorRenderState } from '../adapters/factoryRenderAdapter'
 import type { ConveyorSpeed } from '../../game/conveyor'
-import { createConveyorBeltTexture, PALETTE } from './sharedMaterials'
+import { createConveyorBeltTextures } from './sharedMaterials'
 import type { SharedMaterialSet } from './sharedMaterials'
 
 type SegmentData = {
@@ -51,142 +51,249 @@ function ConveyorRouteMesh({
   materials: SharedMaterialSet
 }) {
   const segments = useMemo(() => buildSegments(route), [route])
-  const beltTextures = useMemo(
+  const beltTexturePairs = useMemo(
     () => segments.map(seg => {
-      const tex = createConveyorBeltTexture()
-      tex.repeat.set(1, Math.max(1, seg.length * 1.1))
-      return tex
+      const pair = createConveyorBeltTextures()
+      const repeatY = Math.max(1, seg.length * 1.15)
+      pair.map.repeat.set(1, repeatY)
+      pair.bumpMap.repeat.set(1, repeatY)
+      return pair
     }),
     [segments],
   )
   useEffect(() => () => {
-    for (const tex of beltTextures) tex.dispose()
-  }, [beltTextures])
+    for (const pair of beltTexturePairs) {
+      pair.map.dispose()
+      pair.bumpMap.dispose()
+    }
+  }, [beltTexturePairs])
 
   const rollerRefs = useRef<Array<THREE.Mesh | null>>([])
+  const turntableRefs = useRef<Array<THREE.Mesh | null>>([])
+  const motorShaftRefs = useRef<Array<THREE.Mesh | null>>([])
 
   useFrame((_, delta) => {
     const step = computeBeltAdvance(delta, state.active, speed)
     if (step === 0) return
-    for (const tex of beltTextures) {
-      // Texture moves along positive local Z direction (+forward along conveyor)
-      tex.offset.y = (tex.offset.y - step) % 1
+    for (const pair of beltTexturePairs) {
+      // Advance UV along +Z forward travel direction (v=1 at -Z start -> v=0 at +Z end)
+      const nextOffset = (pair.map.offset.y + step) % 1
+      pair.map.offset.y = nextOffset
+      pair.bumpMap.offset.y = nextOffset
     }
     for (const roller of rollerRefs.current) {
-      if (roller) roller.rotation.x += step * 4.5
+      if (roller) roller.rotation.x += step * 4.8
+    }
+    for (const disc of turntableRefs.current) {
+      if (disc) disc.rotation.y += step * 2.2
+    }
+    for (const shaft of motorShaftRefs.current) {
+      if (shaft) shaft.rotation.x += step * 7.5
     }
   })
 
   if (route.kind === 'analysis') {
-    // Ground-level armored data conduit connecting Factory to Analysis Lab
+    // Ground-level armored fiber & telemetry cable tray connecting Line A to Analysis Lab
     return (
       <group name={`conveyor-${route.id}`}>
-        {segments.map((seg, idx) => (
-          <group key={idx} position={[seg.midX, seg.midY, seg.midZ]} rotation={[0, seg.angleY, 0]}>
-            <mesh material={materials.metalDark} receiveShadow castShadow>
-              <boxGeometry args={[route.beltWidth, 0.14, seg.length]} />
-            </mesh>
-            <mesh position={[0, 0.08, 0]} material={emphasizeRoutes ? materials.cyanEmissive : materials.metalFrame}>
-              <boxGeometry args={[0.12, 0.04, seg.length]} />
-            </mesh>
-          </group>
-        ))}
+        {segments.map((seg, idx) => {
+          const clampCount = Math.max(2, Math.floor(seg.length / 0.9))
+          return (
+            <group key={idx} position={[seg.midX, seg.midY, seg.midZ]} rotation={[0, seg.angleY, 0]}>
+              <mesh position={[0, -0.04, 0]} material={materials.metalDark} receiveShadow castShadow>
+                <boxGeometry args={[route.beltWidth + 0.12, 0.14, seg.length + 0.16]} />
+              </mesh>
+              <mesh position={[-0.1, 0.05, 0]} rotation={[Math.PI / 2, 0, 0]} material={materials.cableRubber}>
+                <cylinderGeometry args={[0.045, 0.045, seg.length + 0.12, 8]} />
+              </mesh>
+              <mesh position={[0.1, 0.05, 0]} rotation={[Math.PI / 2, 0, 0]} material={materials.cableRubber}>
+                <cylinderGeometry args={[0.045, 0.045, seg.length + 0.12, 8]} />
+              </mesh>
+              <mesh position={[0, 0.07, 0]} material={emphasizeRoutes ? materials.cyanEmissive : materials.coolerSlate}>
+                <boxGeometry args={[0.07, 0.03, seg.length]} />
+              </mesh>
+              {Array.from({ length: clampCount }, (_, cIdx) => {
+                const cz = -seg.length / 2 + (cIdx + 0.5) * (seg.length / clampCount)
+                return (
+                  <mesh key={cIdx} position={[0, 0.05, cz]} material={materials.metalFrame}>
+                    <boxGeometry args={[route.beltWidth + 0.16, 0.1, 0.09]} />
+                  </mesh>
+                )
+              })}
+            </group>
+          )
+        })}
       </group>
     )
   }
 
-  const railMaterial = !state.installed
+  const railTrimMaterial = !state.installed
     ? materials.lockedMetal
     : emphasizeRoutes || state.highlighted
       ? materials.cyanEmissive
       : route.kind === 'sorting'
         ? materials.orangeFrame
-        : materials.metalFrame
+        : state.active
+          ? materials.cyanEmissive
+          : materials.coolerSlate
 
-  const rollerIndices: number[] = []
   let rollerCounter = 0
 
   return (
     <group name={`conveyor-${route.id}`}>
       {segments.map((seg, segIdx) => {
-        const supportCount = Math.max(2, Math.floor(seg.length / 2.2) + 1)
-        const rollerCount = Math.max(2, Math.floor(seg.length / 0.85))
+        const spanLength = seg.length + 0.16
+        const supportCount = Math.max(2, Math.floor(seg.length / 2.0) + 1)
+        const rollerCount = Math.max(2, Math.floor(seg.length / 0.72))
+        const ribCount = Math.max(2, Math.floor(seg.length / 1.05))
+        const legHeight = Math.max(0.2, seg.midY - 0.18)
+        const hasDriveMotor = seg.length >= 1.9 && state.installed
+
         return (
           <group key={segIdx} position={[seg.midX, seg.midY, seg.midZ]} rotation={[0, seg.angleY, 0]}>
-            {/* Belt deck structure */}
-            <mesh position={[0, -0.09, 0]} material={materials.metalDark} castShadow receiveShadow>
-              <boxGeometry args={[route.beltWidth + 0.16, 0.16, seg.length]} />
+            {/* Ground contact shadow directly beneath conveyor span */}
+            <mesh
+              position={[0, -seg.midY + 0.02, 0]}
+              rotation={[-Math.PI / 2, 0, 0]}
+              material={materials.contactShadow}
+              renderOrder={1}
+            >
+              <planeGeometry args={[route.beltWidth + 0.7, spanLength + 0.25]} />
             </mesh>
-            {/* Moving textured belt surface */}
-            <mesh position={[0, 0, 0]} receiveShadow>
-              <boxGeometry args={[route.beltWidth, 0.04, seg.length]} />
+
+            {/* Heavy cast-steel trough chassis */}
+            <mesh position={[0, -0.1, 0]} material={materials.metalDark} castShadow receiveShadow>
+              <boxGeometry args={[route.beltWidth + 0.2, 0.18, spanLength]} />
+            </mesh>
+            {/* Lower structural truss spine */}
+            <mesh position={[0, -0.22, 0]} material={materials.metalFrame} castShadow>
+              <boxGeometry args={[route.beltWidth - 0.12, 0.08, spanLength - 0.1]} />
+            </mesh>
+
+            {/* Moving embossed slatted belt deck */}
+            <mesh position={[0, 0.01, 0]} receiveShadow>
+              <boxGeometry args={[route.beltWidth, 0.045, spanLength]} />
               <meshStandardMaterial
-                map={beltTextures[segIdx]}
-                color={state.installed ? '#FFFFFF' : '#8A9196'}
-                roughness={0.78}
-                metalness={0.12}
+                map={beltTexturePairs[segIdx].map}
+                bumpMap={beltTexturePairs[segIdx].bumpMap}
+                bumpScale={0.028}
+                color={state.installed ? '#FFFFFF' : '#7E868C'}
+                roughness={0.68}
+                metalness={0.28}
               />
             </mesh>
-            {/* Left & right side guard rails */}
+
+            {/* Metallic side guard channels with upper guide rail & structural side ribs */}
             {([-1, 1] as const).map(side => (
-              <group key={side} position={[side * (route.beltWidth / 2 + 0.07), 0.05, 0]}>
+              <group key={side} position={[side * (route.beltWidth / 2 + 0.085), 0.04, 0]}>
                 <mesh material={materials.metalFrame} castShadow>
-                  <boxGeometry args={[0.1, 0.18, seg.length]} />
+                  <boxGeometry args={[0.12, 0.22, spanLength]} />
                 </mesh>
-                <mesh position={[0, 0.1, 0]} material={railMaterial}>
-                  <boxGeometry args={[0.045, 0.04, seg.length]} />
+                <mesh position={[0, 0.12, 0]} material={materials.shellLight} castShadow>
+                  <boxGeometry args={[0.09, 0.05, spanLength]} />
                 </mesh>
+                <mesh position={[side * 0.062, 0.04, 0]} material={railTrimMaterial}>
+                  <boxGeometry args={[0.025, 0.05, spanLength - 0.12]} />
+                </mesh>
+                {Array.from({ length: ribCount }, (_, rIdx) => {
+                  const rz = -seg.length / 2 + (rIdx + 0.5) * (seg.length / ribCount)
+                  return (
+                    <mesh key={rIdx} position={[side * 0.02, -0.02, rz]} material={materials.metalDark}>
+                      <boxGeometry args={[0.14, 0.26, 0.07]} />
+                    </mesh>
+                  )
+                })}
               </group>
             ))}
-            {/* Support legs grounded to concrete floor */}
-            {Array.from({ length: supportCount }, (_, sIdx) => {
-              const zOffset = -seg.length / 2 + 0.35 + (sIdx * Math.max(0, seg.length - 0.7)) / Math.max(1, supportCount - 1)
-              const legHeight = Math.max(0.2, seg.midY - 0.16)
-              return (
-                <group key={sIdx} position={[0, -legHeight / 2 - 0.14, zOffset]}>
-                  <mesh position={[-route.beltWidth / 2, 0, 0]} material={materials.metalFrame} castShadow>
-                    <boxGeometry args={[0.1, legHeight, 0.1]} />
-                  </mesh>
-                  <mesh position={[route.beltWidth / 2, 0, 0]} material={materials.metalFrame} castShadow>
-                    <boxGeometry args={[0.1, legHeight, 0.1]} />
-                  </mesh>
-                  <mesh position={[0, -legHeight / 2 + 0.05, 0]} material={materials.metalDark}>
-                    <boxGeometry args={[route.beltWidth + 0.14, 0.08, 0.14]} />
-                  </mesh>
-                </group>
-              )
-            })}
-            {/* Rotating rollers beneath belt edges */}
+
+            {/* Visible 3D rotating steel rollers along bed edges & end transitions */}
             {Array.from({ length: rollerCount }, (_, rIdx) => {
               const refIndex = rollerCounter++
-              rollerIndices.push(refIndex)
               const zPos = -seg.length / 2 + (rIdx + 0.5) * (seg.length / rollerCount)
               return (
                 <mesh
                   key={rIdx}
                   ref={node => { rollerRefs.current[refIndex] = node }}
-                  position={[0, -0.02, zPos]}
+                  position={[0, 0.015, zPos]}
                   rotation={[0, 0, Math.PI / 2]}
+                  material={materials.chromeSteel}
                 >
-                  <cylinderGeometry args={[0.05, 0.05, route.beltWidth - 0.08, 8]} />
-                  <meshStandardMaterial color={PALETTE.shellMid} roughness={0.4} metalness={0.7} />
+                  <cylinderGeometry args={[0.048, 0.048, route.beltWidth + 0.12, 8]} />
                 </mesh>
               )
             })}
+
+            {/* Grounded H-frame support stanchions with bolted baseplates */}
+            {Array.from({ length: supportCount }, (_, sIdx) => {
+              const zOffset = -seg.length / 2 + 0.32 + (sIdx * Math.max(0, seg.length - 0.64)) / Math.max(1, supportCount - 1)
+              return (
+                <group key={sIdx} position={[0, -legHeight / 2 - 0.18, zOffset]}>
+                  <mesh position={[-route.beltWidth / 2 - 0.02, 0, 0]} material={materials.metalFrame} castShadow>
+                    <boxGeometry args={[0.11, legHeight, 0.11]} />
+                  </mesh>
+                  <mesh position={[route.beltWidth / 2 + 0.02, 0, 0]} material={materials.metalFrame} castShadow>
+                    <boxGeometry args={[0.11, legHeight, 0.11]} />
+                  </mesh>
+                  <mesh position={[0, 0.04, 0]} material={materials.metalDark}>
+                    <boxGeometry args={[route.beltWidth + 0.08, 0.07, 0.08]} />
+                  </mesh>
+                  <mesh position={[0, -legHeight / 2 + 0.04, 0]} material={materials.metalDark} receiveShadow>
+                    <boxGeometry args={[route.beltWidth + 0.34, 0.08, 0.22]} />
+                  </mesh>
+                </group>
+              )
+            })}
+
+            {/* Compact side-mounted drive motor & spinning coupling synchronized to belt motion */}
+            {hasDriveMotor && (
+              <group position={[route.beltWidth / 2 + 0.26, -0.1, 0]}>
+                <mesh material={materials.metalDark} castShadow>
+                  <boxGeometry args={[0.26, 0.26, 0.34]} />
+                </mesh>
+                <mesh position={[0.18, 0, 0]} rotation={[0, 0, Math.PI / 2]} material={materials.coolerSlate} castShadow>
+                  <cylinderGeometry args={[0.12, 0.12, 0.32, 10]} />
+                </mesh>
+                <mesh
+                  ref={node => { motorShaftRefs.current[segIdx] = node }}
+                  position={[0.36, 0, 0]}
+                  material={materials.chromeSteel}
+                >
+                  <boxGeometry args={[0.04, 0.16, 0.04]} />
+                </mesh>
+                <mesh position={[0.18, 0.14, 0]} material={state.active ? materials.cyanEmissive : materials.orangeDark}>
+                  <boxGeometry args={[0.12, 0.06, 0.12]} />
+                </mesh>
+              </group>
+            )}
           </group>
         )
       })}
-      {/* Corner turntable pads at intermediate waypoints */}
+
+      {/* Sleek chamfered cylindrical corner turn housings with rotating turntable disc */}
       {route.waypoints.slice(1, -1).map(([wx, wy, wz], idx) => (
         <group key={idx} position={[wx, wy, wz]}>
-          <mesh position={[0, -0.07, 0]} material={materials.metalDark} castShadow receiveShadow>
-            <boxGeometry args={[route.beltWidth + 0.24, 0.18, route.beltWidth + 0.24]} />
+          <mesh position={[0, -0.06, 0]} material={materials.metalDark} castShadow receiveShadow>
+            <cylinderGeometry args={[route.beltWidth * 0.56, route.beltWidth * 0.58, 0.24, 12]} />
           </mesh>
-          <mesh position={[0, 0.02, 0]} material={materials.metalFrame} receiveShadow>
-            <cylinderGeometry args={[route.beltWidth * 0.48, route.beltWidth * 0.48, 0.04, 16]} />
+          <mesh position={[0, 0.07, 0]} material={materials.metalFrame} castShadow>
+            <cylinderGeometry args={[route.beltWidth * 0.54, route.beltWidth * 0.56, 0.08, 12]} />
+          </mesh>
+          <mesh
+            ref={node => { turntableRefs.current[idx] = node }}
+            position={[0, 0.055, 0]}
+            material={materials.ribbedDark}
+            receiveShadow
+          >
+            <cylinderGeometry args={[route.beltWidth * 0.44, route.beltWidth * 0.44, 0.08, 16]} />
+          </mesh>
+          <mesh position={[0, 0.115, 0]} rotation={[-Math.PI / 2, 0, 0]} material={railTrimMaterial}>
+            <ringGeometry args={[route.beltWidth * 0.43, route.beltWidth * 0.5, 16]} />
           </mesh>
           <mesh position={[0, -wy / 2 - 0.06, 0]} material={materials.metalFrame} castShadow>
-            <cylinderGeometry args={[0.22, 0.28, Math.max(0.2, wy - 0.14), 10]} />
+            <cylinderGeometry args={[0.2, 0.26, Math.max(0.2, wy - 0.16), 12]} />
+          </mesh>
+          <mesh position={[0, -wy + 0.04, 0]} material={materials.metalDark} receiveShadow>
+            <cylinderGeometry args={[0.36, 0.4, 0.08, 12]} />
           </mesh>
         </group>
       ))}

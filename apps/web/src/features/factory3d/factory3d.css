@@ -1,9 +1,9 @@
 .f3d-stage {
   position: relative;
   width: 100%;
-  height: clamp(460px, 64vh, 760px);
-  min-height: 440px;
-  background: linear-gradient(180deg, #d9e3e8 0%, #c8d2d7 100%);
+  height: clamp(500px, 78vh, 880px);
+  min-height: 460px;
+  background: linear-gradient(180deg, #cfd6da 0%, #c1c8cc 100%);
   overflow: hidden;
   user-select: none;
 }
@@ -22,27 +22,123 @@
   text-align: center;
 }
 
-/* 3D floating equipment tags */
+/* Projected 2D floating labels layer */
+.f3d-labels-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.f3d-label-anchor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  visibility: hidden;
+  will-change: transform;
+  pointer-events: none;
+}
+
+/* Status SVG icon styling (paired with shape, never color-only) */
+.f3d-status-svg {
+  flex: none;
+  vertical-align: -2px;
+  color: #9cb4c5;
+}
+.f3d-status-svg[data-state="active"] { color: #58e0f8; }
+.f3d-status-svg[data-state="complete"] { color: #6ce8a0; }
+.f3d-status-svg[data-state="paused"] { color: #f6c465; }
+.f3d-status-svg[data-state="warning"] { color: #f7b84b; }
+.f3d-status-svg[data-state="error"] { color: #ff806b; }
+.f3d-status-svg[data-state="uninstalled"] { color: #e8b366; }
+
+/* 3-tier equipment tags: compact pill (default), hover detail card, selected card, full */
 .f3d-tag {
   display: inline-flex;
   flex-direction: column;
   align-items: center;
   gap: 2px;
   padding: 4px 8px;
-  border: 1px solid rgba(56, 72, 84, 0.72);
-  border-radius: 6px;
-  background: rgba(20, 31, 41, 0.86);
+  border: 1px solid rgba(72, 95, 114, 0.8);
+  border-radius: 5px;
+  background: rgba(15, 25, 35, 0.88);
   color: #f0f6fa;
-  font-size: 11px;
+  font-size: 10.5px;
   line-height: 1.25;
   white-space: nowrap;
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
-  backdrop-filter: blur(4px);
+  backdrop-filter: blur(5px);
+}
+
+.f3d-tag[data-tier="compact"] {
+  padding: 2px 6px;
+  border-radius: 999px;
+  border-color: rgba(74, 96, 114, 0.72);
+  background: rgba(14, 24, 34, 0.8);
+}
+
+.f3d-tag[data-warning="true"] {
+  border-color: rgba(242, 181, 64, 0.9);
+  background: rgba(42, 29, 14, 0.9);
+}
+
+.f3d-tag[data-state="error"] {
+  border-color: rgba(238, 100, 82, 0.92);
+  background: rgba(52, 20, 20, 0.92);
+}
+
+.f3d-tag[data-tier="hover"] {
+  border-color: rgba(114, 214, 236, 0.88);
+  background: rgba(15, 28, 40, 0.94);
 }
 
 .f3d-tag[data-selected="true"] {
-  border-color: #58cde5;
-  box-shadow: 0 0 0 2px rgba(88, 205, 229, 0.45);
+  border-color: #4bd8f5;
+  box-shadow: 0 0 0 2px rgba(75, 216, 245, 0.38), 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+.f3d-tag-compact {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.f3d-tag-code {
+  font: 700 9.5px/1 Consolas, "Segoe UI", monospace;
+  letter-spacing: .04em;
+  color: #c8dce8;
+}
+
+.f3d-tag-warn-text {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #ffd685;
+}
+
+.f3d-tag-close-status {
+  display: none;
+  font-size: 9.5px;
+  color: #b8d2e2;
+  padding-inline-start: 3px;
+  border-inline-start: 1px solid rgba(120, 150, 172, 0.45);
+}
+
+/* Distance-based adaptive detail levels */
+.f3d-label-anchor[data-distance="far"] .f3d-tag[data-tier="compact"] {
+  padding: 3px 4px;
+}
+.f3d-label-anchor[data-distance="far"] .f3d-tag[data-tier="compact"]:not([data-warning="true"]):not([data-state="error"]) .f3d-tag-code {
+  display: none;
+}
+.f3d-label-anchor[data-distance="close"] .f3d-tag-close-status {
+  display: inline;
+}
+
+.f3d-tag-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 
 .f3d-tag-name {
@@ -54,78 +150,114 @@
   font-size: 10px;
   color: #cbdbe7;
 }
-
 .f3d-tag[data-state="active"] .f3d-tag-status { color: #7ce6fa; }
 .f3d-tag[data-state="complete"] .f3d-tag-status { color: #84ebaa; }
 .f3d-tag[data-state="paused"] .f3d-tag-status { color: #ffd47d; }
 .f3d-tag[data-state="error"] .f3d-tag-status { color: #ff9c87; }
+.f3d-tag[data-warning="true"] .f3d-tag-status { color: #ffd57d; }
 .f3d-tag[data-state="uninstalled"] .f3d-tag-status { color: #f2be76; }
 
+.f3d-tag-progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+}
+
 .f3d-tag-meta {
-  font-size: 10px;
+  font-size: 9.5px;
   color: #a9bfcf;
   font-variant-numeric: tabular-nums;
+}
+
+.f3d-tag-bar {
+  flex: 1;
+  min-width: 44px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(74, 96, 114, 0.5);
+  overflow: hidden;
+}
+.f3d-tag-bar > span {
+  display: block;
+  height: 100%;
+  background: #4edcf5;
 }
 
 .f3d-item-badge {
   display: inline-block;
   padding: 2px 6px;
   border-radius: 4px;
-  background: rgba(18, 28, 38, 0.88);
-  border: 1px solid rgba(88, 205, 229, 0.65);
+  background: rgba(16, 26, 36, 0.88);
+  border: 1px solid rgba(78, 200, 224, 0.65);
   color: #e9f9ff;
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 700;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
 .f3d-item-badge[data-status="queued"] {
-  border-color: rgba(230, 179, 76, 0.85);
+  border-color: rgba(242, 181, 64, 0.9);
   color: #ffe4a8;
 }
 
 .f3d-item-badge[data-status="outbound"] {
-  border-color: rgba(92, 214, 141, 0.85);
+  border-color: rgba(84, 214, 136, 0.88);
   color: #c8f7d9;
 }
 
-/* Camera & display overlay toolbar */
+/* Bottom-left compact 3D view controls bar */
 .f3d-camera-bar {
   position: absolute;
   left: 12px;
   bottom: 12px;
-  z-index: 6;
-  display: flex;
+  z-index: 8;
+  display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  max-width: calc(100% - 24px);
-  padding: 6px 8px;
-  border: 1px solid rgba(56, 74, 88, 0.72);
-  border-radius: 8px;
-  background: rgba(16, 26, 36, 0.84);
-  backdrop-filter: blur(6px);
+  gap: 5px;
+  padding: 5px 7px;
+  border: 1px solid rgba(64, 92, 114, 0.8);
+  border-radius: 7px;
+  background: rgba(13, 23, 34, 0.88);
+  box-shadow: 0 4px 16px rgba(4, 10, 18, 0.38);
+  backdrop-filter: blur(8px);
+}
+
+.f3d-label-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding-inline-end: 4px;
+  border-inline-end: 1px solid #2b4459;
+}
+
+.f3d-bar-caption {
+  color: #93afc4;
+  font-size: .68rem;
+  font-weight: 700;
+  padding-inline: 2px 3px;
 }
 
 .f3d-camera-bar button {
-  padding: 5px 9px;
-  border: 1px solid #49667a;
-  border-radius: 5px;
-  background: #1b3143;
-  color: #eaf6ff;
-  font: 650 0.74rem/1.3 "Segoe UI", "Yu Gothic UI", sans-serif;
+  padding: 4px 8px;
+  border: 1px solid #415e74;
+  border-radius: 4px;
+  background: #172b3e;
+  color: #e4f3fc;
+  font: 650 0.71rem/1.3 "Segoe UI", "Yu Gothic UI", sans-serif;
   cursor: pointer;
 }
 
 .f3d-camera-bar button:hover {
-  background: #284961;
+  background: #23435c;
 }
 
 .f3d-camera-bar button[aria-pressed="true"] {
-  border-color: #58cde5;
-  background: #16485a;
-  color: #d7fbff;
+  border-color: #4cc8e6;
+  background: #16485e;
+  color: #e2fcff;
 }
 
 .f3d-camera-bar button:focus-visible {
@@ -133,26 +265,37 @@
   outline-offset: 2px;
 }
 
-.f3d-camera-hint {
-  margin-inline-start: 4px;
-  color: #b7cad8;
-  font-size: 0.71rem;
+.f3d-controls-hint {
+  position: absolute;
+  right: 12px;
+  bottom: 16px;
+  z-index: 6;
+  padding: 4px 9px;
+  border: 1px solid rgba(58, 82, 102, 0.65);
+  border-radius: 6px;
+  background: rgba(13, 23, 34, 0.78);
+  color: #a9c0d1;
+  font-size: .68rem;
+  pointer-events: none;
+  backdrop-filter: blur(5px);
 }
 
-/* Equipment Inspector panel */
+/* Equipment Inspector panel (right-side contextual drawer, only visible when selected) */
 .f3d-inspector {
   position: absolute;
-  top: 12px;
+  top: 56px;
   right: 12px;
-  z-index: 7;
-  width: min(290px, calc(100% - 24px));
+  z-index: 9;
+  width: min(300px, calc(100% - 24px));
+  max-height: calc(100% - 124px);
+  overflow: auto;
   padding: 11px 13px;
-  border: 1px solid #4f7085;
-  border-radius: 9px;
-  background: rgba(15, 25, 36, 0.92);
+  border: 1px solid #4d6f86;
+  border-radius: 8px;
+  background: rgba(13, 23, 34, 0.94);
   color: #e4f0f8;
-  font-size: 0.78rem;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  font-size: 0.77rem;
+  box-shadow: 0 10px 28px rgba(4, 10, 18, 0.48);
   backdrop-filter: blur(8px);
 }
 
@@ -166,31 +309,54 @@
 
 .f3d-inspector-category {
   margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   color: #93b5c9;
   font-size: 0.68rem;
   font-weight: 650;
 }
 
+.f3d-inspector-code {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: #1d364a;
+  border: 1px solid #456880;
+  color: #8ee5f9;
+  font: 750 .66rem Consolas, monospace;
+}
+
 .f3d-inspector-head h3 {
   margin: 2px 0 0;
   color: #f4fbff;
-  font-size: 0.96rem;
+  font-size: 0.95rem;
 }
 
 .f3d-inspector-close {
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   border: 1px solid #496578;
-  border-radius: 5px;
+  border-radius: 4px;
   background: #1b3042;
   color: #dbeaf5;
   font-size: 1rem;
   line-height: 1;
   cursor: pointer;
 }
+.f3d-inspector-close:hover { background: #29465c; }
 
-.f3d-inspector-close:hover {
-  background: #29465c;
+.f3d-inspector-warning {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 5px 8px;
+  border: 1px solid rgba(242, 181, 64, 0.75);
+  border-radius: 5px;
+  background: rgba(54, 38, 16, 0.85);
+  color: #ffd98a;
+  font-size: .72rem;
+  font-weight: 700;
 }
 
 .f3d-inspector-list {
@@ -205,24 +371,73 @@
 .f3d-inspector-list > div {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   gap: 8px;
 }
 
-.f3d-inspector-list dt {
-  color: #a9c1d3;
+.f3d-inspector-progress-row {
+  gap: 8px;
+}
+.f3d-inspector-progress-row progress {
+  flex: 1;
+  height: 6px;
+  accent-color: #53dcf5;
+}
+.f3d-inspector-progress-row span {
+  font: 700 .72rem Consolas, monospace;
+  color: #b7d2e4;
 }
 
+.f3d-inspector-list dt { color: #a9c1d3; }
 .f3d-inspector-list dd {
   margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-weight: 700;
   color: #f0f8ff;
   font-variant-numeric: tabular-nums;
 }
-
 .f3d-inspector-list dd[data-state="active"] { color: #6ce3fa; }
 .f3d-inspector-list dd[data-state="complete"] { color: #84ebaa; }
 .f3d-inspector-list dd[data-state="error"] { color: #ff9f8b; }
 .f3d-inspector-list dd[data-state="paused"] { color: #ffd47d; }
+
+.f3d-inspector-links {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #2b4356;
+}
+
+.f3d-conn-label {
+  display: block;
+  margin-bottom: 4px;
+  color: #93b0c4;
+  font-size: .67rem;
+  font-weight: 700;
+}
+
+.f3d-conn-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.f3d-conn-chips button {
+  padding: 3px 7px;
+  border: 1px solid #3c5d74;
+  border-radius: 4px;
+  background: #152b3d;
+  color: #d6ecf9;
+  font: 650 .7rem/1.3 "Segoe UI", "Yu Gothic UI", sans-serif;
+  cursor: pointer;
+}
+.f3d-conn-chips button:hover {
+  border-color: #58cde5;
+  background: #1d3f57;
+}
 
 .f3d-inspector-details {
   margin: 8px 0 0;
@@ -230,7 +445,7 @@
   display: grid;
   gap: 3px;
   color: #c7d9e6;
-  font-size: 0.74rem;
+  font-size: 0.73rem;
   line-height: 1.45;
 }
 
@@ -245,69 +460,46 @@
   font-weight: 700;
   text-decoration: none;
 }
+.f3d-inspector-link:hover { background: #1f6178; }
 
-.f3d-inspector-link:hover {
-  background: #1f6178;
-}
-
-/* View mode switch & header controls in WorldMap */
+/* View mode switch inside Top HUD */
 .map-view-switch {
   display: inline-flex;
   border: 1px solid #3f5d73;
-  border-radius: 6px;
+  border-radius: 5px;
   overflow: hidden;
   background: #102030;
 }
 
 .map-view-switch button {
-  padding: 4px 10px;
+  padding: 4px 8px;
   border: 0;
   background: transparent;
   color: #b7cede;
-  font: 650 0.75rem/1.3 "Segoe UI", "Yu Gothic UI", sans-serif;
+  font: 700 0.72rem/1.2 "Segoe UI", "Yu Gothic UI", sans-serif;
   cursor: pointer;
 }
 
 .map-view-switch button[aria-pressed="true"] {
-  background: #1d5678;
+  background: #1a5473;
   color: #f0fbff;
-}
-
-.map-speed-select {
-  padding: 4px 7px;
-  border: 1px solid #48677c;
-  border-radius: 5px;
-  background: #142738;
-  color: #e8f4fc;
-  font: 650 0.76rem "Segoe UI", "Yu Gothic UI", sans-serif;
-}
-
-.map-reset-control {
-  min-height: 36px;
-  padding: 4px 10px;
-  border: 1px solid #566e80;
-  border-radius: 6px;
-  background: #1c2f40;
-  color: #d8e7f2;
-  font: inherit;
-  font-weight: 650;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.map-reset-control:hover {
-  background: #274055;
 }
 
 @media (min-width: 961px) {
   .map-scene .f3d-stage {
     height: 100%;
-    min-height: 520px;
+    min-height: 0;
   }
 }
 
-@media (max-width: 720px) {
-  .f3d-camera-hint {
+@media (max-width: 1220px) {
+  .f3d-controls-hint {
     display: none;
+  }
+}
+
+@media (max-width: 960px) {
+  .f3d-camera-bar {
+    bottom: 54px;
   }
 }
