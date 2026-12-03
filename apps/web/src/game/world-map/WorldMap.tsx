@@ -17,7 +17,7 @@ import type { FacilityActivity } from './FacilityLabel'
 import { SiteConnections } from './SiteConnections'
 import { SiteScenery } from './SiteScenery'
 import { Workspace } from '../workspace/Workspace'
-import type { WorkspaceLayout } from '../workspace/windowLayout'
+import type { WindowId, WorkspaceLayout } from '../workspace/windowLayout'
 import { WarehouseGrowth } from '../warehouse/WarehouseGrowth'
 import type { WarehouseGrowthData } from '../warehouse/WarehouseGrowth'
 import { FactoryOrderStatus } from '../warehouse/FactoryOrderStatus'
@@ -133,9 +133,11 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
   const layout = narrow ? narrowSite : wideSite
   const grid = useId()
   const [orderDetailsOpen, setOrderDetailsOpen] = useState(false)
+  const [openWindowRequest, setOpenWindowRequest] = useState<Readonly<{ id: WindowId; nonce: number }> | null>(null)
   const webglSupported = useMemo(() => isWebGLAvailable(), [])
   const [viewMode, setViewMode] = useState<'3d' | '2d'>(() => (webglSupported && metrics ? '3d' : '2d'))
   const show3D = viewMode === '3d' && webglSupported && Boolean(metrics)
+  const openPythonEditor = () => setOpenWindowRequest(current => ({ id: 'python', nonce: (current?.nonce ?? 0) + 1 }))
   const preparing = preparation?.status === 'preparing'
   const sortingError = preparation?.status === 'error'
   const searchFailed = editor?.report.status === 'failed' || (editor?.report.status === 'finished' && !editor.report.verified)
@@ -343,6 +345,17 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
     </div>
   )
 
+  const appliedCodeInfo = useMemo(() => {
+    const evalState = editor?.evaluation
+    if (!evalState) return null
+    return {
+      revision: evalState.activeHash,
+      score: evalState.appliedEvaluation?.summary.totalScore ?? null,
+      maxScore: evalState.appliedEvaluation?.summary.maxScore ?? null,
+      queuedRevision: evalState.queuedHash,
+    }
+  }, [editor?.evaluation])
+
   const snapshot3D = useMemo(() => {
     if (!show3D || !metrics) return null
     return buildFactory3DSnapshot({
@@ -356,8 +369,9 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
       lastShipment: shipment,
       lineBJustInstalled,
       searchFailed,
+      appliedCodeInfo,
     })
-  }, [show3D, simulation, metrics, preparation, started, running, speed, growthData?.growth.capacity, shipment, lineBJustInstalled, searchFailed])
+  }, [show3D, simulation, metrics, preparation, started, running, speed, growthData?.growth.capacity, shipment, lineBJustInstalled, searchFailed, appliedCodeInfo])
 
   const svgMap = (
     <svg className="map-site" viewBox={`0 0 ${layout.width} ${layout.height}`} role="group" aria-label="工場施設">
@@ -496,7 +510,11 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
         <div className="map-scene" data-tools={Boolean(editor && workspace)} data-view-mode={show3D ? '3d' : '2d'}>
           {show3D && snapshot3D ? (
             <Suspense fallback={svgMap}>
-              <Factory3DView snapshot={snapshot3D} fallback={svgMap} />
+              <Factory3DView
+                snapshot={snapshot3D}
+                fallback={svgMap}
+                onOpenCodeEditor={editor && workspace ? openPythonEditor : undefined}
+              />
             </Suspense>
           ) : svgMap}
 
@@ -510,7 +528,13 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
                 paused={started && !running}
                 changedProgram={changedProgram}
                 preparing={preparing}
+                readyToApply={Boolean(
+                  editor?.evaluation
+                  && !editor.evaluation.scoring.running
+                  && editor.evaluation.applyEligibility.reason === 'evaluated-pass',
+                )}
                 onReview={goals.review}
+                onOpenWarehouseEditor={editor && workspace ? openPythonEditor : undefined}
                 warehouseHref={`${import.meta.env.BASE_URL}${routes.warehouse}`}
               />
             </div>
@@ -534,6 +558,15 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
                 <p className="map-search-error" role="alert">
                   部品倉庫で warehouse.py を確認し、修正後に工場を再開してください。
                   <a href={`${import.meta.env.BASE_URL}${routes.warehouse}`}>部品倉庫を開く</a>
+                  {editor?.evaluation && editor.evaluation.lastGoodCode !== editor.program.active && (
+                    <button
+                      type="button"
+                      className="map-revert-good-btn"
+                      onClick={editor.evaluation.revertToLastGoodCode}
+                    >
+                      直前の正常コードへ戻す
+                    </button>
+                  )}
                 </p>
               )}
               {toastText && !sortingError && !searchFailed && (
@@ -601,6 +634,7 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
               defaultTab={sortingEditor ? 'sorting' : 'python'}
               startMinimized
               drawerMode
+              openWindowRequest={openWindowRequest}
               titleActions={{ python: <MapPythonActions {...editor} /> }}
               panels={{
                 python: <MapPythonEditor data={editor} />,

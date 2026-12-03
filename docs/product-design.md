@@ -6,7 +6,7 @@
 | バージョン | 1.0.0 |
 | 作成日 | 2026-12-02 |
 | 対象 | 工場育成型アルゴリズム学習ゲーム「Brain Forge」全体 |
-| 関連文書 | [mvp-design.md](mvp-design.md) / [roadmap.md](roadmap.md) / [architecture-and-security.md](architecture-and-security.md) / [testing-and-harness.md](testing-and-harness.md) |
+| 関連文書 | [mvp-design.md](mvp-design.md) / [roadmap.md](roadmap.md) / [architecture-and-security.md](architecture-and-security.md) / [testing-and-harness.md](testing-and-harness.md) / [benchmark-specification.md](benchmark-specification.md) / [benchmark-baseline-results.md](benchmark-baseline-results.md) |
 
 ## 1. プロダクトの目的
 
@@ -66,10 +66,10 @@ flowchart LR
 | コンベア搬送・校正プロトタイプ | `/prototypes/conveyor/` | **実装済み** | 2 Tick 毎供給、FIFO 保存、速度切替（0.5/1/2倍）、ST-001 校正パネル連携 |
 | 重量探索プロトタイプ | `/prototypes/weight-search/` | **実装済み** | 倉庫棚の重量探索、ロボット動作演出、手動と Python の比較 |
 | 製造ラインプロトタイプ | `/prototypes/manufacturing/` | **実装済み** | `WAITING`/`RECEIVED`/`PROCESSING`/`COMPLETED` 状態遷移、稼働率・待機率・売上レート表示 |
-| 工場拠点マップ & ワークスペース（3D / 2.5D） | `/map/` (`apps/web/src/game/world-map`, `features/factory3d`, `workspace`) | **実装済み** | Three.js / React Three Fiber による昼間工業3D工場マップ（2.5D設計図切替対応、カメラ操作、設備インスペクター）、ドラッグ・最大化・タブ切替可能な作業ウィンドウと配置保存、初回5段階目標（`FactoryObjectives`） |
-| 部品倉庫 & Python 制御 | `/map/?view=warehouse` (`apps/web/src/factory/python`) | **実装済み** | Pyodide Web Worker での `warehouse.py` 実行（`await weigh(index)`）、注文境界でのコード適用予約、下書き自動保存 |
+| 工場拠点マップ & ワークスペース（3D / 2.5D） | `/map/` (`apps/web/src/game/world-map`, `features/factory3d`, `workspace`) | **実装済み** | Three.js / React Three Fiber による昼間工業3D工場マップ（2.5D設計図切替対応、カメラ操作、設備インスペクター）、ドラッグ・最大化・タブ切替可能な作業ウィンドウと配置保存、初回5段階目標（`FactoryObjectives`：ステップ4から `warehouse.py` ドロワー直接起動・評価合格後の適用案内付き） |
+| 部品倉庫 & Python 制御 | `/map/?view=warehouse` (`apps/web/src/factory/python`) | **実装済み** | Pyodide Web Worker での `warehouse.py` 実行（`await weigh(index)`）、ベンチマーク合格（`WH-SCORE-v2` 全 24 ケース AC・コードハッシュ一致）を条件とした工場適用ゲート、注文境界でのコード適用予約、実行時エラー時の安全停止・直前正常コードへの復帰、下書き自動保存 |
 | 工場育成（資金・倉庫拡張） | `/map/`・`?view=warehouse` (`factoryProgress.ts`) | **実装済み** | 売上入金、64/256部品拡張の購入・注文境界での仕分け検証と適用、`localStorage` 永続化 |
-| 探索アルゴリズム性能試験 | `/map/?view=benchmark` (`features/benchmark`) | **実装済み** | 複数 seed・重量分布別（uniform 等）・Tick 数での比較、ヒストグラム・統計表示 |
+| 探索アルゴリズム性能試験 & スコア採点 | `/map/` ドロワー・`/map/?view=benchmark` (`features/benchmark`) | **実装済み** | AHC 型相対コスト採点スイート（`WH-SCORE-v2`：最小/16/64/256/1024部品・境界/中央/非一致/重複/全重量同一/該当なし/非公開計 24 ケース、最大 24,000 点、規模別・分布別集計、初期/前回/適用中/比較用/自己ベスト比較）、規模別計量推移グラフ（`ScalingChart`）、2 コード同条件差分比較、複数 seed・重量分布別工場稼働試験・ヒストグラム（詳細仕様は [benchmark-specification.md](benchmark-specification.md)、開発者向け 80 ケース実測データは [benchmark-baseline-results.md](benchmark-baseline-results.md)） |
 | 仕分け施設（Pyodide 試験） | `/map/?view=sorting` (`features/sorting`) | **実装済み** | `sorting.py` の `sort_parts(a)` 検証、工場起動・拡張時の初期仕分け連携、Pyodide による速度試験 |
 | 仕分けサーバー採点・性能測定（Judge0） | `/api/v1/dev/judge0/*`, `DevSortingJudge.tsx` | **実装途中** | 開発環境（loopback + Vite dev proxy）限定で正当性8ケース・性能12ケース測定を実装済み。本番公開向けの信頼境界分離・ユーザー認証・レート制限は未完 |
 | ST-001 と工場マップの統合導線・チュートリアル | — | **実装途中** | 工場マップ内5段階目標はあるが、`/`（ST-001）と `/map/` を一貫して繋ぐ初回チュートリアル導線は未統合（現状 `/` の戻り先は `/prototypes/conveyor/`） |

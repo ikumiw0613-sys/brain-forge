@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest'
 import { WorldMap } from './WorldMap'
 import { MapEventLog } from './MapOperations'
 import { narrowSite, wideSite } from './siteLayout'
+import { useWindowLayout } from '../workspace/windowLayout'
 import type { ComponentProps } from 'react'
 
 it('renders the production and support facilities and exposes only available ones as keyboard-focusable links', async () => {
@@ -161,6 +162,96 @@ it('shows only a positive revenue increment from a matching recent shipment rece
     expect(gain()).toBeUndefined()
   } finally {
     await act(async () => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it('opens and reopens the warehouse.py drawer from Step 4 goal button, switches tabs on narrow viewports, and falls back to warehouse link without workspace', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  const step4Goals: NonNullable<ComponentProps<typeof WorldMap>['goals']> = {
+    first: { orderId: 'ORD-001', measurements: 8, linearMeasurements: 8, program: 'result = 0' },
+    reviewed: true,
+    revised: null,
+    review() {},
+  }
+  const editorProps: NonNullable<ComponentProps<typeof WorldMap>['editor']> = {
+    draft: 'result = 0',
+    onChange() {},
+    onApply() {},
+    program: { active: 'result = 0', queued: null },
+    report: { status: 'idle' },
+    n: 16,
+    target: 50,
+    measurements: [],
+  }
+
+  function DesktopHarness() {
+    const workspace = useWindowLayout()
+    return (
+      <WorldMap
+        started
+        completed={1}
+        goals={step4Goals}
+        editor={editorProps}
+        sortingEditor={<div>sorting-editor</div>}
+        workspace={workspace}
+      />
+    )
+  }
+
+  try {
+    // Fallback without editor/workspace renders link to warehouse screen
+    await act(async () => root.render(<WorldMap started completed={1} goals={step4Goals} />))
+    const fallbackLink = container.querySelector<HTMLAnchorElement>('.factory-goal-action')!
+    expect(fallbackLink.tagName).toBe('A')
+    expect(fallbackLink.textContent).toBe('部品倉庫を開く')
+    expect(fallbackLink.getAttribute('href')).toBe('/map/?view=warehouse')
+
+    // Desktop with editor & workspace: Step 4 button opens #workspace-python without changing URL
+    const hrefBefore = window.location.href
+    await act(async () => root.render(<DesktopHarness />))
+    const actionBtn = container.querySelector<HTMLButtonElement>('.factory-goal-action')!
+    expect(actionBtn.tagName).toBe('BUTTON')
+    expect(actionBtn.textContent).toBe('warehouse.py を開く')
+    expect(actionBtn.getAttribute('aria-controls')).toBe('workspace-python')
+    expect(container.querySelector<HTMLElement>('.workspace-surface')?.hidden).toBe(true)
+
+    await act(async () => actionBtn.click())
+    expect(window.location.href).toBe(hrefBefore)
+    expect(container.querySelector<HTMLElement>('.workspace-surface')?.hidden).toBe(false)
+    expect(container.querySelector<HTMLElement>('#workspace-python')?.hidden).toBe(false)
+
+    // Closing hides the panel, and clicking Step 4 button again reopens it cleanly
+    const closeBtn = container.querySelector<HTMLButtonElement>('[aria-label="warehouse.pyを閉じる"]')!
+    await act(async () => closeBtn.click())
+    expect(container.querySelector<HTMLElement>('.workspace-surface')?.hidden).toBe(true)
+    await act(async () => container.querySelector<HTMLButtonElement>('.factory-goal-action')!.click())
+    expect(container.querySelector<HTMLElement>('.workspace-surface')?.hidden).toBe(false)
+    expect(container.querySelector<HTMLElement>('#workspace-python')?.hidden).toBe(false)
+
+    // Narrow viewport: switches active mobile tab from sorting to python
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query !== '(min-width: 961px)',
+      addEventListener() {},
+      removeEventListener() {},
+    }))
+    await act(async () => root.unmount())
+    const mobileRoot = createRoot(container)
+    try {
+      await act(async () => mobileRoot.render(<DesktopHarness />))
+      expect(container.querySelector<HTMLElement>('#workspace-sorting')?.hidden).toBe(false)
+      expect(container.querySelector<HTMLElement>('#workspace-python')?.hidden).toBe(true)
+      await act(async () => container.querySelector<HTMLButtonElement>('.factory-goal-action')!.click())
+      expect(container.querySelector<HTMLElement>('#workspace-python')?.hidden).toBe(false)
+    } finally {
+      await act(async () => mobileRoot.unmount())
+    }
+  } finally {
+    await act(async () => root.unmount())
+    container.remove()
     vi.unstubAllGlobals()
   }
 })

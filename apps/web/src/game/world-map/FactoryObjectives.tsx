@@ -3,17 +3,19 @@ import { factoryGoals } from './factoryGoals'
 import type { FactoryGoalProgress } from './factoryGoals'
 
 export function FactoryObjectives({ started, completed, progress, paused, changedProgram, preparing,
-  onReview, warehouseHref }: {
+  readyToApply = false, onReview, onOpenWarehouseEditor, warehouseHref }: {
   started: boolean
   completed: number
   progress: FactoryGoalProgress
   paused: boolean
   changedProgram: boolean
   preparing: boolean
+  readyToApply?: boolean
   onReview: () => void
+  onOpenWarehouseEditor?: () => void
   warehouseHref: string
 }) {
-  const context = { started, completed, progress, paused, changedProgram }
+  const context = { started, completed, progress, paused, changedProgram, readyToApply }
   const title = useRef<HTMLHeadingElement>(null)
   const [collapsed, setCollapsed] = useState(false)
   const nextIndex = factoryGoals.findIndex(goal => !goal.achieved(context))
@@ -56,7 +58,18 @@ export function FactoryObjectives({ started, completed, progress, paused, change
         </button>
       )}
       {!collapsed && current?.action === 'warehouse' && (
-        <a className="factory-goal-action" href={warehouseHref}>部品倉庫を開く</a>
+        onOpenWarehouseEditor ? (
+          <button
+            className="factory-goal-action"
+            type="button"
+            aria-controls="workspace-python"
+            onClick={onOpenWarehouseEditor}
+          >
+            warehouse.py を開く
+          </button>
+        ) : (
+          <a className="factory-goal-action" href={warehouseHref}>部品倉庫を開く</a>
+        )
       )}
       {!collapsed && (
         <details className="factory-goal-steps">

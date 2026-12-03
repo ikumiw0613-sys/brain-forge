@@ -50,6 +50,7 @@ type GoalContext = {
   progress: FactoryGoalProgress
   paused: boolean
   changedProgram: boolean
+  readyToApply?: boolean
 }
 
 type Goal = {
@@ -68,7 +69,10 @@ export const factoryGoals: readonly Goal[] = [
   { title: '倉庫探索の計量回数を確認する', achieved: ({ progress }) => progress.reviewed,
     hint: ({ progress }) => `${progress.first?.orderId} の探索は ${progress.first?.measurements} 回の計量で部品を出荷しました。`, action: 'review' },
   { title: 'Python で探索を見直す', achieved: ({ progress, changedProgram }) => progress.revised !== null || changedProgram,
-    hint: () => '部品倉庫で warehouse.py を編集し、「適用」を押しましょう。', action: 'warehouse' },
+    hint: ({ readyToApply }) => readyToApply
+      ? 'この下書きは全ケースに合格しました。「工場に適用」で次の注文に予約できます。'
+      : 'warehouse.py を編集し、「ベンチマーク評価」で探索結果を確認しましょう。適用できる状態になったら「工場に適用」を押しましょう。',
+    action: 'warehouse' },
   { title: '変更後の計量回数を比べる', achieved: ({ progress }) => progress.revised !== null,
     hint: ({ paused }) => paused
       ? '工場を再開しましょう。適用したコードは次の注文から使われます。'
