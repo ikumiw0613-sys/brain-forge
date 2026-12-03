@@ -42,9 +42,15 @@ export function FactoryApp() {
   const dashboard = screen === 'map' ? getManufacturingDashboard(line) : undefined
   const lineBJustInstalled = lineBInstalledAt !== null && line.tick - lineBInstalledAt < 8
   const warehouseEditor = {
-    draft: runtime.draft, onChange: runtime.setDraft, onApply: () => runtime.line.applyCode(runtime.draft),
-    program: runtime.line.program, report: runtime.line.report, n: runtime.line.warehouseSize,
-    target: search?.order.requiredWeight ?? null, measurements: search?.log ?? [],
+    draft: runtime.draft,
+    onChange: runtime.setDraft,
+    onApply: () => { runtime.evaluation.applyDraft() },
+    program: runtime.line.program,
+    report: runtime.line.report,
+    n: runtime.line.warehouseSize,
+    target: search?.order.requiredWeight ?? null,
+    measurements: search?.log ?? [],
+    evaluation: runtime.evaluation,
   }
 
   useEffect(() => {
@@ -78,7 +84,14 @@ export function FactoryApp() {
     <div onClick={navigate}>
       {screen === 'manufacturing' ? <ManufacturingPrototype runtime={runtime} />
         : screen === 'warehouse' ? <FactoryWarehouse runtime={runtime} />
-          : screen === 'benchmark' ? <BenchmarkScreen initialCode={runtime.draft} />
+          : screen === 'benchmark' ? (
+            <BenchmarkScreen
+              initialCode={runtime.draft}
+              evaluation={runtime.evaluation}
+              program={runtime.line.program}
+              onDraftChange={runtime.setDraft}
+            />
+          )
           : screen === 'sorting' ? <SortingScreen code={sortingDraft} onChange={setSortingDraft}
             workspace={workspace} warehouseEditor={<MapPythonEditor data={warehouseEditor} />} />
           : <MapScreen measurement={search?.pending} simulation={simulation} scaleActive={simulation?.scale.active ?? null}

@@ -167,6 +167,37 @@ function metric(label: string) {
   return Array.from(container.querySelectorAll('dt')).find(item => item.textContent === label)?.nextElementSibling?.textContent
 }
 
+/**
+ * Runs the scoring benchmark suite through the UI for the currently edited draft using TestWorker,
+ * keeping any already-running factory workers isolated and untouched.
+ */
+async function evaluateCurrentDraft(scope: ParentNode = container) {
+  const existing = new Set(TestWorker.instances)
+  const runBtn = scope.querySelector<HTMLButtonElement>('.scoring-run-btn')!
+  await act(async () => runBtn.click())
+  for (;;) {
+    const worker = TestWorker.instances.find(
+      item => !existing.has(item) && item.terminate.mock.calls.length === 0 && Boolean(item.run),
+    )
+    if (!worker) break
+    const { runId, n, target } = worker.run
+    await worker.emit({ type: 'ready', runId })
+    let lo = 0
+    let hi = n
+    let reqId = 0
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2)
+      reqId += 1
+      await worker.emit({ type: 'weigh', runId, requestId: reqId, index: mid })
+      const reply = worker.commands.at(-1)
+      if (!reply || reply.type !== 'weighed') throw new Error('Expected weighed reply in benchmark')
+      if (reply.weight >= target) hi = mid
+      else lo = mid + 1
+    }
+    await worker.emit({ type: 'finished', runId, index: lo })
+  }
+}
+
 it('starts from the map and holds late measurements, delivery and production across pause and navigation', async () => {
   TestWorker.instances = []
   vi.stubGlobal('Worker', TestWorker)
@@ -226,9 +257,14 @@ it('starts from the map and holds late measurements, delivery and production acr
     const editor = EditorView.findFromDOM(container.querySelector('#workspace-python .cm-editor')!)!
     const draft = `# 休止中に編集\n${initialPythonCode}`
     await act(async () => editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: draft } }))
+    expect(container.querySelector<HTMLButtonElement>('.map-editor-apply')!.disabled).toBe(true)
+    await evaluateCurrentDraft(container.querySelector('#workspace-python')!)
+    expect(container.querySelector<HTMLButtonElement>('.map-editor-apply')!.disabled).toBe(false)
     await act(async () => container.querySelector<HTMLButtonElement>('.map-editor-apply')!.click())
     expect(container.querySelector('.map-editor-queued')?.textContent).toBe('予約中')
     expect(worker.run.code).toBe(initialPythonCode)
+    const activeBeforeResume = TestWorker.instances.filter(item => item.terminate.mock.calls.length === 0)
+    expect(activeBeforeResume).toEqual([worker])
 
     await toggle()
     expect(scaleHead()).toBe('translate(0 0)')
@@ -247,7 +283,7 @@ it('starts from the map and holds late measurements, delivery and production acr
     expect(warehouse().textContent).toContain('計量 1 回')
     expect(order()?.getAttribute('data-new-order')).toBe('false')
     expect(worker.commands.filter(command => command.type === 'weighed')).toHaveLength(1)
-    expect(TestWorker.instances).toHaveLength(1)
+    expect(TestWorker.instances.filter(item => item.terminate.mock.calls.length === 0)).toEqual([worker])
 
     const count = await runSearch(worker, true, toggle)
     expect(container.querySelector('.map-cargo')).toBeNull()
@@ -279,7 +315,7 @@ it('starts from the map and holds late measurements, delivery and production acr
     expect(control().textContent).toBe('再開')
     expect(progress()).toBe('7')
     expect(pipePosition()).toBe('-35')
-    expect(TestWorker.instances).toHaveLength(1)
+    expect(TestWorker.instances.filter(item => item.terminate.mock.calls.length === 0)).toHaveLength(0)
     await toggle()
     await advance(6500)
     expect(progress()).toBe('20')
@@ -292,13 +328,14 @@ it('starts from the map and holds late measurements, delivery and production acr
     await act(async () => container.querySelector<HTMLButtonElement>('.factory-goal-action')!.click())
     expect(goal()).toBe('変更後の計量回数を比べる')
     expect(document.activeElement?.id).toBe('factory-goal-title')
+    const countBeforeOrd2 = TestWorker.instances.length
     await advance(500)
-    expect(TestWorker.instances).toHaveLength(2)
+    expect(TestWorker.instances).toHaveLength(countBeforeOrd2 + 1)
     expect(order()?.textContent).toContain('ORD-002')
     expect(order()?.getAttribute('data-new-order')).toBe('true')
-    expect(TestWorker.instances[1].run.code).toBe(draft)
+    const next = TestWorker.instances[countBeforeOrd2]
+    expect(next.run.code).toBe(draft)
     expect(container.querySelectorAll('.map-revenue dd')[1]?.textContent).toBe('100 Cr')
-    const next = TestWorker.instances[1]
     const measured = await runSearch(next, true)
     const linear = createPythonSupply(16, defaultSupplySeed).search.weights.findIndex(weight => weight >= next.run.target) + 1
     expect(metric('部品出荷')).toBe('2 個')
@@ -434,6 +471,7 @@ it('locks each order reward, unlocks both ranks after sorting, and credits each 
     const editor = EditorView.findFromDOM(container.querySelector('.cm-editor')!)!
     const queued = `${initialPythonCode}\n# apply to the first 256-part order`
     await act(async () => editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: queued } }))
+    await evaluateCurrentDraft(container.querySelector('#manufacturing-code-panel')!)
     await click('適用')
     expect(second.run.code).toBe(initialPythonCode)
     await runSearch(second, true)
@@ -441,7 +479,7 @@ it('locks each order reward, unlocks both ranks after sorting, and credits each 
     expect(lastShipment()).toContain('ORD-002 +180 Cr')
     expect(metric('所持金')).toBe('180 Cr')
     await advance(500)
-    const third = TestWorker.instances[2]
+    const third = TestWorker.instances.find(item => item.terminate.mock.calls.length === 0 && item.run?.n === 256)!
     expect(third.run).toMatchObject({ n: 256, code: queued })
     expect(container.querySelector('#manufacturing-warehouse + span')?.textContent).toBe('ORD-003')
     expect(metric('倉庫容量')).toBe('256 部品')
@@ -517,11 +555,13 @@ it('snapshots benchmark code and isolates trial failure and cancellation from th
   const factoryEditor = EditorView.findFromDOM(container.querySelector('.cm-editor')!)!
   const queued = `${initialPythonCode}\n# factory queue`
   await act(async () => factoryEditor.dispatch({ changes: { from: 0, to: factoryEditor.state.doc.length, insert: queued } }))
+  await evaluateCurrentDraft(container.querySelector('#manufacturing-code-panel')!)
   await click('適用')
   await navigate('a[href="/map/?view=benchmark"]')
   expect(container.querySelector('textarea')?.value).toBe(queued)
+  const beforeTrial = TestWorker.instances.length
   await click('試験開始')
-  const first = TestWorker.instances[1]
+  const first = TestWorker.instances.slice(beforeTrial).find(worker => worker.run?.code === queued)!
   expect(first.run).toMatchObject({ code: queued, n: 256 })
   const edit = 'raise RuntimeError("new draft")'
   await act(async () => {
@@ -546,7 +586,7 @@ it('snapshots benchmark code and isolates trial failure and cancellation from th
   expect(first.terminate).toHaveBeenCalledOnce()
   expect(metric('確定売上')).toBe('100 Cr')
   expect(metric('計測Tick')).toBe(`${requestId * ticksPerWeigh + 20} Tick`)
-  const second = TestWorker.instances.find(worker => worker !== first && worker.run?.code === queued)!
+  const second = TestWorker.instances.slice(beforeTrial).find(worker => worker !== first && worker.run?.code === queued)!
   expect(second.run.code).toBe(queued)
   const stale = second.onmessage!
   await click('中断')
@@ -647,6 +687,7 @@ it('keeps the editor and its draft across panel changes and applies only the que
   expect(editor.state.readOnly).toBe(false)
   await write(queued)
   expect(panel.textContent).toContain('未適用の編集あり')
+  await evaluateCurrentDraft(panel)
   await click('適用')
   expect(panel.textContent).toContain('適用待ち')
   const draft = `# まだ適用しない\n${queued}`
@@ -657,7 +698,7 @@ it('keeps the editor and its draft across panel changes and applies only the que
   await click('コードを編集')
   expect(editor.state.doc.toString()).toBe(draft)
   expect(panel.style.width).toBe('48vw')
-  expect(TestWorker.instances).toHaveLength(1)
+  expect(TestWorker.instances.filter(item => item.terminate.mock.calls.length === 0)).toEqual([first])
   expect(first.terminate).not.toHaveBeenCalled()
   const { runId } = first.run
   await first.emit({ type: 'ready', runId })
@@ -711,16 +752,19 @@ it('keeps the editor and its draft across panel changes and applies only the que
   expect(mapApply.disabled).toBe(true)
   expect(reservation()).toBe('')
   await writeMapCode(mapQueued)
+  expect(mapApply.disabled).toBe(true)
+  await evaluateCurrentDraft(mapPanel)
   expect(mapApply.disabled).toBe(false)
   await click('適用')
   expect(mapApply.disabled).toBe(true)
   expect(reservation()).toBe('予約中')
   await writeMapCode(draft)
-  expect(mapApply.disabled).toBe(false)
+  // Editing after evaluation invalidates apply eligibility while keeping the previously queued code intact.
+  expect(mapApply.disabled).toBe(true)
   expect(reservation()).toBe('予約中')
   expect(first.run.code).toBe(initialPythonCode)
   await navigate('[data-facility="factory"] a')
-  expect(TestWorker.instances).toHaveLength(1)
+  expect(TestWorker.instances.filter(item => item.terminate.mock.calls.length === 0)).toEqual([first])
   expect(metric('経過時間')).toBe(`${ticksPerWeigh} Tick`)
   await toWarehouse()
   expect(metric('累計電力消費')).toBe('10 pt')
@@ -737,15 +781,15 @@ it('keeps the editor and its draft across panel changes and applies only the que
   await toFactory()
   await advance(10_000)
   expect(metric('製造完了数')).toBe('1 個')
-  expect(TestWorker.instances).toHaveLength(1)
+  const countBeforeNextOrder = TestWorker.instances.length
   await advance(500)
-  expect(TestWorker.instances[1].run.code).toBe(mapQueued)
+  const second = TestWorker.instances[countBeforeNextOrder]
+  expect(second.run.code).toBe(mapQueued)
   await navigate('.manufacturing-map-link')
   expect(orderDetails()).toContain('ORD-002')
   expect(orderDetails()).toContain('今回の計量0 回')
   expect(orderDetails()).not.toContain('直近の計量結果')
   expect(container.querySelector('.map-editor-queued')?.textContent).toBe('')
-  const second = TestWorker.instances[1]
   await second.emit({ type: 'failed', runId: second.run.runId, message: 'NameError: weigh' })
   expect(container.querySelector('.map-events')?.textContent).toContain('Python実行エラーNameError: weigh')
   expect(container.querySelector('.map-live-status')?.getAttribute('data-state')).toBe('error')

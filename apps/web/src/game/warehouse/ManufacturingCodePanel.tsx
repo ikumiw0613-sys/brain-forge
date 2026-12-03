@@ -1,19 +1,22 @@
 import { useEffect, useRef, useState } from 'react'
 import { PythonEditor } from '../../features/weight-search/PythonEditor'
 import type { PythonReport } from '../../factory/python/usePythonSearch'
+import type { FactoryEvaluationState } from '../../factory/runtime/useFactoryRuntime'
 import type { Measurement } from '../../factory/warehouse/engine'
+import { WarehouseBenchmarkPanel } from '../../features/benchmark/WarehouseBenchmarkPanel'
 import './warehouseCodePanel.css'
 
 const minWidth = 30
 const maxWidth = 62
 
-export function ManufacturingCodePanel({ open, onClose, draft, onChange, onApply, program, report, n, target,
+export function ManufacturingCodePanel({ open, onClose, draft, onChange, onApply, evaluation, program, report, n, target,
   orderId, measurements, running }: {
   open: boolean
   onClose: () => void
   draft: string
   onChange: (code: string) => void
   onApply: () => void
+  evaluation?: FactoryEvaluationState
   program: { active: string; queued: string | null }
   report: PythonReport
   n: number
@@ -28,6 +31,15 @@ export function ManufacturingCodePanel({ open, onClose, draft, onChange, onApply
   const changeWidth = (value: number) => setWidth(Math.min(maxWidth, Math.max(minWidth, Math.round(value))))
   const dirty = draft !== (program.queued ?? program.active)
   const queued = program.queued !== null
+  const applyDisabled = evaluation
+    ? evaluation.scoring.running || !evaluation.applyEligibility.eligible
+    : !dirty || !draft.trim()
+  const applyTitle = evaluation ? evaluation.applyEligibility.message : undefined
+  const factoryError = report.status === 'failed'
+    ? report.message
+    : report.status === 'finished' && !report.verified
+      ? (report.correct ? '計量結果から論理的に確認できませんでした。' : '探索結果が注文条件を満たしませんでした。')
+      : null
   const latestMeasurements = open ? measurements.slice(-5).reverse() : []
   const outcome = report.status === 'finished'
     ? report.verified ? '探索成功' : '部品未確定'
@@ -72,10 +84,21 @@ export function ManufacturingCodePanel({ open, onClose, draft, onChange, onApply
       </dl>
       <div className="manufacturing-code-toolbar warehouse-code-actions">
         <a href={`${import.meta.env.BASE_URL}map/?view=benchmark`}>性能試験へ</a>
-        <button type="button" disabled={!dirty || !draft.trim()} onClick={onApply}>適用</button>
+        <button type="button" disabled={applyDisabled} title={applyTitle} onClick={onApply}>適用</button>
       </div>
       <div className="warehouse-code-file"><code>main.py</code><span>下書き</span></div>
       <PythonEditor code={draft} report={report} n={n} target={target} busy={false} onChange={onChange} />
+      {evaluation && (
+        <WarehouseBenchmarkPanel
+          draft={draft}
+          program={program}
+          evaluation={evaluation}
+          compact
+          factoryError={factoryError}
+          onLoadCode={onChange}
+          onApply={onApply}
+        />
+      )}
       <section className="warehouse-code-log" aria-labelledby="warehouse-code-log-title">
         <div className="warehouse-code-log-heading">
           <h3 id="warehouse-code-log-title">計量ログ</h3>{orderId && <code>{orderId}</code>}

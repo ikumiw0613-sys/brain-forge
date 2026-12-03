@@ -29,9 +29,11 @@ class Factory3DErrorBoundary extends Component<
 export function Factory3DView({
   snapshot,
   fallback,
+  onOpenCodeEditor,
 }: {
   snapshot: Factory3DRenderSnapshot
   fallback?: ReactNode
+  onOpenCodeEditor?: () => void
 }) {
   const [selectedId, setSelectedId] = useState<EquipmentId | null>(null)
   const [hoveredId, setHoveredId] = useState<EquipmentId | null>(null)
@@ -94,6 +96,7 @@ export function Factory3DView({
           <EquipmentInspector
             equipment={selectedEquipment}
             onSelectEquipment={setSelectedId}
+            onOpenCodeEditor={onOpenCodeEditor}
             onClose={() => setSelectedId(null)}
           />
         )}

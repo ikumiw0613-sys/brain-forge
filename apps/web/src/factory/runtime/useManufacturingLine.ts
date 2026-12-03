@@ -116,6 +116,8 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
   const startedOrders = useRef<Record<LineId, string | null>>({ A: null, B: null })
   const [program, setProgram] = useState({ active: initialCode, queued: null as string | null })
   const programRef = useRef(program)
+  const [lastGoodCode, setLastGoodCode] = useState(initialCode)
+  const lastGoodCodeRef = useRef(initialCode)
 
   const line = model ? toLegacyManufacturingState(model) : stoppedLine
   const metrics = model ? getFactoryMetrics(model) : createIdleMetrics(growth.lines)
@@ -273,6 +275,10 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
         } else {
           state = delivered
           changed = true
+          if (lastGoodCodeRef.current !== programRef.current.active) {
+            lastGoodCodeRef.current = programRef.current.active
+            setLastGoodCode(programRef.current.active)
+          }
         }
       }
     }
@@ -414,6 +420,32 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
     commit(next)
   }
 
+  function revertToLastGoodCode() {
+    const fallback = lastGoodCodeRef.current
+    const state = current.current
+    if (!state) {
+      updateProgram({ active: fallback, queued: null })
+      return
+    }
+    if (!state.running) {
+      let next = state
+      for (const lineId of lineIds) {
+        const runner = pythonByLine[lineId]
+        const order = getLineOrder(next, lineId)
+        const reportFailed = runner.report.status === 'failed' || (runner.report.status === 'finished' && !runner.report.verified)
+        if (!runner.busy && (reportFailed || order?.status === 'FAILED')) {
+          next = retryLineOrder(next, lineId)
+          startedOrders.current[lineId] = null
+          runner.clearReport()
+        }
+      }
+      updateProgram({ active: fallback, queued: null })
+      if (next !== state) commit(next)
+      return
+    }
+    updateProgram({ active: programRef.current.active, queued: fallback === programRef.current.active ? null : fallback })
+  }
+
   const primaryOrder = model ? getLineOrder(model, 'A') : null
   const orderTerms = primaryOrder ? { label: primaryOrder.tierLabel, reward: primaryOrder.reward } : null
 
@@ -430,10 +462,12 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
     report: activeReport,
     reports: { A: pythonA.report, B: pythonB.report },
     program,
+    lastGoodCode,
     lastDelivery: model?.lastDelivery ?? null,
     lastShipment,
     lineBInstalledAt,
     releaseFailedLine,
+    revertToLastGoodCode,
     growth: {
       ...growth,
       saved: account.saved,

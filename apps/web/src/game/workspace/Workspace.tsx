@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { KeyboardEvent, PointerEvent, ReactNode } from 'react'
 import { fitWindow, resizeWindow, windowIds, windowRect, workspaceWindows } from './windowLayout'
 import type { Bounds, ResizeDirection, WindowId, WindowRect, WorkspaceLayout, WorkspaceScope } from './windowLayout'
@@ -21,6 +21,7 @@ export function Workspace({
   scope = 'map',
   startMinimized = false,
   drawerMode = false,
+  openWindowRequest = null,
 }: {
   layout: WorkspaceLayout
   panels: Partial<Record<WindowId, ReactNode>>
@@ -29,6 +30,7 @@ export function Workspace({
   scope?: WorkspaceScope
   startMinimized?: boolean
   drawerMode?: boolean
+  openWindowRequest?: Readonly<{ id: WindowId; nonce: number }> | null
 }) {
   const ids = windowIds.filter(id => id in panels)
   const selectedTab = tabs[scope]
@@ -47,6 +49,23 @@ export function Workspace({
   function selectTab(id: WindowId | null) {
     setTabs(current => ({ ...current, [scope]: id }))
   }
+
+  const lastHandledNonce = useRef(0)
+  useEffect(() => {
+    if (!openWindowRequest || openWindowRequest.nonce === lastHandledNonce.current) return
+    lastHandledNonce.current = openWindowRequest.nonce
+    const { id } = openWindowRequest
+    if (!(id in panels)) return
+    if (desktop) {
+      setMinimized(false)
+      if (drawerMode) {
+        setActiveDrawers(current => new Set([...(current ?? []), id]))
+      }
+      dispatch({ type: 'open', id })
+    } else {
+      setTabs(current => ({ ...current, [scope]: id }))
+    }
+  }, [openWindowRequest, desktop, drawerMode, dispatch, panels, scope, setTabs])
 
   function isWindowVisibleOnDesktop(id: WindowId): boolean {
     if (drawerMode && activeDrawers !== null) {

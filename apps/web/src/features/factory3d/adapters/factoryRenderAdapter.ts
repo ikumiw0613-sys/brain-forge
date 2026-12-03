@@ -108,6 +108,13 @@ export type ContainerRenderItem = Readonly<{
   label: string
 }>
 
+export type AppliedCodeInfo = Readonly<{
+  revision: string
+  score: number | null
+  maxScore: number | null
+  queuedRevision: string | null
+}>
+
 export type Factory3DRenderSnapshot = Readonly<{
   tick: number
   running: boolean
@@ -123,6 +130,7 @@ export type Factory3DRenderSnapshot = Readonly<{
   scaleQueueLength: number
   scaleUtilization: number
   totalPower: number
+  appliedCodeInfo: AppliedCodeInfo | null
   equipments: readonly EquipmentRenderState[]
   equipmentById: Readonly<Record<EquipmentId, EquipmentRenderState>>
   warehouseSlots: readonly WarehouseSlotVisual[]
@@ -141,6 +149,7 @@ export type Factory3DAdapterInput = Readonly<{
   lastShipment: ProductShipment | null
   lineBJustInstalled: boolean
   searchFailed: boolean
+  appliedCodeInfo?: AppliedCodeInfo | null
 }>
 
 const shipmentVisualWindowTicks = 4
@@ -285,7 +294,19 @@ function buildWarehouseSlots(
  * Holds no independent simulation logic, timers, or hidden weight access.
  */
 export function buildFactory3DSnapshot(input: Factory3DAdapterInput): Factory3DRenderSnapshot {
-  const { simulation, metrics, preparation, started, running, speed, warehouseCapacity, lastShipment, lineBJustInstalled, searchFailed } = input
+  const {
+    simulation,
+    metrics,
+    preparation,
+    started,
+    running,
+    speed,
+    warehouseCapacity,
+    lastShipment,
+    lineBJustInstalled,
+    searchFailed,
+    appliedCodeInfo = null,
+  } = input
   const tick = simulation?.tick ?? 0
   const scaleActive = simulation?.scale.active
     ? {
@@ -353,6 +374,16 @@ export function buildFactory3DSnapshot(input: Factory3DAdapterInput): Factory3DR
     processedCountLabel: `計量 ${metrics.totalMeasurements.toLocaleString('ja-JP')} 回`,
     details: [
       `倉庫容量: ${warehouseCapacity} 部品`,
+      ...(appliedCodeInfo
+        ? [
+            `適用コード: ${appliedCodeInfo.revision}${
+              appliedCodeInfo.score !== null && appliedCodeInfo.maxScore !== null
+                ? ` (${appliedCodeInfo.score.toLocaleString('ja-JP')} / ${appliedCodeInfo.maxScore.toLocaleString('ja-JP')} pt)`
+                : ''
+            }`,
+            ...(appliedCodeInfo.queuedRevision ? [`次注文予約: ${appliedCodeInfo.queuedRevision}`] : []),
+          ]
+        : []),
       `累計計量回数: ${metrics.totalMeasurements.toLocaleString('ja-JP')} 回`,
       `累計電力指標: ${metrics.totalPower.toLocaleString('ja-JP')} pt`,
       `平均計量回数: ${metrics.averageMeasurements.toFixed(2)} 回/注文`,
@@ -438,6 +469,15 @@ export function buildFactory3DSnapshot(input: Factory3DAdapterInput): Factory3DR
     progressText: null,
     processedCountLabel: `${metrics.revenueRate.toFixed(1)} Cr/100T`,
     details: [
+      ...(appliedCodeInfo
+        ? [
+            `適用コード: ${appliedCodeInfo.revision}${
+              appliedCodeInfo.score !== null && appliedCodeInfo.maxScore !== null
+                ? ` (${appliedCodeInfo.score.toLocaleString('ja-JP')} pt)`
+                : ''
+            }`,
+          ]
+        : []),
       `売上レート: ${metrics.revenueRate.toFixed(1)} Cr/100 Tick`,
       `ライン平均稼働率: ${metrics.lineUtilization.toFixed(1)} %`,
       'アルゴリズム性能試験画面へ遷移可能',
@@ -635,6 +675,7 @@ export function buildFactory3DSnapshot(input: Factory3DAdapterInput): Factory3DR
     scaleQueueLength: scaleQueue.length,
     scaleUtilization: metrics.scaleUtilization,
     totalPower: metrics.totalPower,
+    appliedCodeInfo,
     equipments,
     equipmentById,
     warehouseSlots: buildWarehouseSlots(simulation, warehouseCapacity),

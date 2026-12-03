@@ -17,6 +17,7 @@
     "contracts:check": "pnpm contracts:generate --check",
     "contracts:verify": "uv run --directory apps/api --locked python ../../packages/contracts/export_openapi.py --check && pnpm contracts:check",
     "test:api": "uv run --directory apps/api --locked pytest",
+    "benchmark:baseline": "node scripts/export-benchmark-baseline.mjs",
     "verify": "pnpm lint && pnpm contracts:verify && pnpm --filter @brain-forge/web typecheck && pnpm test:web && pnpm test:api && pnpm build"
   },
   "devDependencies": {

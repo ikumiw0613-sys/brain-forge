@@ -183,11 +183,36 @@ it('starts with 1 line, unlocks Line B with 500 Cr, runs both lines in parallel 
     await advance(500 * ticksPerWeigh)
     expect(workerB.commands.filter(c => c.type === 'weighed')).toHaveLength(1)
 
-    // Queue a new warehouse.py while both orders are in flight -> neither active order breaks.
+    // Queue a new warehouse.py while both orders are in flight -> benchmark-gated apply, neither active order breaks.
     await act(async () => container.querySelector<HTMLButtonElement>('[data-window-button="python"]')!.click())
     const editor = EditorView.findFromDOM(container.querySelector('#workspace-python .cm-editor')!)!
     const updatedCode = `# updated while 2 lines active\n${initialPythonCode}`
     await act(async () => editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: updatedCode } }))
+    expect(container.querySelector<HTMLButtonElement>('.map-editor-apply')!.disabled).toBe(true)
+    const beforeEval = new Set(TwoLineTestWorker.instances)
+    await act(async () => container.querySelector<HTMLButtonElement>('#workspace-python .scoring-run-btn')!.click())
+    for (;;) {
+      const benchWorker = TwoLineTestWorker.instances.find(
+        item => !beforeEval.has(item) && item.terminate.mock.calls.length === 0 && Boolean(item.run),
+      )
+      if (!benchWorker) break
+      const { runId, n, target } = benchWorker.run
+      await benchWorker.emit({ type: 'ready', runId })
+      let lo = 0
+      let hi = n
+      let reqId = 0
+      while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2)
+        reqId += 1
+        await benchWorker.emit({ type: 'weigh', runId, requestId: reqId, index: mid })
+        const reply = benchWorker.commands.at(-1)
+        if (!reply || reply.type !== 'weighed') throw new Error('Expected weighed reply in benchmark')
+        if (reply.weight >= target) hi = mid
+        else lo = mid + 1
+      }
+      await benchWorker.emit({ type: 'finished', runId, index: lo })
+    }
+    expect(container.querySelector<HTMLButtonElement>('.map-editor-apply')!.disabled).toBe(false)
     await act(async () => container.querySelector<HTMLButtonElement>('.map-editor-apply')!.click())
     expect(workerA.terminate).not.toHaveBeenCalled()
     expect(workerB.terminate).not.toHaveBeenCalled()
@@ -236,13 +261,15 @@ it('starts with 1 line, unlocks Line B with 500 Cr, runs both lines in parallel 
     })
 
     // Trigger pending 64-part warehouse expansion once both lines complete -> new code and 64-part stock apply cleanly.
+    const countBefore64 = TwoLineTestWorker.instances.length
     await advance(500)
-    expect(TwoLineTestWorker.instances).toHaveLength(4)
-    expect(TwoLineTestWorker.instances[2].run).toMatchObject({ n: 64, code: updatedCode })
-    expect(TwoLineTestWorker.instances[3].run).toMatchObject({ n: 64, code: updatedCode })
+    const expandedWorkers = TwoLineTestWorker.instances.slice(countBefore64)
+    expect(expandedWorkers).toHaveLength(2)
+    expect(expandedWorkers[0].run).toMatchObject({ n: 64, code: updatedCode })
+    expect(expandedWorkers[1].run).toMatchObject({ n: 64, code: updatedCode })
 
     // Run both 64-part orders interleaved to verify parallel progress on expanded stock.
-    await runBinarySearchInterleaved([TwoLineTestWorker.instances[2], TwoLineTestWorker.instances[3]], 500)
+    await runBinarySearchInterleaved([expandedWorkers[0], expandedWorkers[1]], 500)
     await advance(500 * 20)
     const after64 = JSON.parse(localStorage.getItem(factoryProgressKey)!)
     expect(after64).toMatchObject({ lines: 2, revenue: 2_060, shipped: 19, creditedInRun: 4 })

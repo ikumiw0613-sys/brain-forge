@@ -395,7 +395,7 @@ export function deliverOrderPart(
   const { verified, cost } = assessSearchResult(order.search, index)
   if (!verified) return state
   const part = order.search.log.find(entry => entry.index === index)
-  if (!part) return state
+  if (!part || !part.qualifies) return state
 
   const delivery: LineDelivery = {
     index: part.index,

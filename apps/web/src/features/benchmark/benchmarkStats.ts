@@ -1,4 +1,5 @@
-import type { BenchmarkConditions, getBenchmarkResult } from './benchmarkEngine'
+import { benchmarkId } from './benchmarkEngine'
+import type { BenchmarkConditions, BenchmarkExtendedMetrics, getBenchmarkResult } from './benchmarkEngine'
 import { benchmarkDistributionLabel } from './benchmarkDistributions'
 
 export type BenchmarkJob = { variant: 'A' | 'B'; code: string; conditions: BenchmarkConditions }
@@ -10,6 +11,7 @@ export type CaseResult = {
   job: BenchmarkJob
   status: 'completed' | 'failed' | 'stopped'
   result: ReturnType<typeof getBenchmarkResult>
+  extended?: BenchmarkExtendedMetrics
   tally: BenchmarkTally
   issue?: { kind: BenchmarkIssue; detail: string }
 }
@@ -26,6 +28,10 @@ export const resultMetrics = [
   ['revenueRate', '生産効率 (Cr/100 Tick)'],
   ['measurements', '計量回数'],
   ['power', '消費電力 (pt)'],
+  ['waitingTicks', '部品待ち (Tick)'],
+  ['machineUtilization', '設備稼働率 (%)'],
+  ['measurementsPerProduct', '計量/個'],
+  ['powerPerProduct', '電力/個 (pt)'],
   ['correct', '正答'],
   ['wrong', '誤答'],
   ['accuracy', '正答率 (%)'],
@@ -35,8 +41,16 @@ export const resultMetrics = [
   ['timeout', 'タイムアウト'],
 ] as const
 
-export function metricValues({ result, tally }: CaseResult) {
-  return { ...result, ...tally, accuracy: correctness(tally) }
+export function metricValues({ result, extended, tally }: CaseResult) {
+  return {
+    ...result,
+    waitingTicks: extended?.waitingTicks ?? null,
+    machineUtilization: extended?.machineUtilization ?? null,
+    measurementsPerProduct: extended?.measurementsPerProduct ?? null,
+    powerPerProduct: extended?.powerPerProduct ?? null,
+    ...tally,
+    accuracy: correctness(tally),
+  }
 }
 
 export function summarize(values: readonly (number | null)[]) {
@@ -47,6 +61,64 @@ export function summarize(values: readonly (number | null)[]) {
     min: Math.min(...measured),
     max: Math.max(...measured),
   }
+}
+
+export type CodePairComparison = Readonly<{
+  conditionId: string
+  conditions: BenchmarkConditions
+  bothCompleted: boolean
+  statusA: CaseResult['status']
+  statusB: CaseResult['status']
+  completedDelta: number | null
+  revenueDelta: number | null
+  revenueRateDelta: number | null
+  measurementsDelta: number | null
+  powerDelta: number | null
+  machineUtilizationDelta: number | null
+  accuracyDelta: number | null
+}>
+
+/**
+ * Pairs variant A and variant B results that ran under identical benchmark conditions
+ * (same warehouseSize, distribution, seed, ticks) and computes B - A deltas.
+ * Only computes efficiency/throughput deltas when both variants completed without failure.
+ */
+export function compareCodePairResults(cases: readonly CaseResult[]): readonly CodePairComparison[] {
+  const byCondition = new Map<string, { A?: CaseResult; B?: CaseResult }>()
+  for (const entry of cases) {
+    const id = benchmarkId(entry.job.conditions)
+    const pair = byCondition.get(id) ?? {}
+    pair[entry.job.variant] = entry
+    byCondition.set(id, pair)
+  }
+
+  const comparisons: CodePairComparison[] = []
+  for (const [conditionId, pair] of byCondition) {
+    if (!pair.A || !pair.B) continue
+    const a = pair.A
+    const b = pair.B
+    const bothCompleted = a.status === 'completed' && b.status === 'completed'
+    const accA = correctness(a.tally)
+    const accB = correctness(b.tally)
+    comparisons.push({
+      conditionId,
+      conditions: a.job.conditions,
+      bothCompleted,
+      statusA: a.status,
+      statusB: b.status,
+      completedDelta: bothCompleted ? b.result.completed - a.result.completed : null,
+      revenueDelta: bothCompleted ? b.result.revenue - a.result.revenue : null,
+      revenueRateDelta: bothCompleted ? b.result.revenueRate - a.result.revenueRate : null,
+      measurementsDelta: bothCompleted ? b.result.measurements - a.result.measurements : null,
+      powerDelta: bothCompleted ? b.result.power - a.result.power : null,
+      machineUtilizationDelta:
+        bothCompleted && a.extended && b.extended
+          ? b.extended.machineUtilization - a.extended.machineUtilization
+          : null,
+      accuracyDelta: accA !== null && accB !== null ? accB - accA : null,
+    })
+  }
+  return comparisons
 }
 
 export function summarizeBenchmarkGroups(cases: readonly CaseResult[]) {
