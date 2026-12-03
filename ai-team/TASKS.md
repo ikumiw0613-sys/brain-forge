@@ -1,15 +1,16 @@
 # 実装・検証タスク（TASKS）
 
-- **対象トピック**: `TOPIC-003`（Brain Forge v0.1 — 生産契約 C1〜C4 と工場内 UI 簡略化・完了）
+- **対象トピック**: `TOPIC-004`（Brain Forge v0.1 体験再設計 — 目標 1 本化・画面大幅簡略化・既存セーブ整合）
 
 ---
 
-- [x] `apps/web/src/factory/contracts/productionContracts.ts`: 契約定義（C1〜C4）、受注可否判定、締切・同時出荷判定、実測診断、v0.1 サマリー集計の純粋ドメインモジュールを作成
-- [x] `apps/web/src/factory/runtime/factoryProgress.ts` / `useFactoryProgress.ts`: `contractBonus`・`completedContracts` の後方互換永続化、`completeContract` の原子的更新、復元検証（合計一致・重複排除・達成条件/必須項目・旧 v1 互換）を実装
-- [x] `apps/web/src/factory/runtime/useManufacturingLine.ts` / `useFactoryRuntime.ts`: `startContract`（Worker 停止・`runId` 切替・仕分け/拡張統合・`tick = 0` 開始・エラー時キャッシュ無効化）、挑戦中の設備購入凍結、締切判定、独立 `pendingSaveContract` による保存失敗回復、通常リセット/進行初期化との整合を実装
-- [x] `apps/web/src/game/world-map/ContractMissionPanel.tsx` / `WorldMap.tsx` / `worldMap.css`: 契約ミッション HUD、開始/再挑戦時フォーカス制御、失敗時の実測診断＋ワンクリック `warehouse.py` 起動・再挑戦、独立再保存バナー、v0.1 クリアサマリーを実装
-- [x] `apps/web/src/features/benchmark/WarehouseBenchmarkPanel.tsx` / `scoringPanel.css`: `compact={true}` ドロワー表示を簡略化（現下書き一致の全合格削減率、非公開ケース `detail` 非露出、詳細スコア/比較の `<details>` 格納）
-- [x] テスト追加：`productionContracts.test.ts`（5 seed バランス + 境界 + 診断）、`factoryProgress.test.ts`（原子的保存・厳格復元・重複防止）、`contractFlow.test.tsx`（ラン切替・独立再保存回復・資金十分時の設備凍結・実 `referenceBinaryCode` 伝播・簡略 UI の結合テスト）
+- [x] 生産契約 UI/不要ファイルの撤去とテスト移設：`ContractMissionPanel.tsx` / `productionContracts.ts` / `productionContracts.test.ts` / `contractFlow.test.tsx` を削除し、簡略ドロワー・非公開ケースマスク・合格後編集での削減サマリー消去検証を `scoringAndFactoryApply.test.tsx` へ移設
+- [x] `apps/web/src/factory/runtime/factoryProgress.ts` / `useFactoryProgress.ts`: 旧セーブの `contractBonus` 安全繰越互換、`milestones`（`improved64` / `improved256`）の永続化・復元・初期化、および未保存時の `retrySave()` を実装
+- [x] `apps/web/src/factory/runtime/efficiencyGoals.ts`: 効率目標判定・`(program, capacity)` コホート分離・`isV01Completed` をドメイン層（`factory/`）へ実装
+- [x] `apps/web/src/factory/runtime/useManufacturingLine.ts`: `DeliveredOrderReceipt` へ `capacity` を追加、契約ランコードを整理、`growth.reset()` で稼働中/予約中コードを初期コードへ戻す（両下書き保持）
+- [x] `apps/web/src/game/world-map/factoryGoals.ts` / `FactoryObjectives.tsx`: 7 ステップ 1 本化目標、カード内直接起動・インライン確認購入（キーボードフォーカス移動・復帰付き）、既存拡張セーブ向けリセット案内、実測容量明記の v0.1 達成サマリー、再読込復元、未保存通知＋再試行を実装
+- [x] `apps/web/src/game/world-map/WorldMap.tsx` / `worldMap.css` / `Workspace.tsx` / `MapOperations.tsx` / `factoryRenderAdapter.ts` / `CameraControls.tsx`: トップバー最小化＋統合 `メニュー ▾`、ツールバー 2 ボタン化、重複「適用」ボタン廃止、3D インスペクター簡略化、カメラ設定集約を実装
+- [x] テスト更新・追加：`factoryGoals.test.ts`、`factoryProgress.test.ts`、`WorldMap.test.tsx`、`scoringAndFactoryApply.test.tsx`、`twoLineFactory.test.tsx`、`ManufacturingPrototype.test.tsx`（33 ファイル・284 テスト全通過）
 - [x] 設計書更新：`docs/product-design.md` / `docs/testing-and-harness.md`
-- [x] 全検証：`lint` / `typecheck` / `contracts:verify` / `vitest` / `pytest` / `build` / Headless Chrome + 実 Pyodide プレイテスト
-- [x] Codex 実装レビュー（`scripts/codex-review.mjs --mode implementation`）→ 指摘対応 → 再検証 → Conventional Commits で `feat/brain-forge-v0.1` へコミット・プッシュ
+- [x] 全検証：`lint` / `typecheck` / `contracts:verify` / `vitest` / `pytest` / `build` / Headless Chrome（新規空セーブ＋256 部品既存セーブのスクリーンショット目視確認）
+- [x] Codex 実装レビュー → 全 6 件（Medium 4 / Low 2）指摘対応 → 全自動テスト・ビルド再検証完了 → `feat/brain-forge-v0.1` へコミット・プッシュ

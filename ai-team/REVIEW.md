@@ -150,3 +150,50 @@ Round 1（`TOPIC-001`）のうち、**ステップ4の操作案内を直し、�
   4. **Medium（根拠付き不採用・`DECISION.md` 更新）**: `FactoryObjectives` の 5/5 自動折りたたみは、5/5 到達直後の計量削減フィードバック（`.factory-goal-hint`）を隠してしまい既存テスト 2 件の検証条件変更も伴うため、既存の手動折りたたみ維持を採用（`AGENTS.md` §5 準拠）。
   5. **Low（採用・修正済み）**: `useFactoryProgress.ts` / `factoryProgress.ts` の契約記録検証で `installedLines` 必須、`completedTick <= deadlineTicks`、`shipped >= targetShipments`、`capacity >= requiredCapacity` を厳格化し、`factoryProgress.test.ts` に異常系テストを追加。
   6. **Low（採用・修正済み）**: `ContractMissionPanel` の契約開始・再挑戦時に `#contract-mission-title` へフォーカス移動し、`contractFlow.test.tsx` で検証。
+
+---
+
+## Design Review — `TOPIC-004` Round 1（2026-12-03 / Codex CLI `0.173.0` + プレイテスト画像共有）
+
+- **対象**: 実プレイテスト結果・添付スクリーンショットに基づく抜本的 UX 再設計
+- **判定**: **要修正**（目標一本化・UI 簡略化・重複ボタン廃止は妥当。契約終了後の稼働方針・新規スタート初期化範囲・目標一本化方針はオーナー確認を推奨）
+- **オーナー（人間）への確認結果（確定仕様）**:
+  - **A1（目標体系）**: **「生産契約（C1〜C4）は一度消してよい。目標（`FactoryObjectives`）を達成していくことをゲームの基本的な進め方とし、ゲームの流れ全体も目標に沿って進める。」**
+  - **A2（初期化範囲）**: **「工場進行（設備・資金等）のみ初期化し、編集済みの Python コードは残す。」**
+  - **A3（達成後の稼働）**: **「目標達成後も工場は稼働を続け、出荷売上は継続して入る。」**
+
+---
+
+## Design Review — `TOPIC-004` Round 2（2026-12-03 / Codex CLI `0.173.0`）
+
+- **判定**: **要修正（以下の 4 点を確定すれば採用可能）**
+- **Codex からの決定的な実測発見と採用方針**:
+  1. **「直近 3 件平均 ≤ 12 回」は 64 部品で線形探索が運良く通過する（全 5 seed で各 3〜13 窓）**：
+     - 代替採用：**同一容量・同一実行コードの実注文群（最低 3 件）** で、**①線形基準合計が十分（64 部品 ≥ 60 回、256 部品 ≥ 180 回）**、**②同一注文の線形基準合計から 50% 以上削減（`sum(actual) * 2 <= sum(linear)`）**、**③規模別計量予算以内（64 部品平均 ≤ 12 回、256 部品平均 ≤ 16 回）** をすべて満たすことを達成条件とする。線形探索は同一注文比 0% 削減のため物理的に絶対通過できず、二分探索・指数探索の双方が安定通過する。
+  2. **旧契約報奨金の安全な繰越移行**：
+     - 契約 UI・新規報奨は撤去しつつ、旧セーブに `contractBonus` が含まれていた場合は残高計算へ安全に引き継ぎ、報奨金で購入済み設備を持つセーブが負残高で消去されないようにする。
+  3. **達成状態の永続化と Step 6 / Step 7 の独立集計**：
+     - `DeliveredOrderReceipt` に `capacity` を含め、Step 6・Step 7 の達成実績は独立した注文群で確定し `FactoryProgress` に永続化（再読込で取り消されない）。進行初期化（A2）では下書きを保持し、工場の稼働中・予約中コードは初期線形コードへ戻す。
+  4. **目標カード内購入のインライン確認とテスト保全**：
+     - 500/1,000/3,000 Cr のカード内購入はインライン確認付きで既存購入処理を使用。`contractFlow.test.tsx` の簡略ドロワー・非公開ケースマスク検証は `scoringAndFactoryApply.test.tsx` へ移設してテスト網羅を落とさない。
+
+---
+
+### TOPIC-004 実装レビュー（Codex CLI `--mode implementation --sandbox read-only`）
+
+- **判定**: **要修正**（High 0 件 / Medium 4 件 / Low 2 件）
+- **Codex 指摘原文（要約・全項目）**:
+  1. **Medium — 再読込で達成済みの画面が初期目標に戻る**（`FactoryObjectives.tsx` / `factoryGoals.ts`）：保存済み `improved256` があっても、起動・初回出荷・計量確認がセッション状態依存のため再読込直後に Step 1 へ戻り、v0.1 サマリーが消え初期化案内も再表示される。
+  2. **Medium — 256 部品の実測値を「64 部品」と表示する**（`FactoryObjectives.tsx`）：256 部品既存セーブで Step 6 を達成してもサマリー表記が `64 部品` 固定のため実測容量と矛盾する。
+  3. **Medium — 保存失敗時も達成を表示し、再読込で失う可能性がある**（`useManufacturingLine.ts` / `useFactoryProgress.ts`）：`recordMilestone` で `localStorage` 書込失敗しても目標カード上で未保存を伝えず再保存手段がない。
+  4. **Medium — 同時引き渡しの回帰テストと合格後編集テストの不足**（`twoLineFactory.test.tsx` / `scoringAndFactoryApply.test.tsx`）：同時バッチで新版注文取りこぼしを検知できる検証と、合格後編集で削減サマリーが消える検証を復元する。
+  5. **Low — インライン確認のキーボードフォーカス喪失**（`FactoryObjectives.tsx`）：確認開閉時にフォーカス移動・復帰を行う。
+  6. **Low — 効率達成判定が `game/` 層に置かれている**（`factoryGoals.ts`）：`AGENTS.md` §2 に従いドメイン判定ロジックを `factory/` 層へ移動する。
+- **Antigravity の対応（全 6 件採用・修正済み）**:
+  1. `isV01Completed(milestones, lines, capacity)` を導入し、Step 1〜3 の達成条件へ反映。再読込直後から `7/7` v0.1 達成サマリーを復元し、`進行だけ最初に戻す` を非表示化（継続稼働用「工場を起動して続ける」ボタンを表示）。
+  2. v0.1 サマリー表記を `初回効率化（{capacity} 部品実測）`・`大規模自動化（{capacity} 部品実測）` へ変更し実測容量を正確に表現。
+  3. `useFactoryProgress` に `retrySave()` を追加、`FactoryObjectives` に未保存アラート（`role="alert"`）＋「保存を再試行」ボタンを実装。
+  4. 効率コホートを `(program, capacity)` バケット単位へ分離（他ラインの旧版完了が新版進捗を上書きする実バグも同時修正）し、`twoLineFactory.test.tsx`・`scoringAndFactoryApply.test.tsx`・`factoryGoals.test.ts`・`WorldMap.test.tsx` に指摘された全テスト観点（256 部品独立コホート達成＋継続収益＋再読込、保存失敗→再試行回復、両 Python 下書き保持＋実行コード初期化、合格後編集での削減サマリー消去、インライン確認フォーカス移動・復帰）を追加。
+  5. `FactoryObjectives.tsx` に `confirmRef` フォーカス移動とキャンセル時の起点ボタン復帰を実装。
+  6. 効率判定ドメインロジックを `apps/web/src/factory/runtime/efficiencyGoals.ts` へ移設し、`game/world-map/factoryGoals.ts` は UI 表示・React フックに責務分離。
+- **補足（再レビュー試行）**: 修正後の全テスト（Vitest 33 ファイル・284 テスト / pytest 157 passed / lint / typecheck / contracts:verify / build）通過後に Codex CLI 再レビューを実行したが、Codex 側の利用上限（1:59 AM まで）到達により中断。全 6 件の指摘は実装・テストで解消済みであることを記録。
