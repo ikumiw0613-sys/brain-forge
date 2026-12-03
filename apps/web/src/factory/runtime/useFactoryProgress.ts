@@ -1,8 +1,6 @@
 import { useRef, useState } from 'react'
 import { emptyFactoryProgress, getFactoryProgress, initialLineCount, maxLineCount, warehouseExpansions } from './factoryProgress'
-import type { FactoryProgress, LineCount } from './factoryProgress'
-import { getContractById, isProductionContractId } from '../contracts/productionContracts'
-import type { CompletedContractRecord } from '../contracts/productionContracts'
+import type { EfficiencyMilestone, FactoryMilestones, FactoryProgress, LineCount } from './factoryProgress'
 
 export const factoryProgressKey = 'brain-forge:factory-progress:v1'
 
@@ -16,48 +14,48 @@ function parseLines(value: unknown): LineCount | null {
   return null
 }
 
-function parseCompletedContracts(value: unknown): readonly CompletedContractRecord[] | null {
-  if (value === undefined) return []
-  if (!Array.isArray(value)) return null
-  const seen = new Set<string>()
-  const records: CompletedContractRecord[] = []
-  for (const item of value) {
-    if (!item || typeof item !== 'object') return null
-    const raw = item as Partial<CompletedContractRecord>
-    if (!isProductionContractId(raw.contractId) || seen.has(raw.contractId)) return null
-    const spec = getContractById(raw.contractId)
-    const lines = raw.installedLines === 1 || raw.installedLines === maxLineCount ? raw.installedLines : null
-    if (
-      lines === null
-      || !isCounter(raw.completedTick)
-      || raw.completedTick < 1
-      || raw.completedTick > spec.deadlineTicks
-      || !isCounter(raw.shipped)
-      || raw.shipped < spec.targetShipments
-      || (raw.avgMeasurements !== null && (typeof raw.avgMeasurements !== 'number' || !Number.isFinite(raw.avgMeasurements) || raw.avgMeasurements < 0))
-      || !isCounter(raw.totalPower)
-      || !isCounter(raw.capacity)
-      || raw.capacity < spec.requiredCapacity
-      || typeof raw.codeHash !== 'string'
-      || raw.codeHash.length === 0
-      || raw.bonus !== spec.bonus
-    ) {
-      return null
-    }
-    seen.add(raw.contractId)
-    records.push({
-      contractId: raw.contractId,
-      completedTick: raw.completedTick,
-      shipped: raw.shipped,
-      avgMeasurements: raw.avgMeasurements,
-      totalPower: raw.totalPower,
-      capacity: raw.capacity,
-      installedLines: lines,
-      codeHash: raw.codeHash,
-      bonus: raw.bonus,
-    })
+function parseMilestone(value: unknown, minCapacity: number, maxAvg: number): EfficiencyMilestone | undefined | null {
+  if (value === undefined) return undefined
+  if (!value || typeof value !== 'object') return null
+  const raw = value as Partial<EfficiencyMilestone>
+  if (
+    !isCounter(raw.capacity)
+    || raw.capacity < minCapacity
+    || !isCounter(raw.orders)
+    || raw.orders < 3
+    || typeof raw.avgMeasurements !== 'number'
+    || !Number.isFinite(raw.avgMeasurements)
+    || raw.avgMeasurements < 0
+    || raw.avgMeasurements > maxAvg
+    || typeof raw.linearAvgMeasurements !== 'number'
+    || !Number.isFinite(raw.linearAvgMeasurements)
+    || raw.linearAvgMeasurements <= 0
+    || typeof raw.reductionPct !== 'number'
+    || !Number.isFinite(raw.reductionPct)
+    || raw.reductionPct < 50
+  ) {
+    return null
   }
-  return records
+  return {
+    capacity: raw.capacity,
+    orders: raw.orders,
+    avgMeasurements: raw.avgMeasurements,
+    linearAvgMeasurements: raw.linearAvgMeasurements,
+    reductionPct: raw.reductionPct,
+  }
+}
+
+function parseMilestones(value: unknown): FactoryMilestones | null {
+  if (value === undefined) return {}
+  if (!value || typeof value !== 'object') return null
+  const raw = value as Partial<FactoryMilestones>
+  const improved64 = parseMilestone(raw.improved64, 64, 12)
+  const improved256 = parseMilestone(raw.improved256, 256, 16)
+  if (improved64 === null || improved256 === null) return null
+  return {
+    ...(improved64 ? { improved64 } : {}),
+    ...(improved256 ? { improved256 } : {}),
+  }
 }
 
 export function restoreFactoryProgress(value: unknown): FactoryProgress {
@@ -70,28 +68,26 @@ export function restoreFactoryProgress(value: unknown): FactoryProgress {
     run,
     creditedInRun,
     contractBonus: rawContractBonus,
-    completedContracts: rawCompletedContracts,
+    milestones: rawMilestones,
   } = value as Partial<FactoryProgress>
   const lines = parseLines(rawLines)
-  const completedContracts = parseCompletedContracts(rawCompletedContracts)
+  const milestones = parseMilestones(rawMilestones)
   const contractBonus = rawContractBonus === undefined ? 0 : rawContractBonus
   if (
     lines === null
-    || completedContracts === null
+    || milestones === null
     || !isCounter(contractBonus)
     || !isCounter(revenue)
     || !isCounter(shipped)
     || !isCounter(run)
     || !isCounter(creditedInRun)
     || creditedInRun > shipped
-    || (run === 0 && (shipped !== 0 || revenue !== 0 || contractBonus !== 0 || completedContracts.length > 0))
+    || (run === 0 && (shipped !== 0 || revenue !== 0 || contractBonus !== 0))
     || !Array.isArray(expansions)
     || expansions.length > warehouseExpansions.length
   ) {
     return emptyFactoryProgress
   }
-  const bonusSum = completedContracts.reduce((sum, item) => sum + item.bonus, 0)
-  if (bonusSum !== contractBonus) return emptyFactoryProgress
   if (!expansions.every((entry, index) => entry?.capacity === warehouseExpansions[index].capacity &&
     isCounter(entry.price) && entry.price > 0 && typeof entry.applied === 'boolean' &&
     (entry.applied || index === expansions.length - 1))) return emptyFactoryProgress
@@ -103,7 +99,7 @@ export function restoreFactoryProgress(value: unknown): FactoryProgress {
     run,
     creditedInRun,
     contractBonus,
-    completedContracts,
+    milestones,
   }
   return getFactoryProgress(progress).balance >= 0 ? progress : emptyFactoryProgress
 }
@@ -141,7 +137,19 @@ export function useFactoryProgress() {
     return saved || !requireSave
   }
 
+  function retrySave() {
+    let saved = false
+    try {
+      window.localStorage.setItem(factoryProgressKey, JSON.stringify(current.current))
+      saved = true
+    } catch {
+      // Leave saved=false so the UI keeps offering a retry button.
+    }
+    setSnapshot({ progress: current.current, saved })
+    return saved
+  }
+
   return {
-    progress: snapshot.progress, saved: snapshot.saved, read: () => current.current, update,
+    progress: snapshot.progress, saved: snapshot.saved, read: () => current.current, update, retrySave,
   }
 }

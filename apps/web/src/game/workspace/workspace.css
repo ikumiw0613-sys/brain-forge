@@ -46,7 +46,24 @@
 .workspace-windows[data-desktop="true"] .workspace-toolbar {
   position: absolute; inset-block-start: 0; inset-inline: 0; justify-content: flex-end; pointer-events: none;
 }
-.workspace-windows[data-desktop="true"] :is(.workspace-toolbar button, .workspace-window) { pointer-events: auto; }
+.workspace-windows[data-desktop="true"] :is(.workspace-toolbar button, .workspace-more-tools, .workspace-window) { pointer-events: auto; }
+.workspace-more-tools { position: relative; }
+.workspace-more-tools > summary {
+  list-style: none;
+  border: 1px solid #3f5c73; border-radius: 5px; padding: 4px 8px;
+  background: rgba(18, 36, 52, 0.92); color: #cde0ef; font: inherit; font-size: .73rem; font-weight: 650; cursor: pointer;
+}
+.workspace-more-tools > summary::-webkit-details-marker { display: none; }
+.workspace-more-tools > summary::after { content: " ▾"; font-size: .68rem; color: #8bb4d0; }
+.workspace-more-tools > summary:hover { background: #234663; border-color: #5b89ab; color: #fff; }
+.workspace-more-tools > summary:focus-visible { outline: 2px solid #a2fff1; outline-offset: -2px; }
+.workspace-more-popover {
+  position: absolute; right: 0; top: calc(100% + 5px); z-index: 20;
+  display: grid; gap: 4px; min-width: 138px; padding: 6px;
+  border: 1px solid #44657d; border-radius: 7px;
+  background: rgba(13, 24, 36, 0.96); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.workspace-more-popover button { width: 100%; text-align: left; }
 .workspace-windows[data-desktop="true"] .workspace-surface {
   position: fixed; inset: 54px 0 68px 0; z-index: 12; pointer-events: none;
 }

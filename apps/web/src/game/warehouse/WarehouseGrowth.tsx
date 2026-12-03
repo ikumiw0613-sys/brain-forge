@@ -14,13 +14,13 @@ export function WarehouseGrowth({ growth, preparation, started, lastDelivery, al
   const confirmId = useId()
   const headingRef = useRef<HTMLHeadingElement>(null)
   const confirmationRef = useRef<HTMLDivElement>(null)
-  const { balance, revenue, contractBonus, shipped, invested, capacity, lines, nextLine, next, pending, history, saved, contractLocked } = growth
+  const { balance, revenue, contractBonus, shipped, invested, capacity, lines, nextLine, next, pending, history, saved } = growth
   const latest = history.at(-1)
   const shortfall = next ? Math.max(0, next.price - balance) : 0
   const lineShortfall = nextLine ? Math.max(0, nextLine.price - balance) : 0
   const preparing = preparation.status === 'preparing'
-  const canPurchase = next && !pending && !preparing && !shortfall && !contractLocked
-  const canPurchaseLineB = Boolean(nextLine && !preparing && !lineShortfall && !contractLocked)
+  const canPurchase = next && !pending && !preparing && !shortfall
+  const canPurchaseLineB = Boolean(nextLine && !preparing && !lineShortfall)
   useEffect(() => {
     if (confirmation !== null) confirmationRef.current?.focus()
   }, [confirmation])
@@ -38,15 +38,10 @@ export function WarehouseGrowth({ growth, preparation, started, lastDelivery, al
         <div><dt>倉庫容量</dt><dd>{capacity} 部品</dd></div>
         <div><dt>製造ライン</dt><dd>{lines} ライン</dd></div>
         <div><dt>累計売上</dt><dd>{revenue.toLocaleString('ja-JP')} Cr</dd></div>
-        {contractBonus > 0 && <div><dt>契約報奨金</dt><dd>+{contractBonus.toLocaleString('ja-JP')} Cr</dd></div>}
+        {contractBonus > 0 && <div><dt>繰越報奨</dt><dd>+{contractBonus.toLocaleString('ja-JP')} Cr</dd></div>}
         <div><dt>累計投資額</dt><dd>{invested.toLocaleString('ja-JP')} Cr</dd></div>
         <div><dt>製品出荷済み</dt><dd>{shipped.toLocaleString('ja-JP')} 個</dd></div>
       </dl>
-      {contractLocked && (
-        <p className="factory-growth-status" role="status">
-          <strong>契約挑戦中は設備変更できません</strong> · 契約の完了または中断後に購入できます。
-        </p>
-      )}
       {pending ? <p className="factory-growth-status" role="status">
         <strong>{pending.capacity} 部品へ拡張購入済み</strong>{' · '}
         {preparing ? '新しい在庫を仕分け中'

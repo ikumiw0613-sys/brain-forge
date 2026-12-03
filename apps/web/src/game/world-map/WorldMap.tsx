@@ -23,8 +23,6 @@ import type { WarehouseGrowthData } from '../warehouse/WarehouseGrowth'
 import { FactoryOrderStatus } from '../warehouse/FactoryOrderStatus'
 import type { FactoryOrderStatusData } from '../warehouse/FactoryOrderStatus'
 import { MapEventLog, MapPythonActions, MapPythonEditor } from './MapOperations'
-import { ContractMissionPanel } from './ContractMissionPanel'
-import type { ContractPanelData } from './ContractMissionPanel'
 import type { MapDelivery, MapEditorData } from './MapOperations'
 import { FactoryObjectives } from './FactoryObjectives'
 import type { FactoryGoalProgress } from './factoryGoals'
@@ -102,7 +100,6 @@ type MapActivity = {
   sortingEditor?: ReactNode
   workspace?: WorkspaceLayout
   growthData?: WarehouseGrowthData & FactoryOrderStatusData
-  contract?: Omit<ContractPanelData, 'onOpenEditor' | 'onOpenGrowth'>
 }
 
 function lineStatusDescriptor(line: FactoryLineMetric, running: boolean, started: boolean) {
@@ -131,29 +128,20 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
   speed = 1, onChangeSpeed, onReset,
   running = false, started = false, preparation, onToggleRunning, machineStatus,
   progress = 0, delivery = null, shipment = null, revenue = 0, revenueRate = 0, windowTicks = 0, elapsedTicks,
-  completed, partsDispatched, goals, order, editor, sortingEditor, workspace, growthData, contract }: MapActivity) {
+  completed, partsDispatched, goals, order, editor, sortingEditor, workspace, growthData }: MapActivity) {
   const narrow = useSyncExternalStore(subscribeToViewport, isNarrowViewport)
   const layout = narrow ? narrowSite : wideSite
   const grid = useId()
   const [orderDetailsOpen, setOrderDetailsOpen] = useState(false)
   const [openWindowRequest, setOpenWindowRequest] = useState<Readonly<{ id: WindowId; nonce: number }> | null>(null)
-  const growthDetailsRef = useRef<HTMLDetailsElement>(null)
   const webglSupported = useMemo(() => isWebGLAvailable(), [])
   const [viewMode, setViewMode] = useState<'3d' | '2d'>(() => (webglSupported && metrics ? '3d' : '2d'))
   const show3D = viewMode === '3d' && webglSupported && Boolean(metrics)
   const openPythonEditor = () => setOpenWindowRequest(current => ({ id: 'python', nonce: (current?.nonce ?? 0) + 1 }))
-  const openGrowthPanel = () => {
-    const details = growthDetailsRef.current
-    if (!details) return
-    details.open = true
-    details.querySelector('summary')?.focus()
-  }
   const preparing = preparation?.status === 'preparing'
   const sortingError = preparation?.status === 'error'
   const searchFailed = editor?.report.status === 'failed' || (editor?.report.status === 'finished' && !editor.report.verified)
   const runState = preparing ? 'preparing' : sortingError || (!running && searchFailed) ? 'error' : running ? 'running' : started ? 'paused' : 'stopped'
-  const changedProgram = Boolean(goals?.first && editor &&
-    (editor.program.queued ?? editor.program.active) !== goals.first.program)
   const sortingActivity = preparation && {
     idle: '仕分け待ち', preparing: '仕分け準備中', ready: '準備完了', error: '仕分けエラー',
   }[preparation.status]
@@ -448,7 +436,7 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
 
   return (
     <div className="world-map" data-running={running} data-run-state={runState} data-view-mode={show3D ? '3d' : '2d'}>
-      {/* Single compact single-row top game HUD */}
+      {/* Slim game-first top HUD bar */}
       <header className="map-header">
         <div className="map-hud-bar">
           <div className="map-hud-left">
@@ -457,28 +445,22 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
               <strong>Brain Forge</strong>
               <h1 id="map-title" className="map-hud-title">工場拠点マップ</h1>
             </div>
-            <nav className="map-nav" aria-label="工場内ナビゲーション">
-              {navigation.map(({ label, route, icon }) => (
-                <a key={route} href={`${import.meta.env.BASE_URL}${route}`} aria-current={route === routes.map ? 'page' : undefined}>
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d={icon} />
-                  </svg>
-                  <span>{label}</span>
-                </a>
-              ))}
-            </nav>
           </div>
 
           {partsDispatched !== undefined && (
             <dl className="map-home-metrics" aria-label="工場の実績">
               <div><dt>{balanceLabel}</dt><dd>{displayBalance.toLocaleString('ja-JP')} <small>Cr</small></dd></div>
-              <div><dt>部品出荷</dt><dd>{partsDispatched.toLocaleString('ja-JP')} <small>個</small></dd></div>
-              {metrics && <div><dt>消費電力</dt><dd>{metrics.totalPower.toLocaleString('ja-JP')} <small>pt</small></dd></div>}
-              <div><dt>ライン</dt><dd>{installedLines}<small>/2</small></dd></div>
+              <div>
+                <dt>設備</dt>
+                <dd>{(growthData?.growth.capacity ?? 16)} <small>部品</small> · {installedLines}<small>/2L</small></dd>
+              </div>
               {metrics && (
-                <div data-bottleneck={metrics.scaleUtilization >= 85}>
-                  <dt>計量率</dt>
-                  <dd>{metrics.scaleUtilization.toFixed(0)}<small>%</small></dd>
+                <div data-bottleneck={metrics.scaleUtilization >= 75}>
+                  <dt>計量負荷</dt>
+                  <dd>
+                    {metrics.scaleUtilization.toFixed(0)}<small>%</small>
+                    {metrics.scaleUtilization >= 75 && <span className="map-bottleneck-tag">混雑</span>}
+                  </dd>
                 </div>
               )}
             </dl>
@@ -492,25 +474,48 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
               </span>
             </div>
 
-            {webglSupported && metrics && (
-              <div className="map-view-switch" role="group" aria-label="表示モード切替">
-                <button type="button" aria-pressed={viewMode === '3d'} onClick={() => setViewMode('3d')}>3D</button>
-                <button type="button" aria-pressed={viewMode === '2d'} onClick={() => setViewMode('2d')}>2.5D</button>
+            <details className="map-growth">
+              <summary title="設備拡張・エリア移動・表示設定を開く">
+                メニュー
+                {growthData?.growth.pending ? ' · 適用待ち' : ''}
+              </summary>
+              <div className="map-growth-popover" onWheel={event => event.stopPropagation()}>
+                <nav className="map-nav map-menu-nav" aria-label="工場内ナビゲーション">
+                  {navigation.map(({ label, route, icon }) => (
+                    <a key={route} href={`${import.meta.env.BASE_URL}${route}`} aria-current={route === routes.map ? 'page' : undefined}>
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d={icon} />
+                      </svg>
+                      <span>{label}</span>
+                    </a>
+                  ))}
+                </nav>
+                {webglSupported && metrics && (
+                  <div className="map-menu-view-row">
+                    <span>表示モード</span>
+                    <div className="map-view-switch" role="group" aria-label="表示モード切替">
+                      <button type="button" aria-pressed={viewMode === '3d'} onClick={() => setViewMode('3d')}>3D</button>
+                      <button type="button" aria-pressed={viewMode === '2d'} onClick={() => setViewMode('2d')}>2.5D</button>
+                    </div>
+                  </div>
+                )}
+                {partsDispatched !== undefined && (
+                  <dl className="map-menu-stats" aria-label="詳細実績">
+                    <div><dt>部品出荷</dt><dd>{partsDispatched.toLocaleString('ja-JP')} 個</dd></div>
+                    {metrics && <div><dt>消費電力</dt><dd>{metrics.totalPower.toLocaleString('ja-JP')} pt</dd></div>}
+                  </dl>
+                )}
+                {growthData && (
+                  <>
+                    <p className="map-menu-summary">
+                      {growthData.growth.capacity} 部品 · {growthData.growth.lines} ライン · 所持金 {growthData.growth.balance.toLocaleString('ja-JP')} Cr
+                    </p>
+                    <FactoryOrderStatus {...growthData} />
+                    <WarehouseGrowth {...growthData} allowReset />
+                  </>
+                )}
               </div>
-            )}
-
-            {growthData && (
-              <details className="map-growth" ref={growthDetailsRef}>
-                <summary title="設備・倉庫拡張パネルを開閉">
-                  拡張 · {growthData.growth.capacity} 部品 · {growthData.growth.lines} ライン · 所持金 {growthData.growth.balance.toLocaleString('ja-JP')} Cr
-                  {growthData.growth.pending ? ' · 適用待ち' : growthData.growth.history.length || growthData.growth.lines > 1 ? ' · 拡張済み' : ''}
-                </summary>
-                <div className="map-growth-popover" onWheel={event => event.stopPropagation()}>
-                  <FactoryOrderStatus {...growthData} />
-                  <WarehouseGrowth {...growthData} />
-                </div>
-              </details>
-            )}
+            </details>
           </div>
         </div>
       </header>
@@ -528,36 +533,37 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
             </Suspense>
           ) : svgMap}
 
-          {/* Floating top-left mission HUD: production contracts + first-time guide */}
-          {(contract || goals) && (
+          {/* Single unified top-left Goal card */}
+          {goals && (
             <div className="map-hud-objectives" onPointerDown={event => event.stopPropagation()} onWheel={event => event.stopPropagation()}>
-              {contract && (
-                <ContractMissionPanel
-                  data={{
-                    ...contract,
-                    onOpenEditor: editor && workspace ? openPythonEditor : undefined,
-                    onOpenGrowth: growthData ? openGrowthPanel : undefined,
-                  }}
-                />
-              )}
-              {goals && (
-                <FactoryObjectives
-                  started={started}
-                  completed={completed ?? 0}
-                  progress={goals}
-                  paused={started && !running}
-                  changedProgram={changedProgram}
-                  preparing={preparing}
-                  readyToApply={Boolean(
-                    editor?.evaluation
-                    && !editor.evaluation.scoring.running
-                    && editor.evaluation.applyEligibility.reason === 'evaluated-pass',
-                  )}
-                  onReview={goals.review}
-                  onOpenWarehouseEditor={editor && workspace ? openPythonEditor : undefined}
-                  warehouseHref={`${import.meta.env.BASE_URL}${routes.warehouse}`}
-                />
-              )}
+              <FactoryObjectives
+                started={started}
+                completed={completed ?? 0}
+                progress={goals}
+                paused={started && !running}
+                preparing={preparing}
+                sortingError={sortingError}
+                capacity={growthData?.growth.capacity ?? 16}
+                pendingCapacity={growthData?.growth.pending?.capacity}
+                lines={growthData?.growth.lines ?? 1}
+                balance={growthData ? growthData.growth.balance : revenue}
+                scaleUtilization={metrics?.scaleUtilization ?? 0}
+                milestones={growthData?.growth.milestones ?? {}}
+                readyToApply={Boolean(
+                  editor?.evaluation
+                  && !editor.evaluation.scoring.running
+                  && editor.evaluation.applyEligibility.reason === 'evaluated-pass',
+                )}
+                progressSaved={growthData?.growth.saved ?? true}
+                onStartFactory={onToggleRunning}
+                onReview={goals.review}
+                onPurchaseLineB={growthData?.growth.purchaseLineB}
+                onPurchaseExpansion={growthData?.growth.purchase}
+                onResetProgress={growthData?.growth.reset}
+                onRetrySave={growthData?.growth.retrySave}
+                onOpenWarehouseEditor={editor && workspace ? openPythonEditor : undefined}
+                warehouseHref={`${import.meta.env.BASE_URL}${routes.warehouse}`}
+              />
             </div>
           )}
 

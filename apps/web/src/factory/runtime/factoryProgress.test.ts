@@ -3,12 +3,12 @@ import {
   applyExpansion,
   buyExpansion,
   buyLineExpansion,
-  completeContract,
   creditShipment,
   creditShipments,
   emptyFactoryProgress,
   getFactoryProgress,
   lineBPrice,
+  recordEfficiencyMilestone,
 } from './factoryProgress'
 import { restoreFactoryProgress } from './useFactoryProgress'
 
@@ -75,48 +75,38 @@ it('charges sequential upgrades exactly once and keeps bought stock pending unti
   expect(buyExpansion(finished, 256)).toBe(finished)
 })
 
-it('credits contract bonuses atomically once, keeps shipment revenue separate, and restores legacy and bonus-funded saves safely', () => {
-  const base = { ...emptyFactoryProgress, run: 1, revenue: 300, shipped: 3, creditedInRun: 3 }
-  const c1Record = {
-    contractId: 'C1' as const,
-    completedTick: 96,
+it('preserves legacy contractBonus saves without losing funded equipment and persists validated efficiency milestones', () => {
+  // Legacy save where Line B (500 Cr) was funded by 300 Cr sales + 300 Cr carried contract bonus -> balance 100 Cr
+  const legacyBonusSave = {
+    revenue: 300,
     shipped: 3,
-    avgMeasurements: 8.33,
-    totalPower: 250,
-    capacity: 16,
-    installedLines: 1 as const,
-    codeHash: 'rev-111111111111',
-    bonus: 300,
+    expansions: [],
+    lines: 2,
+    run: 2,
+    creditedInRun: 3,
+    contractBonus: 300,
+    completedContracts: [{ contractId: 'C1', bonus: 300 }],
   }
-  const afterC1 = completeContract(base, c1Record)
-  expect(getFactoryProgress(afterC1)).toMatchObject({
+  const restoredLegacy = restoreFactoryProgress(legacyBonusSave)
+  expect(getFactoryProgress(restoredLegacy)).toMatchObject({
     revenue: 300,
     contractBonus: 300,
-    balance: 600,
+    lines: 2,
+    balance: 100,
   })
-  // Idempotent: second completion of C1 must not double-credit bonus
-  expect(completeContract(afterC1, c1Record)).toBe(afterC1)
-  // Tampered bonus amount rejected
-  expect(completeContract(base, { ...c1Record, bonus: 999 })).toBe(base)
 
-  // Bonus funds Line B purchase cleanly and survives restoreFactoryProgress
-  const withLineB = buyLineExpansion(afterC1)
-  expect(getFactoryProgress(withLineB)).toMatchObject({ lines: 2, balance: 100, revenue: 300, contractBonus: 300 })
-  expect(restoreFactoryProgress(JSON.parse(JSON.stringify(withLineB)))).toEqual(withLineB)
+  // Plain v1 save without contractBonus or milestones restores safely
+  const v1Save = { revenue: 400, shipped: 4, expansions: [], lines: 1, run: 2, creditedInRun: 4 }
+  expect(restoreFactoryProgress(v1Save)).toEqual({ ...v1Save, contractBonus: 0, milestones: {} })
 
-  // Legacy v1 save without contractBonus/completedContracts restores safely
-  const legacy = { revenue: 400, shipped: 4, expansions: [], lines: 1, run: 2, creditedInRun: 4 }
-  expect(restoreFactoryProgress(legacy)).toEqual({ ...legacy, contractBonus: 0, completedContracts: [] })
-
-  // Mismatched contractBonus vs sum of completedContracts bonuses is rejected
-  expect(restoreFactoryProgress({ ...afterC1, contractBonus: 900 })).toEqual(emptyFactoryProgress)
-  // Duplicate contractId is rejected
-  expect(restoreFactoryProgress({ ...afterC1, contractBonus: 600, completedContracts: [c1Record, c1Record] })).toEqual(emptyFactoryProgress)
-  // Missing installedLines, deadline overrun, insufficient shipments, or insufficient capacity are rejected
-  const { installedLines: _omitted, ...missingLines } = c1Record
-  void _omitted
-  expect(restoreFactoryProgress({ ...afterC1, completedContracts: [missingLines] })).toEqual(emptyFactoryProgress)
-  expect(restoreFactoryProgress({ ...afterC1, completedContracts: [{ ...c1Record, completedTick: 121 }] })).toEqual(emptyFactoryProgress)
-  expect(restoreFactoryProgress({ ...afterC1, completedContracts: [{ ...c1Record, shipped: 2 }] })).toEqual(emptyFactoryProgress)
-  expect(restoreFactoryProgress({ ...afterC1, completedContracts: [{ ...c1Record, capacity: 8 }] })).toEqual(emptyFactoryProgress)
+  // Validated efficiency milestones persist idempotently and reject invalid/unqualified records
+  const m64 = { capacity: 64, orders: 3, avgMeasurements: 6, linearAvgMeasurements: 34, reductionPct: 82.4 }
+  const with64 = recordEfficiencyMilestone(restoredLegacy, 'improved64', m64)
+  expect(with64.milestones?.improved64).toEqual(m64)
+  expect(recordEfficiencyMilestone(with64, 'improved64', { ...m64, avgMeasurements: 5 })).toBe(with64)
+  expect(recordEfficiencyMilestone(restoredLegacy, 'improved64', { ...m64, reductionPct: 49 })).toBe(restoredLegacy)
+  expect(recordEfficiencyMilestone(restoredLegacy, 'improved64', { ...m64, avgMeasurements: 13 })).toBe(restoredLegacy)
+  expect(recordEfficiencyMilestone(restoredLegacy, 'improved64', { ...m64, orders: 2 })).toBe(restoredLegacy)
+  expect(restoreFactoryProgress(JSON.parse(JSON.stringify(with64)))).toEqual(with64)
+  expect(restoreFactoryProgress({ ...with64, milestones: { improved64: { ...m64, reductionPct: 20 } } })).toEqual(emptyFactoryProgress)
 })

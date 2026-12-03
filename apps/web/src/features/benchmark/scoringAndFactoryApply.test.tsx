@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { PythonCommand, PythonEvent, PythonPrepareCommand } from '../../factory/python/pythonProtocol'
 import { pythonLimits } from '../../factory/python/usePythonSearch'
 import { initialPythonCode } from '../../factory/warehouse/initialPythonCode'
+import { factoryProgressKey } from '../../factory/runtime/useFactoryProgress'
 import type { SortingCommand, SortingEvent } from '../sorting/sortingProtocol'
 import { FactoryApp } from '../factory/FactoryApp'
 import { referenceBinaryCode } from './referenceAlgorithms'
@@ -81,7 +82,7 @@ const writeEditor = (code: string) => act(async () => {
 
 async function driveBenchmarkWorkers(
   existing: ReadonlySet<MockWorker>,
-  mode: 'binary' | 'linear' | 'wrong-first' | 'runtime-error' | 'timeout-first',
+  mode: 'binary' | 'linear' | 'wrong-first' | 'runtime-error' | 'timeout-first' | 'fail-hidden',
 ) {
   let caseNum = 0
   for (;;) {
@@ -92,6 +93,11 @@ async function driveBenchmarkWorkers(
     caseNum += 1
     const { runId, n, target } = worker.run
     await worker.emit({ type: 'ready', runId })
+
+    if (mode === 'fail-hidden' && caseNum === 11) {
+      await worker.emit({ type: 'failed', runId, message: 'SECRET_STACK_TRACE_42' })
+      continue
+    }
 
     if (mode === 'timeout-first' && caseNum === 1) {
       // Simulate infinite loop -> idle/execution timeout terminates worker and marks TLE
@@ -308,12 +314,19 @@ it('hides optimized binary reference from BenchmarkScreen UI, renders ScalingCha
   expect(MockWorker.instances[beforeStart].run?.code).toBe(referenceBinaryCode)
 }, 20_000)
 
-it('guides through Step 4 via warehouse.py button, syncs readyToApply hint across evaluation states, and completes Step 5 only on revised order shipment', async () => {
+it('guides through Step 6 via warehouse.py button, syncs readyToApply hint across evaluation states, and persists improved64 milestone after 3 efficient 64-part orders', async () => {
+  localStorage.setItem(factoryProgressKey, JSON.stringify({
+    revenue: 2_000,
+    shipped: 12,
+    expansions: [{ capacity: 64, price: 1_000, applied: true }],
+    lines: 2,
+    run: 1,
+    creditedInRun: 0,
+  }))
   await act(async () => root.render(<FactoryApp />))
   const goalTitle = () => container.querySelector('#factory-goal-title')?.textContent
   const goalHint = () => container.querySelector('.factory-goal-hint')?.textContent
 
-  // Helper to complete a factory worker order cleanly
   const completeFactoryOrder = async (worker: MockWorker) => {
     const { runId, n, target } = worker.run!
     await worker.emit({ type: 'ready', runId })
@@ -334,24 +347,18 @@ it('guides through Step 4 via warehouse.py button, syncs readyToApply hint acros
     await act(async () => vi.advanceTimersByTime(500 * 20))
   }
 
-  // Start factory and complete ORD-001 with initial code
-  await clickEl(container.querySelector('.map-run-control')!)
-  const worker1 = MockWorker.instances[0]
-  await completeFactoryOrder(worker1)
-  expect(goalTitle()).toBe('倉庫探索の計量回数を確認する')
-
-  // Advance clock so ORD-002 begins searching with initial code
-  const countBeforeOrd2 = MockWorker.instances.length
-  await act(async () => vi.advanceTimersByTime(500))
-  const worker2 = MockWorker.instances[countBeforeOrd2]
-  expect(worker2.run?.code).toBe(initialPythonCode)
-
-  // Review measurement count -> enters Step 4 (not skipped!)
+  // Start factory directly from Goal Card button!
   await clickEl(container.querySelector('.factory-goal-action')!)
-  expect(goalTitle()).toBe('Python で探索を見直す')
-  expect(goalHint()).toContain('ベンチマーク評価')
+  const [worker1, worker2] = MockWorker.instances
+  await completeFactoryOrder(worker1)
+  expect(goalTitle()).toBe('倉庫探索の計量コストを確認する')
 
-  // Click Step 4 'warehouse.py を開く' -> opens drawer in place without changing URL
+  // Review measurement count -> skips already-completed Line B & 64p expansion, landing directly on Step 6!
+  await clickEl(container.querySelector('.factory-goal-action')!)
+  expect(goalTitle()).toBe('Python で探索を改善し詰まりを解消する')
+  expect(container.querySelector('.factory-goal-count')?.textContent?.trim()).toBe('5/7')
+
+  // Click Step 6 'warehouse.py を開く' -> opens drawer in place without changing URL
   const hrefBefore = window.location.href
   const openBtn = container.querySelector<HTMLButtonElement>('.factory-goal-action')!
   expect(openBtn.textContent).toBe('warehouse.py を開く')
@@ -364,22 +371,23 @@ it('guides through Step 4 via warehouse.py button, syncs readyToApply hint acros
   await writeEditor(referenceBinaryCode)
   expect(goalHint()).not.toContain('全ケースに合格しました')
 
-  // Start benchmark evaluation -> while running, ready hint is NOT shown and apply buttons are disabled
+  // Start benchmark evaluation -> while running, ready hint is NOT shown and apply button is disabled
   const snapshot = new Set(MockWorker.instances)
   const panel = container.querySelector('#workspace-python')!
   await clickEl(panel.querySelector('.scoring-run-btn')!)
   expect(goalHint()).not.toContain('全ケースに合格しました')
   expect(panel.querySelector<HTMLButtonElement>('.scoring-apply-btn')!.disabled).toBe(true)
-  expect(panel.querySelector<HTMLButtonElement>('.map-editor-apply')!.disabled).toBe(true)
 
-  // Complete all 24 cases -> Step 4 stays active, ready hint appears!
+  // Complete all 24 cases -> Step 6 stays active, ready hint & compact pass reduction summary appear!
   expect(await driveBenchmarkWorkers(snapshot, 'binary')).toBe(totalSuiteCases)
-  expect(goalTitle()).toBe('Python で探索を見直す')
-  expect(goalHint()).toContain('この下書きは全ケースに合格しました。「工場に適用」で次の注文に予約できます。')
+  expect(goalTitle()).toBe('Python で探索を改善し詰まりを解消する')
+  expect(goalHint()).toContain('この下書きは全ケースに合格しました。「工場に適用」で次の注文から反映しましょう。')
+  expect(panel.querySelector('.scoring-compact-pass')?.textContent).toContain('初期コード比')
 
-  // Edit after evaluation -> ready hint disappears immediately
+  // Edit after evaluation -> ready hint AND reduction summary disappear immediately
   await writeEditor(`${referenceBinaryCode}# edit\n`)
   expect(goalHint()).not.toContain('全ケースに合格しました')
+  expect(panel.querySelector('.scoring-compact-pass')).toBeNull()
 
   // Reload best -> ready hint returns, then re-evaluate mid-flight hides ready hint & disables apply
   const loadBestBtn = Array.from(panel.querySelectorAll('button')).find(b => b.textContent === 'ベストを読込')!
@@ -388,22 +396,226 @@ it('guides through Step 4 via warehouse.py button, syncs readyToApply hint acros
   await clickEl(panel.querySelector('.scoring-run-btn')!)
   expect(goalHint()).not.toContain('全ケースに合格しました')
   expect(panel.querySelector<HTMLButtonElement>('.scoring-apply-btn')!.disabled).toBe(true)
-  await clickEl(panel.querySelector('.scoring-btn-warn')!) // stop re-eval -> valid record still matches draft
+  await clickEl(panel.querySelector('.scoring-btn-warn')!)
   expect(goalHint()).toContain('全ケースに合格しました')
 
-  // Apply -> queues code and advances to Step 5 while ORD-002 continues on initial code
+  // Apply -> queues code while in-flight worker2 continues on initial code
   await clickEl(panel.querySelector('.scoring-apply-btn')!)
-  expect(goalTitle()).toBe('変更後の計量回数を比べる')
-
-  // Complete in-flight ORD-002 (initial code) -> Step 5 MUST NOT complete on ORD-002
   await completeFactoryOrder(worker2)
-  expect(goalTitle()).toBe('変更後の計量回数を比べる')
 
-  // Next order ORD-003 runs queued referenceBinaryCode -> delivery completes Step 5 (5/5)
-  const countBeforeOrd3 = MockWorker.instances.length
-  await act(async () => vi.advanceTimersByTime(500))
-  const worker3 = MockWorker.instances[countBeforeOrd3]
-  expect(worker3.run?.code).toBe(referenceBinaryCode)
-  await completeFactoryOrder(worker3)
-  expect(container.querySelector('.factory-goal-steps summary')?.textContent).toBe('進行状況 5/5')
+  // Drive revised 64-part orders until 3 efficient deliveries satisfy Step 6 -> advances to Step 7 (6/7) & persists!
+  const driven = new Set<MockWorker>(MockWorker.instances)
+  for (let round = 0; round < 6; round++) {
+    if (container.querySelector('.factory-goal-count')?.textContent?.trim() === '6/7') break
+    await act(async () => vi.advanceTimersByTime(500))
+    const nextWorkers = MockWorker.instances.filter(w => !driven.has(w) && w.run?.code === referenceBinaryCode)
+    for (const w of nextWorkers) {
+      driven.add(w)
+      await completeFactoryOrder(w)
+    }
+  }
+  expect(container.querySelector('.factory-goal-count')?.textContent?.trim()).toBe('6/7')
+  expect(goalTitle()).toBe('256 部品倉庫で高速自動化を達成する')
+  const saved = JSON.parse(localStorage.getItem(factoryProgressKey)!)
+  expect(saved.milestones?.improved64).toBeDefined()
+  expect(saved.milestones.improved64.reductionPct).toBeGreaterThanOrEqual(50)
+}, 30_000)
+
+it('simplifies compact benchmark drawer, masks hidden-case details, and resets legacy expanded save progress while preserving Python draft', async () => {
+  localStorage.setItem(factoryProgressKey, JSON.stringify({
+    revenue: 13_020,
+    shipped: 50,
+    expansions: [
+      { capacity: 64, price: 1_000, applied: true },
+      { capacity: 256, price: 3_000, applied: true },
+    ],
+    lines: 2,
+    run: 3,
+    creditedInRun: 0,
+  }))
+  const customSortingDraft = '# sorting-wip\nweights = sorted(weights)\n'
+  localStorage.setItem('brain-forge:python-draft:sorting', JSON.stringify({
+    version: 1,
+    facilityId: 'sorting',
+    code: customSortingDraft,
+  }))
+  await act(async () => root.render(<FactoryApp />))
+
+  // Open warehouse.py drawer, edit code, verify compact details folded & hidden-case WH-11 masks raw error
+  await clickEl(container.querySelector('[data-window-button="python"]')!)
+  const advancedDetails = container.querySelector<HTMLDetailsElement>('#workspace-python .scoring-advanced-details')!
+  expect(advancedDetails.open).toBe(false)
+
+  const customDraft = '# player-work-in-progress\nresult = 0\n'
+  await writeEditor(customDraft)
+  expect(container.querySelector('.scoring-compact-pass')).toBeNull()
+
+  const beforeFailEval = new Set(MockWorker.instances)
+  await clickEl(container.querySelector('#workspace-python .scoring-run-btn')!)
+  expect(await driveBenchmarkWorkers(beforeFailEval, 'fail-hidden')).toBe(totalSuiteCases)
+  expect(container.querySelector('.scoring-compact-counterexample')).not.toBeNull()
+  expect(container.querySelector('tr[data-case-id="WH-11"]')?.textContent).not.toContain('SECRET_STACK_TRACE_42')
+  expect(container.querySelector('#workspace-python')?.textContent).not.toContain('SECRET_STACK_TRACE_42')
+
+  // Legacy expanded save offers one-click progress-only reset (preserving BOTH Python drafts per A2)
+  const resetLink = container.querySelector<HTMLButtonElement>('.factory-goal-reset-link')!
+  expect(resetLink.textContent).toContain('進行だけ最初に戻す')
+  await clickEl(resetLink)
+  const confirmResetBtn = Array.from(container.querySelectorAll('.factory-goal-confirm button')).find(b => b.textContent?.trim() === '最初に戻す')!
+  await clickEl(confirmResetBtn)
+
+  const resetSaved = JSON.parse(localStorage.getItem(factoryProgressKey)!)
+  expect(resetSaved).toMatchObject({ revenue: 0, shipped: 0, expansions: [], lines: 1, contractBonus: 0, milestones: {} })
+  const viewAfterReset = EditorView.findFromDOM(container.querySelector('#workspace-python .cm-editor')!)!
+  expect(viewAfterReset.state.doc.toString()).toBe(customDraft)
+  expect(JSON.parse(localStorage.getItem('brain-forge:python-draft:sorting')!).code).toBe(customSortingDraft)
+  expect(container.querySelector('.factory-goal-count')?.textContent?.trim()).toBe('0/7')
+
+  // Starting factory after reset runs starter initialPythonCode (not stale custom code)
+  const beforeRestart = MockWorker.instances.length
+  await clickEl(container.querySelector('.factory-goal-action')!)
+  const restartedWorker = MockWorker.instances[beforeRestart]
+  expect(restartedWorker.run?.code).toBe(initialPythonCode)
 }, 25_000)
+
+it('completes v0.1 on a 256-part save with disjoint cohorts, honest 256-part summary, unsaved-milestone retry recovery, continuous post-clear revenue, and reload persistence', async () => {
+  localStorage.setItem(factoryProgressKey, JSON.stringify({
+    revenue: 13_020,
+    shipped: 50,
+    expansions: [
+      { capacity: 64, price: 1_000, applied: true },
+      { capacity: 256, price: 3_000, applied: true },
+    ],
+    lines: 2,
+    run: 3,
+    creditedInRun: 0,
+  }))
+  await act(async () => root.render(<FactoryApp />))
+
+  const driveWorkersInterleaved = async (workers: MockWorker[]) => {
+    const cursors = workers.map(worker => ({
+      worker,
+      lo: 0,
+      hi: worker.run!.n,
+      reqId: 0,
+      done: false,
+    }))
+    for (const c of cursors) {
+      await c.worker.emit({ type: 'ready', runId: c.worker.run!.runId })
+    }
+    while (cursors.some(c => !c.done)) {
+      const active = cursors.filter(c => !c.done)
+      for (const c of active) {
+        const mid = Math.floor((c.lo + c.hi) / 2)
+        c.reqId += 1
+        await c.worker.emit({ type: 'weigh', runId: c.worker.run!.runId, requestId: c.reqId, index: mid })
+      }
+      await act(async () => vi.advanceTimersByTime(500 * active.length))
+      for (const c of active) {
+        const mid = Math.floor((c.lo + c.hi) / 2)
+        const reply = c.worker.commands.find(cmd => cmd.type === 'weighed' && cmd.requestId === c.reqId)
+        if (!reply || reply.type !== 'weighed') throw new Error('Expected factory weigh reply')
+        if (reply.weight >= c.worker.run!.target) c.hi = mid
+        else c.lo = mid + 1
+        if (c.lo >= c.hi) {
+          await c.worker.emit({ type: 'finished', runId: c.worker.run!.runId, index: c.lo })
+          c.done = true
+        }
+      }
+    }
+    await act(async () => vi.advanceTimersByTime(500 * 20))
+  }
+
+  // Start factory & finish initial 2-line orders in parallel so neither line hits idle/load timeout
+  await clickEl(container.querySelector('.factory-goal-action')!)
+  const initialWorkers = [...MockWorker.instances]
+  const driven = new Set<MockWorker>(initialWorkers)
+  await driveWorkersInterleaved(initialWorkers)
+  await clickEl(container.querySelector('.factory-goal-action')!) // Step 3: 計量結果を確認
+  expect(container.querySelector('.factory-goal-count')?.textContent?.trim()).toBe('5/7')
+
+  await clickEl(container.querySelector('.factory-goal-action')!) // Open warehouse.py drawer
+  await writeEditor(referenceBinaryCode)
+  const beforeBench = new Set(MockWorker.instances)
+  await clickEl(container.querySelector('#workspace-python .scoring-run-btn')!)
+  expect(await driveBenchmarkWorkers(beforeBench, 'binary')).toBe(totalSuiteCases)
+  await clickEl(container.querySelector('#workspace-python .scoring-apply-btn')!)
+
+  // Mark all benchmark workers as driven, then drive live factory orders through Step 6 (improved64)
+  for (const w of MockWorker.instances) {
+    if (!beforeBench.has(w)) driven.add(w)
+  }
+  const collectPendingLiveWorkers = () =>
+    MockWorker.instances.filter(w => !driven.has(w) && w.run && w.terminate.mock.calls.length === 0)
+
+  for (let round = 0; round < 6; round++) {
+    if (container.querySelector('.factory-goal-count')?.textContent?.trim() === '6/7') break
+    await act(async () => vi.advanceTimersByTime(500))
+    const batch = collectPendingLiveWorkers()
+    if (batch.length === 0) continue
+    for (const w of batch) driven.add(w)
+    await driveWorkersInterleaved(batch)
+  }
+  expect(container.querySelector('.factory-goal-count')?.textContent?.trim()).toBe('6/7')
+
+  // Simulate localStorage write failure while completing Step 7 (disjoint 256-part orders)
+  const originalSetItem = Storage.prototype.setItem
+  let blockSave = true
+  const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
+    if (blockSave && key === factoryProgressKey) throw new DOMException('QuotaExceededError')
+    return originalSetItem.call(this, key, value)
+  })
+  try {
+    for (let round = 0; round < 8; round++) {
+      if (container.querySelector('.factory-goal-count')?.textContent?.trim() === '7/7') break
+      await act(async () => vi.advanceTimersByTime(500))
+      const batch = collectPendingLiveWorkers()
+      if (batch.length === 0) continue
+      for (const w of batch) driven.add(w)
+      await driveWorkersInterleaved(batch)
+    }
+    expect(container.querySelector('.factory-goal-count')?.textContent?.trim()).toBe('7/7')
+
+    // Honest 256-part labels (never mislabels 256-part measurements as 64 parts!)
+    const summaryText = container.querySelector('.factory-v01-summary')?.textContent ?? ''
+    expect(summaryText).toContain('初回効率化（256 部品実測）')
+    expect(summaryText).toContain('大規模自動化（256 部品実測）')
+    expect(summaryText).not.toContain('64 部品')
+
+    // Unsaved milestone alert & retry button appear while storage fails
+    const unsavedAlert = container.querySelector('.factory-goal-unsaved')
+    expect(unsavedAlert).not.toBeNull()
+    const retryBtn = unsavedAlert!.querySelector<HTMLButtonElement>('button')!
+    expect(retryBtn.textContent).toBe('保存を再試行')
+
+    // Restore storage and click retry -> alert disappears and milestones are durably persisted!
+    blockSave = false
+    await clickEl(retryBtn)
+    expect(container.querySelector('.factory-goal-unsaved')).toBeNull()
+    const persisted = JSON.parse(localStorage.getItem(factoryProgressKey)!)
+    expect(persisted.milestones?.improved64?.capacity).toBe(256)
+    expect(persisted.milestones?.improved256?.capacity).toBe(256)
+
+    // Continuous operation after v0.1 completion (A3): factory keeps producing and crediting revenue
+    const revenueAfterClear = persisted.revenue as number
+    await act(async () => vi.advanceTimersByTime(500))
+    const postClearBatch = collectPendingLiveWorkers()
+    expect(postClearBatch.length).toBeGreaterThan(0)
+    for (const w of postClearBatch) driven.add(w)
+    await driveWorkersInterleaved(postClearBatch)
+    const afterContinuous = JSON.parse(localStorage.getItem(factoryProgressKey)!)
+    expect(afterContinuous.revenue).toBeGreaterThan(revenueAfterClear)
+  } finally {
+    setItemSpy.mockRestore()
+  }
+
+  // Reload (remount FactoryApp): immediately shows 7/7 v0.1 summary, NO legacy reset prompt on Goal Card!
+  await act(async () => root.unmount())
+  root = createRoot(container)
+  await act(async () => root.render(<FactoryApp />))
+  expect(container.querySelector('.factory-goal-count')?.textContent?.trim()).toBe('7/7')
+  expect(container.querySelector('.factory-v01-summary')?.textContent).toContain('初回効率化（256 部品実測）')
+  expect(container.querySelector('.factory-v01-summary')?.textContent).toContain('大規模自動化（256 部品実測）')
+  expect(container.querySelector('.factory-goal-reset-link')).toBeNull()
+  expect(container.querySelector('.factory-goal-action')?.textContent).toContain('工場を起動して続ける')
+}, 40_000)

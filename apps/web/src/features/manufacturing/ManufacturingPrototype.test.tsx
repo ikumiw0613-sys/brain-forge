@@ -323,10 +323,10 @@ it('starts from the map and holds late measurements, delivery and production acr
     expect(metric('累計売上')).toBe('100 Cr')
     expect(gain()).toBe('+100 Cr')
     expect(container.querySelector('.map-facility-shipment')?.textContent).toContain('出荷済み 1 個')
-    expect(goal()).toBe('倉庫探索の計量回数を確認する')
+    expect(goal()).toBe('倉庫探索の計量コストを確認する')
     expect(container.querySelector('.factory-goal-hint')?.textContent).toContain(`${count + 1} 回`)
     await act(async () => container.querySelector<HTMLButtonElement>('.factory-goal-action')!.click())
-    expect(goal()).toBe('変更後の計量回数を比べる')
+    expect(goal()).toBe('製造ライン B を増設する')
     expect(document.activeElement?.id).toBe('factory-goal-title')
     const countBeforeOrd2 = TestWorker.instances.length
     await advance(500)
@@ -337,7 +337,7 @@ it('starts from the map and holds late measurements, delivery and production acr
     expect(next.run.code).toBe(draft)
     expect(container.querySelectorAll('.map-revenue dd')[1]?.textContent).toBe('100 Cr')
     const measured = await runSearch(next, true)
-    const linear = createPythonSupply(16, defaultSupplySeed).search.weights.findIndex(weight => weight >= next.run.target) + 1
+    expect(measured).toBeGreaterThan(0)
     expect(metric('部品出荷')).toBe('2 個')
     expect(gain()).toBeUndefined()
     expect(container.querySelector('.map-facility-shipment')?.textContent).toContain('出荷済み 1 個')
@@ -345,8 +345,8 @@ it('starts from the map and holds late measurements, delivery and production acr
     expect(gain()).toBe('+100 Cr')
     expect(metric('累計売上')).toBe('200 Cr')
     expect(container.querySelector('.map-facility-shipment')?.textContent).toContain('出荷済み 2 個')
-    expect(container.querySelector('.factory-goal-steps summary')?.textContent).toBe('進行状況 5/5')
-    expect(container.querySelector('.factory-goal-hint')?.textContent).toContain(`計量 ${measured} 回 · 順番に探索した場合は ${linear} 回`)
+    expect(container.querySelector('.factory-goal-steps summary')?.textContent).toBe('全ステップ 3/7')
+    expect(container.querySelector('.factory-goal-hint')?.textContent).toContain('あと 300 Cr')
   } finally {
     await act(async () => root.unmount())
   }
@@ -718,7 +718,7 @@ it('keeps the editor and its draft across panel changes and applies only the que
   expect(first.terminate).not.toHaveBeenCalled()
   const mapPanel = container.querySelector<HTMLElement>('#workspace-python')!
   const mapEditor = EditorView.findFromDOM(mapPanel.querySelector('.cm-editor')!)!
-  const mapApply = mapPanel.querySelector<HTMLButtonElement>('.workspace-titlebar .map-editor-apply')!
+  const mapApply = mapPanel.querySelector<HTMLButtonElement>('.map-editor-apply')!
   const reservation = () => mapPanel.querySelector('.map-editor-queued')?.textContent
   expect(mapPanel.querySelector('h2')?.textContent).toBe('warehouse.py')
   expect(mapPanel.querySelector('.workspace-content')?.textContent).not.toMatch(/main\.py|Pythonエディタ|実行待機|n =|target =|計量の index/)
@@ -748,14 +748,14 @@ it('keeps the editor and its draft across panel changes and applies only the que
   expect(reservation()).toBe('予約中')
   await writeMapCode(initialPythonCode)
   expect(mapApply.disabled).toBe(false)
-  await click('適用')
+  await click('工場に適用')
   expect(mapApply.disabled).toBe(true)
   expect(reservation()).toBe('')
   await writeMapCode(mapQueued)
   expect(mapApply.disabled).toBe(true)
   await evaluateCurrentDraft(mapPanel)
   expect(mapApply.disabled).toBe(false)
-  await click('適用')
+  await click('工場に適用')
   expect(mapApply.disabled).toBe(true)
   expect(reservation()).toBe('予約中')
   await writeMapCode(draft)

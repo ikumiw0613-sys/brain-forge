@@ -193,7 +193,7 @@ export function WarehouseBenchmarkPanel({
         )}
         <button
           type="button"
-          className="scoring-btn scoring-btn-apply scoring-apply-btn"
+          className="scoring-btn scoring-btn-apply scoring-apply-btn map-editor-apply"
           disabled={scoring.running || !applyEligibility.eligible}
           title={applyEligibility.message}
           onClick={runApply}

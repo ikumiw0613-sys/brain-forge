@@ -33,12 +33,10 @@ export function FactoryApp() {
   const { line, search, lastDelivery, deliveredBatch, started, metrics, simulation, lineBInstalledAt } = runtime.line
   const goals = useFactoryGoals({
     started,
-    orderId: deliveredBatch.at(-1)?.orderId,
-    measurements: deliveredBatch.at(-1)?.measurements ?? 0,
-    // A verified delivery identifies the first qualifying shelf in the sorted warehouse.
-    linearMeasurements: deliveredBatch.at(-1)?.linearMeasurements ?? 0,
-    program: deliveredBatch.at(-1)?.program ?? runtime.line.program.active,
     deliveries: deliveredBatch,
+    activeProgram: runtime.line.program.active,
+    milestones: runtime.line.growth.milestones,
+    onRecordMilestone: runtime.line.growth.recordMilestone,
   })
   const inProduction = metrics.lines.filter(item => item.installed && (item.status === 'RECEIVED' || item.status === 'PROCESSING')).length
   const partsDispatched = line.completed + inProduction
@@ -107,18 +105,6 @@ export function FactoryApp() {
             started={started} preparation={runtime.line.preparation} onToggleRunning={runtime.line.toggle}
             elapsedTicks={line.tick} completed={line.completed} order={search?.order} partsDispatched={partsDispatched}
             goals={goals}
-            contract={{
-              state: runtime.line.contract.state,
-              completed: runtime.line.contract.completed,
-              pendingSave: runtime.line.contract.pendingSave,
-              capacity: runtime.line.growth.capacity,
-              pendingCapacity: runtime.line.growth.pending?.capacity,
-              lines: runtime.line.growth.lines,
-              preparing: runtime.line.preparation.status === 'preparing',
-              onStart: runtime.line.contract.start,
-              onDismiss: runtime.line.contract.dismiss,
-              onRetrySave: runtime.line.contract.retrySave,
-            }}
             editor={warehouseEditor}
             sortingEditor={<SortingEditor code={sortingDraft} onChange={setSortingDraft} />}
             growthData={runtime.line}

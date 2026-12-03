@@ -87,6 +87,32 @@ const clickButton = (text: string) => act(async () => {
 })
 const readCard = (lineId: 'A' | 'B') => container.querySelector(`[data-line-card="${lineId}"]`)!
 
+async function driveBenchmarkSuite(beforeEval: ReadonlySet<TwoLineTestWorker>) {
+  for (;;) {
+    const benchWorker = TwoLineTestWorker.instances.find(
+      item => !beforeEval.has(item) && item.terminate.mock.calls.length === 0 && Boolean(item.run),
+    )
+    if (!benchWorker) break
+    await act(async () => {
+      const { runId, n, target } = benchWorker.run
+      benchWorker.onmessage?.(new MessageEvent('message', { data: { type: 'ready', runId } }))
+      let lo = 0
+      let hi = n
+      let reqId = 0
+      while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2)
+        reqId += 1
+        benchWorker.onmessage?.(new MessageEvent('message', { data: { type: 'weigh', runId, requestId: reqId, index: mid } }))
+        const reply = benchWorker.commands.at(-1)
+        if (!reply || reply.type !== 'weighed') throw new Error('Expected weighed reply in benchmark')
+        if (reply.weight >= target) hi = mid
+        else lo = mid + 1
+      }
+      benchWorker.onmessage?.(new MessageEvent('message', { data: { type: 'finished', runId, index: lo } }))
+    })
+  }
+}
+
 async function runBinarySearchInterleaved(workers: readonly TwoLineTestWorker[], tickMs: number) {
   const states = workers.map(worker => ({
     worker,
@@ -191,27 +217,7 @@ it('starts with 1 line, unlocks Line B with 500 Cr, runs both lines in parallel 
     expect(container.querySelector<HTMLButtonElement>('.map-editor-apply')!.disabled).toBe(true)
     const beforeEval = new Set(TwoLineTestWorker.instances)
     await act(async () => container.querySelector<HTMLButtonElement>('#workspace-python .scoring-run-btn')!.click())
-    for (;;) {
-      const benchWorker = TwoLineTestWorker.instances.find(
-        item => !beforeEval.has(item) && item.terminate.mock.calls.length === 0 && Boolean(item.run),
-      )
-      if (!benchWorker) break
-      const { runId, n, target } = benchWorker.run
-      await benchWorker.emit({ type: 'ready', runId })
-      let lo = 0
-      let hi = n
-      let reqId = 0
-      while (lo < hi) {
-        const mid = Math.floor((lo + hi) / 2)
-        reqId += 1
-        await benchWorker.emit({ type: 'weigh', runId, requestId: reqId, index: mid })
-        const reply = benchWorker.commands.at(-1)
-        if (!reply || reply.type !== 'weighed') throw new Error('Expected weighed reply in benchmark')
-        if (reply.weight >= target) hi = mid
-        else lo = mid + 1
-      }
-      await benchWorker.emit({ type: 'finished', runId, index: lo })
-    }
+    await driveBenchmarkSuite(beforeEval)
     expect(container.querySelector<HTMLButtonElement>('.map-editor-apply')!.disabled).toBe(false)
     await act(async () => container.querySelector<HTMLButtonElement>('.map-editor-apply')!.click())
     expect(workerA.terminate).not.toHaveBeenCalled()
@@ -285,19 +291,24 @@ it('starts with 1 line, unlocks Line B with 500 Cr, runs both lines in parallel 
   } finally {
     await act(async () => root.unmount())
   }
-}, 25_000)
+}, 45_000)
 
 it('attributes deliveries and lastGoodCode to each order executed code during 2-line code revision overlap', async () => {
   localStorage.setItem(factoryProgressKey, JSON.stringify({
-    revenue: 1_000, shipped: 10, expansions: [], lines: 2, run: 1, creditedInRun: 0,
+    revenue: 2_000, shipped: 12, expansions: [{ capacity: 64, price: 1_000, applied: true }], lines: 2, run: 1, creditedInRun: 0,
   }))
   const root = createRoot(container)
-  const completeSingleWorker = async (worker: TwoLineTestWorker) => {
+  const completeSingleWorker = async (worker: TwoLineTestWorker, extraWeighs = 0) => {
     const { runId, n, target } = worker.run
     await worker.emit({ type: 'ready', runId })
+    let reqId = 0
+    for (let i = 0; i < extraWeighs; i += 1) {
+      reqId += 1
+      await worker.emit({ type: 'weigh', runId, requestId: reqId, index: i % n })
+      await advance(500 * ticksPerWeigh)
+    }
     let lo = 0
     let hi = n
-    let reqId = 0
     while (lo < hi) {
       const mid = Math.floor((lo + hi) / 2)
       reqId += 1
@@ -322,11 +333,13 @@ it('attributes deliveries and lastGoodCode to each order executed code during 2-
     expect(workerB1.run.code).toBe(initialPythonCode)
 
     // Finish ONLY Line B (ORD-002) first while Line A (ORD-001) is still searching with old code!
-    await completeSingleWorker(workerB1)
+    // Give initialPythonCode orders enough weighs (>12 avg) so the old code does not prematurely clear Step 6,
+    // while keeping elapsed time below pythonLimits.idleMs (10s).
+    await completeSingleWorker(workerB1, 10)
     await advance(500 * 20)
-    // Review Step 3 (first shipment completed via ORD-002 with old code) -> enters Step 4.
+    // Review Step 3 -> enters Step 6 (5/7) on the 64-part 2-line factory!
     await clickButton('計量結果を確認')
-    expect(container.querySelector('.factory-goal-count')?.textContent?.trim()).toBe('3/5')
+    expect(container.querySelector('.factory-goal-count')?.textContent?.trim()).toBe('5/7')
 
     // Evaluate and apply a revised code while Line A (ORD-001, old code) is STILL searching.
     await act(async () => container.querySelector<HTMLButtonElement>('.factory-goal-action')!.click())
@@ -335,29 +348,8 @@ it('attributes deliveries and lastGoodCode to each order executed code during 2-
     await act(async () => editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: revisedCode } }))
     const beforeEval = new Set(TwoLineTestWorker.instances)
     await act(async () => container.querySelector<HTMLButtonElement>('#workspace-python .scoring-run-btn')!.click())
-    for (;;) {
-      const benchWorker = TwoLineTestWorker.instances.find(
-        item => !beforeEval.has(item) && item.terminate.mock.calls.length === 0 && Boolean(item.run),
-      )
-      if (!benchWorker) break
-      const { runId, n, target } = benchWorker.run
-      await benchWorker.emit({ type: 'ready', runId })
-      let lo = 0
-      let hi = n
-      let reqId = 0
-      while (lo < hi) {
-        const mid = Math.floor((lo + hi) / 2)
-        reqId += 1
-        await benchWorker.emit({ type: 'weigh', runId, requestId: reqId, index: mid })
-        const reply = benchWorker.commands.at(-1)
-        if (!reply || reply.type !== 'weighed') throw new Error('Expected benchmark weighed reply')
-        if (reply.weight >= target) hi = mid
-        else lo = mid + 1
-      }
-      await benchWorker.emit({ type: 'finished', runId, index: lo })
-    }
+    await driveBenchmarkSuite(beforeEval)
     await act(async () => container.querySelector<HTMLButtonElement>('.map-editor-apply')!.click())
-    expect(container.querySelector('.factory-goal-count')?.textContent?.trim()).toBe('4/5')
 
     // Advance 1 tick so Line B gets ORD-003 and activates revisedCode (program.active = revisedCode).
     const beforeB2 = TwoLineTestWorker.instances.length
@@ -366,9 +358,8 @@ it('attributes deliveries and lastGoodCode to each order executed code during 2-
     expect(workerB2.run.code).toBe(revisedCode)
 
     // Now Line A (ORD-001, OLD code) delivers BEFORE Line B (ORD-003, NEW code)!
-    // Must NOT falsely complete Step 5 (stays 4/5) and must NOT overwrite lastGoodCode with revisedCode.
-    await completeSingleWorker(workerA1)
-    expect(container.querySelector('.factory-goal-count')?.textContent?.trim()).toBe('4/5')
+    // Must NOT overwrite lastGoodCode with revisedCode.
+    await completeSingleWorker(workerA1, 10)
 
     // If Line B (ORD-003, revisedCode) fails, lastGoodCode must STILL be initialPythonCode so revert button appears!
     await workerB2.emit({ type: 'ready', runId: workerB2.run.runId })
@@ -377,37 +368,42 @@ it('attributes deliveries and lastGoodCode to each order executed code during 2-
     expect(revertBtn).not.toBeNull()
     expect(revertBtn!.textContent).toContain('直前の正常コードへ戻す')
 
-    // Revert restores initialPythonCode; resume, then re-apply revisedCode and let Line B succeed -> Step 5 completes (5/5)!
+    // Revert restores initialPythonCode; resume, then re-apply revisedCode -> next Line B order runs revisedCode!
     await act(async () => revertBtn!.click())
     await clickButton('再開')
     await act(async () => container.querySelector<HTMLButtonElement>('.map-editor-apply')!.click())
-    // Finish Line B's retried ORD-003 (reverted old code) + production so Line B receives ORD-004 with revisedCode.
     const retriedB = TwoLineTestWorker.instances.at(-1)!
     expect(retriedB.run.code).toBe(initialPythonCode)
-    await completeSingleWorker(retriedB)
+    await completeSingleWorker(retriedB, 10)
     await advance(500 * 20)
     const beforeB3 = TwoLineTestWorker.instances.length
     await advance(500)
     const workerB3 = TwoLineTestWorker.instances[beforeB3]
     expect(workerB3.run.code).toBe(revisedCode)
     await completeSingleWorker(workerB3)
-    expect(container.querySelector('.factory-goal-count')?.textContent?.trim()).toBe('5/5')
+    expect(container.querySelector('.factory-goal-count')?.textContent?.trim()).toBe('5/7')
+    expect(container.querySelector('.factory-goal-hint')?.textContent).toContain('進捗 1/3 件')
   } finally {
     await act(async () => root.unmount())
   }
-}, 25_000)
+}, 45_000)
 
-it('preserves revised-code Step 5 completion when Line A (revised) and Line B (old) finish in the same resume batch', async () => {
+it('preserves revised-code efficiency cohort attribution when Line A (revised) and Line B (old) finish in the same resume batch', async () => {
   localStorage.setItem(factoryProgressKey, JSON.stringify({
-    revenue: 1_000, shipped: 10, expansions: [], lines: 2, run: 1, creditedInRun: 0,
+    revenue: 2_000, shipped: 12, expansions: [{ capacity: 64, price: 1_000, applied: true }], lines: 2, run: 1, creditedInRun: 0,
   }))
   const root = createRoot(container)
-  const searchToAnswer = async (worker: TwoLineTestWorker) => {
+  const searchToAnswer = async (worker: TwoLineTestWorker, extraWeighs = 0) => {
     const { runId, n, target } = worker.run
     await worker.emit({ type: 'ready', runId })
+    let reqId = 0
+    for (let i = 0; i < extraWeighs; i += 1) {
+      reqId += 1
+      await worker.emit({ type: 'weigh', runId, requestId: reqId, index: i % n })
+      await advance(500 * ticksPerWeigh)
+    }
     let lo = 0
     let hi = n
-    let reqId = 0
     while (lo < hi) {
       const mid = Math.floor((lo + hi) / 2)
       reqId += 1
@@ -426,13 +422,13 @@ it('preserves revised-code Step 5 completion when Line A (revised) and Line B (o
     await clickButton('起動')
     await act(async () => Promise.resolve())
 
-    // Finish ONLY Line A (ORD-001, old code) first while Line B (ORD-002, old code) stays searching.
+    // Finish ONLY Line A (ORD-001, old code with >12 weighs) first while Line B (ORD-002, old code) stays searching.
     const [workerA1, workerB1] = TwoLineTestWorker.instances
-    const ansA1 = await searchToAnswer(workerA1)
+    const ansA1 = await searchToAnswer(workerA1, 10)
     await workerA1.emit({ type: 'finished', runId: workerA1.run.runId, index: ansA1 })
     await advance(500 * 20)
     await clickButton('計量結果を確認')
-    expect(container.querySelector('.factory-goal-count')?.textContent?.trim()).toBe('3/5')
+    expect(container.querySelector('.factory-goal-count')?.textContent?.trim()).toBe('5/7')
 
     // Evaluate and apply revised code while Line B (ORD-002, old code) is still active.
     await act(async () => container.querySelector<HTMLButtonElement>('.factory-goal-action')!.click())
@@ -441,29 +437,8 @@ it('preserves revised-code Step 5 completion when Line A (revised) and Line B (o
     await act(async () => editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: revisedCode } }))
     const beforeEval = new Set(TwoLineTestWorker.instances)
     await act(async () => container.querySelector<HTMLButtonElement>('#workspace-python .scoring-run-btn')!.click())
-    for (;;) {
-      const benchWorker = TwoLineTestWorker.instances.find(
-        item => !beforeEval.has(item) && item.terminate.mock.calls.length === 0 && Boolean(item.run),
-      )
-      if (!benchWorker) break
-      const { runId, n, target } = benchWorker.run
-      await benchWorker.emit({ type: 'ready', runId })
-      let lo = 0
-      let hi = n
-      let reqId = 0
-      while (lo < hi) {
-        const mid = Math.floor((lo + hi) / 2)
-        reqId += 1
-        await benchWorker.emit({ type: 'weigh', runId, requestId: reqId, index: mid })
-        const reply = benchWorker.commands.at(-1)
-        if (!reply || reply.type !== 'weighed') throw new Error('Expected benchmark weighed reply')
-        if (reply.weight >= target) hi = mid
-        else lo = mid + 1
-      }
-      await benchWorker.emit({ type: 'finished', runId, index: lo })
-    }
+    await driveBenchmarkSuite(beforeEval)
     await act(async () => container.querySelector<HTMLButtonElement>('.map-editor-apply')!.click())
-    expect(container.querySelector('.factory-goal-count')?.textContent?.trim()).toBe('4/5')
 
     // Line A starts ORD-003 with revisedCode while Line B still holds ORD-002 with old code.
     const beforeA2 = TwoLineTestWorker.instances.length
@@ -471,21 +446,25 @@ it('preserves revised-code Step 5 completion when Line A (revised) and Line B (o
     const workerA2 = TwoLineTestWorker.instances[beforeA2]
     expect(workerA2.run.code).toBe(revisedCode)
 
-    // Complete all weighings on both A (ORD-003, revised) and B (ORD-002, old), then pause before emitting finished!
-    const ansA2 = await searchToAnswer(workerA2)
-    const ansB1 = await searchToAnswer(workerB1)
+    // Complete all weighings on both A (ORD-003, revised = ~6 weighs) and B (ORD-002, old = ~16 weighs), then pause!
+    const ansA2 = await searchToAnswer(workerA2, 0)
+    const ansB1 = await searchToAnswer(workerB1, 10)
     await clickButton('一時停止')
 
     // Both finished reports arrive while paused (A = revised, B = old).
     await workerA2.emit({ type: 'finished', runId: workerA2.run.runId, index: ansA2 })
     await workerB1.emit({ type: 'finished', runId: workerB1.run.runId, index: ansB1 })
-    expect(container.querySelector('.factory-goal-count')?.textContent?.trim()).toBe('4/5')
 
-    // Resuming processes Line A then Line B in one syncOrders batch -> must record ORD-003 (revised) and hit 5/5!
+    // Resuming processes Line A (revised) and Line B (old) in one batch:
+    // Line A's revised cohort (1/3, ~6 weighs) must be preserved and NOT overwritten by Line B's old cohort (2/3, ~31 weighs)!
     await clickButton('再開')
-    expect(container.querySelector('.factory-goal-count')?.textContent?.trim()).toBe('5/5')
-    expect(container.querySelector('.factory-goal-hint')?.textContent).toContain('ORD-003')
+    const hintText = container.querySelector('.factory-goal-hint')?.textContent ?? ''
+    expect(hintText).toContain('64 部品')
+    expect(hintText).toContain('進捗 1/3 件')
+    const avgMatch = hintText.match(/平均\s+([0-9.]+)\s+回\/注文/)
+    expect(avgMatch).not.toBeNull()
+    expect(Number(avgMatch![1])).toBeLessThanOrEqual(8)
   } finally {
     await act(async () => root.unmount())
   }
-}, 25_000)
+}, 45_000)

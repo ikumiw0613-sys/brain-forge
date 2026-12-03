@@ -1,6 +1,4 @@
 import { orderTiers } from '../manufacturing/orderTiers'
-import { getContractById, isProductionContractId } from '../contracts/productionContracts'
-import type { CompletedContractRecord } from '../contracts/productionContracts'
 
 export const initialCapacity = orderTiers[0].capacity
 export const initialLineCount = 1
@@ -14,6 +12,20 @@ export const warehouseExpansions = [
 
 export type Expansion = { capacity: typeof warehouseExpansions[number]['capacity']; price: number; applied: boolean }
 export type LineCount = 1 | 2
+
+export type EfficiencyMilestone = Readonly<{
+  capacity: number
+  orders: number
+  avgMeasurements: number
+  linearAvgMeasurements: number
+  reductionPct: number
+}>
+
+export type FactoryMilestones = Readonly<{
+  improved64?: EfficiencyMilestone
+  improved256?: EfficiencyMilestone
+}>
+
 export type FactoryProgress = {
   revenue: number
   shipped: number
@@ -21,8 +33,9 @@ export type FactoryProgress = {
   lines: LineCount
   run: number
   creditedInRun: number
+  /** Legacy carried-over bonus from earlier contract builds so existing saves never lose funded balance. */
   contractBonus?: number
-  completedContracts?: readonly CompletedContractRecord[]
+  milestones?: FactoryMilestones
 }
 type Shipment = Readonly<{ shipped: number; revenueDelta: number }>
 
@@ -34,7 +47,7 @@ export const emptyFactoryProgress: FactoryProgress = {
   run: 0,
   creditedInRun: 0,
   contractBonus: 0,
-  completedContracts: [],
+  milestones: {},
 }
 
 export function getFactoryProgress(progress: FactoryProgress) {
@@ -44,12 +57,12 @@ export function getFactoryProgress(progress: FactoryProgress) {
   const lineInvested = progress.lines > initialLineCount ? lineBPrice : 0
   const invested = warehouseInvested + lineInvested
   const contractBonus = progress.contractBonus ?? 0
-  const completedContracts = progress.completedContracts ?? []
+  const milestones = progress.milestones ?? {}
   return {
     balance: progress.revenue + contractBonus - invested,
     revenue: progress.revenue,
     contractBonus,
-    completedContracts,
+    milestones,
     shipped: progress.shipped,
     invested,
     capacity: progress.expansions.filter(expansion => expansion.applied).at(-1)?.capacity ?? initialCapacity,
@@ -61,31 +74,36 @@ export function getFactoryProgress(progress: FactoryProgress) {
   }
 }
 
-export function completeContract(progress: FactoryProgress, record: CompletedContractRecord): FactoryProgress {
-  if (!isProductionContractId(record.contractId)) return progress
-  const spec = getContractById(record.contractId)
+export function recordEfficiencyMilestone(
+  progress: FactoryProgress,
+  key: keyof FactoryMilestones,
+  milestone: EfficiencyMilestone,
+): FactoryProgress {
+  const existing = progress.milestones ?? {}
+  if (existing[key]) return progress
+  const minCapacity = key === 'improved256' ? 256 : 64
+  const maxAvg = key === 'improved256' ? 16 : 12
   if (
-    record.bonus !== spec.bonus
-    || !Number.isSafeInteger(record.completedTick)
-    || record.completedTick < 1
-    || record.completedTick > spec.deadlineTicks
-    || !Number.isSafeInteger(record.shipped)
-    || record.shipped < spec.targetShipments
-    || !Number.isSafeInteger(record.capacity)
-    || record.capacity < spec.requiredCapacity
-    || (record.installedLines !== 1 && record.installedLines !== maxLineCount)
-    || !Number.isSafeInteger(record.totalPower)
-    || record.totalPower < 0
+    !Number.isSafeInteger(milestone.capacity)
+    || milestone.capacity < minCapacity
+    || !Number.isSafeInteger(milestone.orders)
+    || milestone.orders < 3
+    || !Number.isFinite(milestone.avgMeasurements)
+    || milestone.avgMeasurements < 0
+    || milestone.avgMeasurements > maxAvg
+    || !Number.isFinite(milestone.linearAvgMeasurements)
+    || milestone.linearAvgMeasurements <= 0
+    || !Number.isFinite(milestone.reductionPct)
+    || milestone.reductionPct < 50
   ) {
     return progress
   }
-  const existing = progress.completedContracts ?? []
-  if (existing.some(item => item.contractId === record.contractId)) return progress
-  const currentBonus = progress.contractBonus ?? 0
   return {
     ...progress,
-    contractBonus: currentBonus + spec.bonus,
-    completedContracts: [...existing, record],
+    milestones: {
+      ...existing,
+      [key]: milestone,
+    },
   }
 }
 

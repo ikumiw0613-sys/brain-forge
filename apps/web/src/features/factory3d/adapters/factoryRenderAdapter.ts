@@ -376,17 +376,11 @@ export function buildFactory3DSnapshot(input: Factory3DAdapterInput): Factory3DR
       `倉庫容量: ${warehouseCapacity} 部品`,
       ...(appliedCodeInfo
         ? [
-            `適用コード: ${appliedCodeInfo.revision}${
-              appliedCodeInfo.score !== null && appliedCodeInfo.maxScore !== null
-                ? ` (${appliedCodeInfo.score.toLocaleString('ja-JP')} / ${appliedCodeInfo.maxScore.toLocaleString('ja-JP')} pt)`
-                : ''
-            }`,
-            ...(appliedCodeInfo.queuedRevision ? [`次注文予約: ${appliedCodeInfo.queuedRevision}`] : []),
+            appliedCodeInfo.queuedRevision ? '探索コード: 次注文で新コード反映予定' : '探索コード: 稼働中',
           ]
         : []),
+      `平均計量回数: ${metrics.averageMeasurements.toFixed(1)} 回/注文`,
       `累計計量回数: ${metrics.totalMeasurements.toLocaleString('ja-JP')} 回`,
-      `累計電力指標: ${metrics.totalPower.toLocaleString('ja-JP')} pt`,
-      `平均計量回数: ${metrics.averageMeasurements.toFixed(2)} 回/注文`,
     ],
     inputConnections: INPUT_CONNECTIONS_BY_ID.warehouse,
     connections: EQUIPMENT_PLACEMENTS.warehouse.connections,

@@ -26,14 +26,12 @@ export function MapPythonActions({
   evaluation,
 }: Pick<MapEditorData, 'draft' | 'program' | 'onApply' | 'evaluation'>) {
   const unchanged = draft === (program.queued ?? program.active)
-  const disabled = evaluation
-    ? evaluation.scoring.running || !evaluation.applyEligibility.eligible
-    : unchanged || !draft.trim()
-  const title = evaluation ? evaluation.applyEligibility.message : undefined
   return (
     <>
       <span className="map-editor-queued" role="status">{program.queued !== null ? '予約中' : ''}</span>
-      <button className="map-editor-apply" type="button" disabled={disabled} title={title} onClick={onApply}>適用</button>
+      {!evaluation && (
+        <button className="map-editor-apply" type="button" disabled={unchanged || !draft.trim()} onClick={onApply}>適用</button>
+      )}
     </>
   )
 }
