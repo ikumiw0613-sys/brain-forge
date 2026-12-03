@@ -10,13 +10,14 @@ const scriptDir = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(scriptDir, '..')
 
 function parseArgs(argv) {
-  const args = { mode: 'proposal', round: 1, out: null, timeoutMs: DEFAULT_TIMEOUT_MS }
+  const args = { mode: 'proposal', round: 1, out: null, timeoutMs: DEFAULT_TIMEOUT_MS, images: [] }
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i]
     if (token === '--mode' && argv[i + 1]) args.mode = argv[++i]
     else if (token === '--round' && argv[i + 1]) args.round = Number(argv[++i])
     else if (token === '--out' && argv[i + 1]) args.out = argv[++i]
     else if (token === '--timeout-ms' && argv[i + 1]) args.timeoutMs = Number(argv[++i])
+    else if (token === '--image' && argv[i + 1]) args.images.push(resolve(argv[++i]))
   }
   return args
 }
@@ -107,6 +108,9 @@ const codexArgs = [
 ]
 if (args.out) {
   codexArgs.push('-o', resolve(args.out))
+}
+for (const imagePath of args.images) {
+  codexArgs.push('-i', imagePath)
 }
 codexArgs.push('-')
 
