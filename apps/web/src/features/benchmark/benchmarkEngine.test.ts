@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { expect, it } from 'vitest'
-import { assessSearchResult, createWarehouse, lowerBound, warehouseSizes } from '../../factory/warehouse/engine'
+import { assessSearchResult, createWarehouse, lowerBound, ticksPerWeigh, warehouseSizes } from '../../factory/warehouse/engine'
 import { createPythonSupply } from '../manufacturing/pythonSupply'
 import { benchmarkDistributions, generateBenchmarkWeights } from './benchmarkDistributions'
 import { benchmarkConditions, benchmarkId, createBenchmark, getBenchmarkResult, measureBenchmark, produceBenchmarkPart } from './benchmarkEngine'
@@ -46,16 +46,16 @@ it('repeats the same 256-part warehouse, unbounded order sequence and full-windo
   expect(revenue).toBe(completed * 100)
   expect(revenueRate).toBe(revenue / 20)
   expect(power).toBe(measurements * 10)
-  expect(first.state.line.totalWaiting).toBe(measurements * 2)
+  expect(first.state.line.totalWaiting).toBe(measurements * ticksPerWeigh)
   expect(first.state.line.totalProcessing - completed * 20).toBeLessThan(20)
 })
 
-it('preserves the pre-upgrade BF-256-2000-v1 weights, orders, and binary-search result', () => {
+it('preserves the BF-256-2000-v1 weights, orders, and 1-tick binary-search result', () => {
   const { targets, result, state } = runBinary()
   const hash = (values: readonly number[]) => createHash('sha256').update(JSON.stringify(values)).digest('hex')
   expect(hash(state.search.weights)).toBe('8df0d8c99e5e92f2d3cf37bb526b66413aa27f6a5b134098f3cb31cfda4256f4')
-  expect(hash(targets)).toBe('e30fd7bd1723eb7c5597f9da8a5beacc9d3ec4aea65c0ae76dadf2d64ad03992')
-  expect(result).toEqual({ ticks: 2000, completed: 55, revenue: 5500, power: 4480, measurements: 448, revenueRate: 275 })
+  expect(hash(targets)).toBe('56382ee3f2a96cab231b4c7d6d0f220800a6d6423c9652b64c603bcf1694a82c')
+  expect(result).toEqual({ ticks: 2000, completed: 71, revenue: 7100, power: 5760, measurements: 576, revenueRate: 355 })
   expect(benchmarkId({ ...benchmarkConditions, distribution: 'legacy' })).toBe('BF-256-2000-v1')
   expect(benchmarkId({ ...benchmarkConditions, seed: 123, distribution: 'legacy' })).toBe('BF-256-2000-seed123-v1')
   expect(benchmarkDistributions.map(({ id }) => benchmarkId({ ...benchmarkConditions, seed: 123, distribution: id }))).toEqual([
@@ -73,15 +73,15 @@ it('distinguishes a verified first duplicate, a later duplicate, and a verified 
   expect(assessSearchResult(matching.search, index)).toMatchObject({ correct: true, verified: false })
   expect(produceBenchmarkPart(matching, index)).toBe(matching)
   const verified = measureBenchmark(measureBenchmark(matching, index - 1), index)
-  expect(assessSearchResult(verified.search, index)).toEqual({ correct: true, verified: true, cost: { count: 2, ticks: 4, power: 20 } })
+  expect(assessSearchResult(verified.search, index)).toEqual({ correct: true, verified: true, cost: { count: 2, ticks: 2 * ticksPerWeigh, power: 20 } })
   expect(assessSearchResult(verified.search, index + 1)).toMatchObject({ correct: false, verified: false })
   expect(produceBenchmarkPart(verified, index + 1)).toBe(verified)
-  expect(getBenchmarkResult(produceBenchmarkPart(verified, index))).toMatchObject({ ticks: 24, revenue: 100, power: 20 })
+  expect(getBenchmarkResult(produceBenchmarkPart(verified, index))).toMatchObject({ ticks: 20 + 2 * ticksPerWeigh, revenue: 100, power: 20 })
 
   const noMatch = measureBenchmark(withTarget(weights.at(-1)! + 1), weights.length - 1)
   expect(assessSearchResult(noMatch.search, weights.length)).toMatchObject({ correct: true, verified: true })
   expect(produceBenchmarkPart(noMatch, weights.length)).toBe(noMatch)
-  expect(getBenchmarkResult(noMatch)).toMatchObject({ ticks: 2, revenue: 0, power: 10 })
+  expect(getBenchmarkResult(noMatch)).toMatchObject({ ticks: ticksPerWeigh, revenue: 0, power: 10 })
 })
 
 it('counts the product that completes on tick 2000 and excludes an unfinished one', () => {
@@ -89,14 +89,14 @@ it('counts the product that completes on tick 2000 and excludes an unfinished on
   // Weighing index zero proves the result when the threshold is the minimum.
   const search = { ...initial.search, order: { ...initial.search.order, requiredWeight: initial.search.weights[0] } }
   const nearEnd = (tick: number) => ({ ...initial, search, line: { ...initial.line, tick } })
-  expect(produceBenchmarkPart(nearEnd(1978), 0)).toEqual(nearEnd(1978))
-  const justInTime = produceBenchmarkPart(measureBenchmark(nearEnd(1978), 0), 0)
+  expect(produceBenchmarkPart(nearEnd(1979), 0)).toEqual(nearEnd(1979))
+  const justInTime = produceBenchmarkPart(measureBenchmark(nearEnd(1979), 0), 0)
   expect(getBenchmarkResult(justInTime)).toEqual({ ticks: 2000, completed: 1, revenue: 100, revenueRate: 5, measurements: 1, power: 10 })
   expect(justInTime.search.order.number).toBe(1)
-  const unfinished = produceBenchmarkPart(measureBenchmark(nearEnd(1979), 0), 0)
+  const unfinished = produceBenchmarkPart(measureBenchmark(nearEnd(1980), 0), 0)
   expect(unfinished.line.progress).toBe(19)
   expect(getBenchmarkResult(unfinished)).toMatchObject({ ticks: 2000, completed: 0, revenue: 0, measurements: 1 })
-  expect(getBenchmarkResult(measureBenchmark(nearEnd(1999), 0))).toMatchObject({ ticks: 2000, measurements: 0, power: 0 })
+  expect(getBenchmarkResult(measureBenchmark(nearEnd(2000), 0))).toMatchObject({ ticks: 2000, measurements: 0, power: 0 })
 })
 
 it('uses the first matching index, supports no match, and assesses without accounting for a measurement', () => {
@@ -141,7 +141,7 @@ it.each(distributionSizes)('reproduces $distribution with $size parts regardless
   expect(shorter.weights).toEqual([...shorter.weights].sort((left, right) => left - right))
   expect(shorter.weights).toEqual(longer.weights)
   expect(shorter.targets).toEqual(longer.targets)
-  expect(longer.result.ticks - shorter.result.ticks).toBe(6)
+  expect(longer.result.ticks - shorter.result.ticks).toBe(3 * ticksPerWeigh)
   expect(longer.result.power - shorter.result.power).toBe(30)
   expect(longer.result.revenue).toBe(300)
 })

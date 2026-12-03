@@ -1,9 +1,15 @@
-import { memo, useId, useState, useSyncExternalStore } from 'react'
+import { lazy, memo, Suspense, useId, useMemo, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 import { dashboardWindowTicks, productionTicks } from '../../factory/manufacturing/engine'
 import type { MachineStatus } from '../../factory/manufacturing/engine'
+import { lineBPrice } from '../../factory/runtime/factoryProgress'
+import type { ActiveWeighing, FactoryLineMetric, FactoryMetrics, FactorySimulationState, ScaleRequest } from '../../factory/runtime/factorySimulation'
 import type { ProductShipment, WarehousePreparation } from '../../factory/runtime/useManufacturingLine'
 import { ticksPerWeigh } from '../../factory/warehouse/engine'
+import { conveyorSpeeds } from '../../features/game/conveyor'
+import type { ConveyorSpeed } from '../../features/game/conveyor'
+import { buildFactory3DSnapshot } from '../../features/factory3d/adapters/factoryRenderAdapter'
+import { isWebGLAvailable } from '../../features/factory3d/adapters/webglSupport'
 import { FacilityBuilding } from './FacilityBuilding'
 import type { FacilityKind } from './FacilityBuilding'
 import { FacilityLabel } from './FacilityLabel'
@@ -53,6 +59,7 @@ const facilities: readonly Facility[] = [
 ]
 
 const Scenery = memo(SiteScenery)
+const Factory3DView = lazy(() => import('../../features/factory3d/Factory3DView'))
 const shipmentFeedbackTicks = 4
 
 const narrowQuery = '(max-width: 720px)'
@@ -65,6 +72,14 @@ function isNarrowViewport() { return window.matchMedia?.(narrowQuery).matches ??
 
 type MapActivity = {
   measurement?: { index: number; elapsedTicks: number } | null
+  simulation?: FactorySimulationState | null
+  scaleActive?: ActiveWeighing | null
+  scaleQueue?: readonly ScaleRequest[]
+  metrics?: FactoryMetrics
+  lineBJustInstalled?: boolean
+  speed?: ConveyorSpeed
+  onChangeSpeed?: (speed: ConveyorSpeed) => void
+  onReset?: () => void
   running?: boolean
   started?: boolean
   preparation?: WarehousePreparation
@@ -87,13 +102,40 @@ type MapActivity = {
   growthData?: WarehouseGrowthData & FactoryOrderStatusData
 }
 
-export function WorldMap({ measurement = null, running = false, started = false, preparation, onToggleRunning, machineStatus,
+function lineStatusDescriptor(line: FactoryLineMetric, running: boolean, started: boolean) {
+  if (!line.installed) return { icon: '×', label: '未設置', state: 'locked' as const }
+  if (!started) return { icon: '○', label: '待機中', state: 'waiting' as const }
+  if (line.orderStatus === 'FAILED') return { icon: '!', label: '探索エラー', state: 'error' as const }
+  if (line.status === 'PROCESSING') {
+    return running
+      ? { icon: '▶', label: '製造中', state: 'active' as const }
+      : { icon: 'Ⅱ', label: '製造一時停止', state: 'paused' as const }
+  }
+  if (line.status === 'RECEIVED') return { icon: '✓', label: '部品受取', state: 'complete' as const }
+  if (line.status === 'COMPLETED') return { icon: '✓', label: '出荷完了', state: 'complete' as const }
+  if (line.isWeighing) {
+    return running
+      ? { icon: '▶', label: '計量中', state: 'active' as const }
+      : { icon: 'Ⅱ', label: '計量一時停止', state: 'paused' as const }
+  }
+  if (line.queuePosition !== null && line.queuePosition > 0) {
+    return { icon: '◷', label: `計量待ち(${line.queuePosition})`, state: 'waiting' as const }
+  }
+  return { icon: '○', label: '部品待ち', state: 'waiting' as const }
+}
+
+export function WorldMap({ measurement = null, simulation = null, scaleActive = null, scaleQueue = [], metrics, lineBJustInstalled = false,
+  speed = 1, onChangeSpeed, onReset,
+  running = false, started = false, preparation, onToggleRunning, machineStatus,
   progress = 0, delivery = null, shipment = null, revenue = 0, revenueRate = 0, windowTicks = 0, elapsedTicks,
   completed, partsDispatched, goals, order, editor, sortingEditor, workspace, growthData }: MapActivity) {
   const narrow = useSyncExternalStore(subscribeToViewport, isNarrowViewport)
   const layout = narrow ? narrowSite : wideSite
   const grid = useId()
   const [orderDetailsOpen, setOrderDetailsOpen] = useState(false)
+  const webglSupported = useMemo(() => isWebGLAvailable(), [])
+  const [viewMode, setViewMode] = useState<'3d' | '2d'>(() => (webglSupported && metrics ? '3d' : '2d'))
+  const show3D = viewMode === '3d' && webglSupported && Boolean(metrics)
   const preparing = preparation?.status === 'preparing'
   const sortingError = preparation?.status === 'error'
   const searchFailed = editor?.report.status === 'failed' || (editor?.report.status === 'finished' && !editor.report.verified)
@@ -103,27 +145,41 @@ export function WorldMap({ measurement = null, running = false, started = false,
   const sortingActivity = preparation && {
     idle: '仕分け待ち', preparing: '仕分け準備中', ready: '準備完了', error: '仕分けエラー',
   }[preparation.status]
-  const weighing = running && measurement !== null
+  const effectiveMeasurement = scaleActive ? { index: scaleActive.index, elapsedTicks: scaleActive.elapsedTicks } : measurement
+  const weighing = running && effectiveMeasurement !== null
+  const scaleQueueLength = metrics?.scaleQueueLength ?? scaleQueue.length
   const currentDelivery = delivery && delivery.orderId === order?.id ? delivery : null
   const latestMeasurement = editor?.measurements.at(-1)
   const measurementCount = editor?.measurements.length ?? 0
-  const hasNewOrder = Boolean(order && !measurement && !measurementCount && !currentDelivery)
+  const hasNewOrder = Boolean(order && !effectiveMeasurement && !measurementCount && !currentDelivery)
   const warehouseState: FacilityActivity = searchFailed
     ? { state: 'error', label: editor?.report.status === 'failed' ? 'Python実行エラー' : '探索結果エラー' }
     : currentDelivery ? { state: 'complete', label: '探索完了' }
-      : measurement ? { state: weighing ? 'active' : 'paused', label: weighing ? '計量中' : '計量一時停止' }
+      : effectiveMeasurement ? { state: weighing ? 'active' : 'paused', label: weighing ? '計量中' : '計量一時停止' }
         : hasNewOrder ? { state: running ? 'active' : 'paused', label: '注文受信' }
           : editor?.report.status === 'loading' || editor?.report.status === 'running'
             ? { state: running ? 'active' : 'paused', label: !running ? '探索一時停止' : editor.report.status === 'loading' ? 'Python準備中' : '探索中' }
             : { state: 'waiting', label: '待機中' }
   const measuredPart = currentDelivery ?? latestMeasurement
   const warehouseDetails = order ? [
-    measurement ? `棚 ${measurement.index} · ${measurement.elapsedTicks}/${ticksPerWeigh} Tick`
+    effectiveMeasurement
+      ? `棚 ${effectiveMeasurement.index} · ${effectiveMeasurement.elapsedTicks}/${ticksPerWeigh} Tick${scaleActive ? ` · ライン${scaleActive.lineId}` : ''}`
       : measuredPart ? `${currentDelivery ? '確定' : '計量済み'} 棚 ${measuredPart.index} · ${measuredPart.weight.toLocaleString('ja-JP')} kg` : '',
-    `計量 ${measurementCount.toLocaleString('ja-JP')} 回`,
+    scaleQueueLength > 0
+      ? `計量待ちキュー ${scaleQueueLength} 件`
+      : `計量 ${measurementCount.toLocaleString('ja-JP')} 回`,
   ].filter(Boolean) : []
-  const warehouseActivity = measurement && !searchFailed ? `棚 ${measurement.index} · ${warehouseState.label}` : warehouseState.label
-  const producing = machineStatus === 'PROCESSING'
+  const warehouseActivity = effectiveMeasurement && !searchFailed ? `棚 ${effectiveMeasurement.index} · ${warehouseState.label}` : warehouseState.label
+  const installedLines = metrics?.installedLines ?? growthData?.growth.lines ?? 1
+  const lineA = metrics?.lines.find(item => item.lineId === 'A')
+  const lineB = metrics?.lines.find(item => item.lineId === 'B')
+  const anyProducing = metrics
+    ? metrics.lines.some(item => item.installed && item.status === 'PROCESSING')
+    : machineStatus === 'PROCESSING'
+  const anyReceived = metrics
+    ? metrics.lines.some(item => item.installed && item.status === 'RECEIVED')
+    : machineStatus === 'RECEIVED'
+  const producing = anyProducing
   const productionPercent = Math.floor(100 * progress / productionTicks)
   const factoryStates: Record<MachineStatus, FacilityActivity> = {
     WAITING: { state: 'waiting', label: '部品待ち' },
@@ -132,7 +188,16 @@ export function WorldMap({ measurement = null, running = false, started = false,
       details: [`${productionPercent}% · ${progress}/${productionTicks} Tick`] },
     COMPLETED: { state: 'complete', label: '製造完了', details: ['100% · ライン出荷完了'] },
   }
-  const factoryActivity: FacilityActivity = machineStatus ? factoryStates[machineStatus] : { state: 'waiting', label: '待機中' }
+  const factoryActivity: FacilityActivity = metrics && installedLines > 1 && started ? {
+    state: anyProducing ? (running ? 'active' : 'paused')
+      : anyReceived ? 'complete'
+        : metrics.lines.some(item => item.installed && item.status === 'COMPLETED') ? 'complete' : 'waiting',
+    label: anyProducing ? (running ? '2ライン並列稼働' : '製造一時停止') : '2ライン部品待ち',
+    details: [
+      lineA ? `A:${lineStatusDescriptor(lineA, running, started).label} ${lineA.manufacturingProgressTicks}/${productionTicks}` : '',
+      lineB ? `B:${lineStatusDescriptor(lineB, running, started).label} ${lineB.manufacturingProgressTicks}/${productionTicks}` : '',
+    ].filter(Boolean),
+  } : machineStatus ? factoryStates[machineStatus] : { state: 'waiting', label: '待機中' }
   // Keep the latest booked sale visible for a few simulation ticks, including while paused.
   const recentShipment = shipment && shipment.shipped === completed && elapsedTicks !== undefined &&
     elapsedTicks >= shipment.tick && elapsedTicks - shipment.tick < shipmentFeedbackTicks ? shipment : null
@@ -149,14 +214,35 @@ export function WorldMap({ measurement = null, running = false, started = false,
   }
   const performance = (
     <div className="map-info">
-      <dl className="map-revenue">
-        <div className="map-rate"><dt>生産効率</dt><dd>{revenueRate.toLocaleString('ja-JP', { maximumFractionDigits: 2 })} <small>Cr/100 Tick</small></dd></div>
+      <dl className="map-revenue" aria-label="分析・比較指標">
+        <div className="map-rate"><dt>売上レート（分析指標）</dt><dd>{revenueRate.toLocaleString('ja-JP', { maximumFractionDigits: 2 })} <small>Cr/100 Tick</small></dd></div>
         <div><dt>累計売上</dt><dd>{revenue.toLocaleString('ja-JP')} <small>Cr</small></dd></div>
         <div className="map-revenue-window"><dt>計測区間</dt><dd>{windowTicks === dashboardWindowTicks ? '直近' : '経過'}{windowTicks} Tick</dd></div>
       </dl>
       {completed !== undefined && <dl className="map-completed">
         <div><dt>製造完了数</dt><dd>{completed.toLocaleString('ja-JP')} <small>個</small></dd></div>
       </dl>}
+      {metrics && <div className="map-bottleneck" aria-label="ボトルネック分析">
+        <h3>ボトルネック分析</h3>
+        <dl className="map-bottleneck-list">
+          <div><dt>製造ライン稼働率</dt><dd>{metrics.lineUtilization.toFixed(1)} %</dd></div>
+          <div><dt>累計部品待ち</dt><dd>{metrics.waitingTicks.toLocaleString('ja-JP')} Tick</dd></div>
+          <div><dt>計量機使用率</dt><dd data-bottleneck={metrics.scaleUtilization >= 85}>{metrics.scaleUtilization.toFixed(1)} %</dd></div>
+          <div><dt>計量待ちキュー</dt><dd>{metrics.scaleQueueLength} 件（最大 {metrics.scaleMaxQueueLength}）</dd></div>
+          <div><dt>平均計量回数</dt><dd>{metrics.averageMeasurements.toLocaleString('ja-JP', { maximumFractionDigits: 2 })} 回/注文</dd></div>
+        </dl>
+        <ul className="map-line-breakdown">
+          {metrics.lines.map(item => {
+            const desc = lineStatusDescriptor(item, running, started)
+            return <li key={item.lineId} data-line-metric={item.lineId} data-installed={item.installed}>
+              <strong>ライン{item.lineId}</strong>
+              <span>{desc.icon} {desc.label}</span>
+              {item.installed ? <span>稼働 {item.utilization.toFixed(0)}% · 待ち {item.totalWaitingTicks}T · 出荷 {item.completedCount}個</span>
+                : <span>未設置（{lineBPrice} Cr）</span>}
+            </li>
+          })}
+        </ul>
+      </div>}
       <a className="map-performance-link" href={`${import.meta.env.BASE_URL}${routes.analysis}`}>性能試験を開く</a>
       {(order || editor || machineStatus) && <div className="map-current-order">
         <h3 id="map-process-title">
@@ -179,6 +265,80 @@ export function WorldMap({ measurement = null, running = false, started = false,
       </div>}
     </div>
   )
+  const snapshot3D = useMemo(() => {
+    if (!show3D || !metrics) return null
+    return buildFactory3DSnapshot({
+      simulation,
+      metrics,
+      preparation: preparation ?? { status: 'idle' },
+      started,
+      running,
+      speed,
+      warehouseCapacity: growthData?.growth.capacity ?? simulation?.weights.length ?? 16,
+      lastShipment: shipment,
+      lineBJustInstalled,
+      searchFailed,
+    })
+  }, [show3D, simulation, metrics, preparation, started, running, speed, growthData?.growth.capacity, shipment, lineBJustInstalled, searchFailed])
+
+  const svgMap = (
+    <svg className="map-site" viewBox={`0 0 ${layout.width} ${layout.height}`} role="group" aria-label="工場施設">
+      <defs>
+        <pattern id={grid} width="34" height="34" patternUnits="userSpaceOnUse"
+          patternTransform="matrix(1 .307 -.7 .45 0 0)">
+          <path className="map-grid-line" d="M34 0H0V34" />
+        </pattern>
+      </defs>
+      <path className="map-yard map-production-yard"
+        d={narrow ? 'M20 37H299L324 78V601L298 642H22Z' : 'M32 45H957L1054 109V300L1008 336H32Z'} aria-hidden="true" />
+      <path className="map-yard map-support-yard"
+        d={narrow ? 'M20 655H320L349 683V989L325 1000H20Z' : 'M28 354H951L1053 418V546L1004 574H28Z'} aria-hidden="true" />
+      <rect width={layout.width} height={layout.height} fill={`url(#${grid})`} aria-hidden="true" />
+      <rect className="map-perimeter" x="10" y="10" width={layout.width - 20} height={layout.height - 20} rx="14" aria-hidden="true" />
+      <Scenery narrow={narrow} />
+      <g className="map-zone-labels" aria-hidden="true">
+        <text x={narrow ? 30 : 48} y={narrow ? 60 : 69}>生産区画</text>
+        <text x={narrow ? 46 : 104} y={narrow ? 653 : 374}>分析・拡張区画</text>
+      </g>
+      <SiteConnections layout={layout} delivery={anyReceived ? delivery : null} />
+      {facilities.map(facility => {
+        const [x, y] = layout.positions[facility.kind]
+        const isWarehouse = facility.kind === 'warehouse'
+        const isFactory = facility.kind === 'factory'
+        const activity = facilityActivities[facility.kind]
+        const orderText = isWarehouse && order ? `${order.id} · ≥${order.requiredWeight.toLocaleString('ja-JP')} kg` : undefined
+        const shipped = isFactory ? completed : undefined
+        const label = [facility.name, activity.label, orderText, ...(activity.details ?? []),
+          shipped === undefined ? undefined : `出荷済み ${shipped} 個`, isFactory ? shipmentGain : undefined].filter(Boolean).join('、')
+        const content = <>
+          <g transform={`scale(${layout.scale})`} aria-hidden="true">
+            <FacilityBuilding kind={facility.kind}
+              warehouseCapacity={isWarehouse ? growthData?.growth.capacity : undefined}
+              weighingTick={isWarehouse ? effectiveMeasurement?.elapsedTicks : undefined}
+              weighingLineId={isWarehouse ? scaleActive?.lineId : undefined}
+              scaleQueueLength={isWarehouse ? scaleQueueLength : 0}
+              productionTick={isFactory && producing ? progress : undefined}
+              lines={isFactory ? metrics?.lines : undefined}
+              lineBJustInstalled={isFactory && lineBJustInstalled}
+              shipped={isFactory && recentShipment !== null} />
+          </g>
+          <g className="map-facility-label" transform={`translate(${42 * layout.scale} ${134 * layout.scale + (narrow ? 9 : 0)})`} aria-hidden="true">
+            <FacilityLabel name={facility.name} linked={facility.status === 'available'} activity={activity}
+              order={orderText ? { text: orderText, received: hasNewOrder } : undefined}
+              progress={isFactory && machineStatus ? { value: progress, total: productionTicks } : undefined}
+              shipment={shipped === undefined ? undefined : { shipped, gain: shipmentGain }} />
+          </g>
+        </>
+        return <g key={facility.kind} transform={`translate(${x} ${y})`} data-facility={facility.kind} data-status={facility.status}
+          data-state={activity.state} data-weighing={isWarehouse && weighing ? true : undefined}>
+          {facility.status === 'available'
+            ? <a className="map-facility" aria-label={label} href={`${import.meta.env.BASE_URL}${facility.route}`}>{content}</a>
+            : <g role="img" aria-label={label}>{content}</g>}
+        </g>
+      })}
+    </svg>
+  )
+
   return (
     <div className="world-map" data-running={running} data-run-state={runState}>
       <header className="map-header"><div className="map-shell">
@@ -186,16 +346,26 @@ export function WorldMap({ measurement = null, running = false, started = false,
         {partsDispatched !== undefined && <dl className="map-home-metrics" aria-label="工場の実績">
           <div><dt>累計売上</dt><dd>{revenue.toLocaleString('ja-JP')} <small>Cr</small></dd></div>
           <div><dt>部品出荷</dt><dd>{partsDispatched.toLocaleString('ja-JP')} <small>個</small></dd></div>
-          <div><dt>生産効率</dt><dd>{revenueRate.toLocaleString('ja-JP', { maximumFractionDigits: 2 })} <small>Cr/100 Tick</small></dd></div>
+          <div><dt>製造ライン</dt><dd>{installedLines} <small>/ 2 ライン</small></dd></div>
+          {metrics && <div><dt>計量機使用率</dt><dd>{metrics.scaleUtilization.toFixed(0)} <small>%</small></dd></div>}
         </dl>}
         <div className="map-header-status">
           {elapsedTicks !== undefined && <span>{elapsedTicks.toLocaleString('ja-JP')} Tick</span>}
           <span className="map-live-status" role="status" data-state={runState}>
             {preparing || sortingError ? sortingActivity : running ? '稼働中' : searchFailed ? '探索エラー' : started ? '一時停止中' : '停止中'}
           </span>
+          {onChangeSpeed && <select className="map-speed-select" aria-label="工場シミュレーション速度" value={speed}
+            onChange={event => {
+              const next = conveyorSpeeds.find(option => option === Number(event.target.value))
+              if (next) onChangeSpeed(next)
+            }}>
+            {conveyorSpeeds.map(option => <option key={option} value={option}>{option}×</option>)}
+          </select>}
           {onToggleRunning && <button className="map-run-control" type="button" onClick={onToggleRunning}>
             {preparing ? '仕分けを中止' : sortingError ? '再試行' : running ? '一時停止' : started ? '再開' : '起動'}
           </button>}
+          {onReset && started && <button className="map-reset-control" type="button" onClick={onReset}
+            title="所持金・設備拡張を保持したまま今回の稼働を初期化">リセット</button>}
         </div>
       </div></header>
       <div className="map-shell map-workspace">
@@ -212,13 +382,20 @@ export function WorldMap({ measurement = null, running = false, started = false,
       <main className="map-main" aria-labelledby="map-title">
         <div className="map-overview">
           <h1 id="map-title">工場拠点マップ</h1>
+          {webglSupported && metrics && <div className="map-view-switch" role="group" aria-label="表示モード切替">
+            <button type="button" aria-pressed={viewMode === '3d'} onClick={() => setViewMode('3d')}>3D 工場</button>
+            <button type="button" aria-pressed={viewMode === '2d'} onClick={() => setViewMode('2d')}>2.5D 設計図</button>
+          </div>}
           {growthData && <FactoryOrderStatus {...growthData} />}
           {growthData && <details className="map-growth">
-            <summary>倉庫拡張 · {growthData.growth.capacity} 部品 · 所持金 {growthData.growth.balance.toLocaleString('ja-JP')} Cr
-              {growthData.growth.pending ? ' · 適用待ち' : growthData.growth.history.length ? ' · 拡張完了' : ''}
+            <summary>設備・倉庫拡張 · {growthData.growth.capacity} 部品 · {growthData.growth.lines} ライン · 所持金 {growthData.growth.balance.toLocaleString('ja-JP')} Cr
+              {growthData.growth.pending ? ' · 適用待ち' : growthData.growth.history.length || growthData.growth.lines > 1 ? ' · 拡張済み' : ''}
             </summary>
             <WarehouseGrowth {...growthData} />
           </details>}
+          {lineBJustInstalled && <p className="map-line-b-banner" role="status">
+            <span aria-hidden="true">✓</span> 製造ラインBを増設しました（2ライン並列製造・共有計量機で稼働）
+          </p>}
           {preparation?.status === 'ready' && <p className="map-instruction map-preparation-status"><span>仕分け施設</span> 準備完了</p>}
           {sortingError && <div className="map-sorting-error" role="alert">
             <pre>{preparation.detail}</pre>
@@ -231,59 +408,58 @@ export function WorldMap({ measurement = null, running = false, started = false,
           {goals && <FactoryObjectives started={started} completed={completed ?? 0} progress={goals}
             paused={started && !running} changedProgram={changedProgram} preparing={preparing}
             onReview={goals.review} warehouseHref={`${import.meta.env.BASE_URL}${routes.warehouse}`} />}
+          {metrics && <section className="map-lines-panel" aria-label="製造ラインと共有計量機の状態">
+            {metrics.lines.map(item => {
+              const desc = lineStatusDescriptor(item, running, started)
+              return (
+                <div key={item.lineId} className="map-line-card" data-line-card={item.lineId}
+                  data-installed={item.installed} data-state={desc.state}>
+                  <div className="map-line-card-head">
+                    <strong>ライン{item.lineId}</strong>
+                    <span className="map-line-badge" data-state={desc.state}>{desc.icon} {desc.label}</span>
+                  </div>
+                  {item.installed ? <>
+                    <div className="map-line-card-meta">
+                      <span>{item.currentOrderId ?? '待機中'}</span>
+                      <span>進捗 {item.manufacturingProgressTicks}/{productionTicks} Tick</span>
+                    </div>
+                    <progress max={productionTicks} value={item.manufacturingProgressTicks}
+                      aria-label={`ライン${item.lineId}の製造進捗`} />
+                    <div className="map-line-card-stats">
+                      <span>待ち {item.totalWaitingTicks} Tick</span>
+                      <span>稼働 {item.utilization.toFixed(0)}%</span>
+                      <span>出荷 {item.completedCount}個</span>
+                    </div>
+                  </> : <p className="map-line-uninstalled">未設置 · 設備拡張から {lineBPrice.toLocaleString('ja-JP')} Cr で増設できます</p>}
+                </div>
+              )
+            })}
+            <div className="map-line-card map-scale-card" data-scale-busy={metrics.scaleBusy}
+              data-scale-bottleneck={metrics.scaleUtilization >= 85}>
+              <div className="map-line-card-head">
+                <strong>共有計量機（1台）</strong>
+                <span className="map-line-badge" data-state={metrics.scaleBusy ? (running ? 'active' : 'paused') : 'waiting'}>
+                  {metrics.scaleBusy ? (running ? '▶ 計量中' : 'Ⅱ 一時停止') : '○ 待機中'}
+                </span>
+              </div>
+              <div className="map-line-card-meta">
+                <span>{scaleActive ? `ライン${scaleActive.lineId} · 棚 ${scaleActive.index} (${scaleActive.orderId})` : '稼働待ち'}</span>
+                <span>キュー {metrics.scaleQueueLength} 件</span>
+              </div>
+              <div className="map-line-card-stats">
+                <span>使用率 {metrics.scaleUtilization.toFixed(0)}%</span>
+                <span>平均計量 {metrics.averageMeasurements.toFixed(1)}回</span>
+                <span>1回 {ticksPerWeigh} Tick</span>
+              </div>
+            </div>
+          </section>}
         </div>
-        <div className="map-scene" data-tools={Boolean(editor && workspace)}>
-        <svg className="map-site" viewBox={`0 0 ${layout.width} ${layout.height}`} role="group" aria-label="工場施設">
-          <defs>
-            <pattern id={grid} width="34" height="34" patternUnits="userSpaceOnUse"
-              patternTransform="matrix(1 .307 -.7 .45 0 0)">
-              <path className="map-grid-line" d="M34 0H0V34" />
-            </pattern>
-          </defs>
-          <path className="map-yard map-production-yard"
-            d={narrow ? 'M20 37H299L324 78V601L298 642H22Z' : 'M32 45H957L1054 109V300L1008 336H32Z'} aria-hidden="true" />
-          <path className="map-yard map-support-yard"
-            d={narrow ? 'M20 655H320L349 683V989L325 1000H20Z' : 'M28 354H951L1053 418V546L1004 574H28Z'} aria-hidden="true" />
-          <rect width={layout.width} height={layout.height} fill={`url(#${grid})`} aria-hidden="true" />
-          <rect className="map-perimeter" x="10" y="10" width={layout.width - 20} height={layout.height - 20} rx="14" aria-hidden="true" />
-          <Scenery narrow={narrow} />
-          <g className="map-zone-labels" aria-hidden="true">
-            <text x={narrow ? 30 : 48} y={narrow ? 60 : 69}>生産区画</text>
-            <text x={narrow ? 46 : 104} y={narrow ? 653 : 374}>分析・拡張区画</text>
-          </g>
-          <SiteConnections layout={layout} delivery={machineStatus === 'RECEIVED' ? delivery : null} />
-          {facilities.map(facility => {
-            const [x, y] = layout.positions[facility.kind]
-            const isWarehouse = facility.kind === 'warehouse'
-            const isFactory = facility.kind === 'factory'
-            const activity = facilityActivities[facility.kind]
-            const orderText = isWarehouse && order ? `${order.id} · ≥${order.requiredWeight.toLocaleString('ja-JP')} kg` : undefined
-            const shipped = isFactory ? completed : undefined
-            const label = [facility.name, activity.label, orderText, ...(activity.details ?? []),
-              shipped === undefined ? undefined : `出荷済み ${shipped} 個`, isFactory ? shipmentGain : undefined].filter(Boolean).join('、')
-            const content = <>
-              <g transform={`scale(${layout.scale})`} aria-hidden="true">
-                <FacilityBuilding kind={facility.kind}
-                  warehouseCapacity={isWarehouse ? growthData?.growth.capacity : undefined}
-                  weighingTick={isWarehouse ? measurement?.elapsedTicks : undefined}
-                  productionTick={isFactory && producing ? progress : undefined}
-                  shipped={isFactory && recentShipment !== null} />
-              </g>
-              <g className="map-facility-label" transform={`translate(${42 * layout.scale} ${134 * layout.scale + (narrow ? 9 : 0)})`} aria-hidden="true">
-                <FacilityLabel name={facility.name} linked={facility.status === 'available'} activity={activity}
-                  order={orderText ? { text: orderText, received: hasNewOrder } : undefined}
-                  progress={isFactory && machineStatus ? { value: progress, total: productionTicks } : undefined}
-                  shipment={shipped === undefined ? undefined : { shipped, gain: shipmentGain }} />
-              </g>
-            </>
-            return <g key={facility.kind} transform={`translate(${x} ${y})`} data-facility={facility.kind} data-status={facility.status}
-              data-state={activity.state} data-weighing={isWarehouse && weighing ? true : undefined}>
-              {facility.status === 'available'
-                ? <a className="map-facility" aria-label={label} href={`${import.meta.env.BASE_URL}${facility.route}`}>{content}</a>
-                : <g role="img" aria-label={label}>{content}</g>}
-            </g>
-          })}
-        </svg>
+        <div className="map-scene" data-tools={Boolean(editor && workspace)} data-view-mode={show3D ? '3d' : '2d'}>
+        {show3D && snapshot3D ? (
+          <Suspense fallback={svgMap}>
+            <Factory3DView snapshot={snapshot3D} fallback={svgMap} />
+          </Suspense>
+        ) : svgMap}
         {editor && workspace ? <Workspace layout={workspace} defaultTab={sortingEditor ? 'sorting' : 'python'} startMinimized
           titleActions={{ python: <MapPythonActions {...editor} /> }} panels={{
           python: <MapPythonEditor data={editor} />,

@@ -5,6 +5,7 @@ import { EditorView } from '@codemirror/view'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PythonCommand, PythonEvent } from '../../factory/python/pythonProtocol'
+import { ticksPerWeigh } from '../../factory/warehouse/engine'
 import { retractMs, shipmentMs } from './robotMotion'
 import { pythonLimits } from '../../factory/python/usePythonSearch'
 import { weightSearchTickMs } from './useWeightSearch'
@@ -57,7 +58,7 @@ const read = (selector: string) => container.querySelector(selector)?.textConten
 const gantry = () => container.querySelector<SVGSVGElement>('.weight-gantry')!
 const click = (node: HTMLButtonElement) => act(async () => { node.click() })
 const advance = (ms: number) => act(async () => { vi.advanceTimersByTime(ms) })
-const measureTime = 2 * weightSearchTickMs + retractMs
+const measureTime = ticksPerWeigh * weightSearchTickMs + retractMs
 async function selectOption(selector: string, value: string) {
   const select = container.querySelector<HTMLSelectElement>(selector)!
   await act(async () => {
@@ -118,7 +119,7 @@ describe('Python Worker integration with the weight search UI', () => {
     }
     await done(worker, 10)
     expect(read('.weight-python-result')).toContain('正解。')
-    expect(read('.weight-python-result')).toContain('2 回 · 20 pt · 4 Tick')
+    expect(read('.weight-python-result')).toContain(`2 回 · 20 pt · ${2 * ticksPerWeigh} Tick`)
     expect(read('.weight-range')).toBe('index 10（1位置）')
     expect(container.querySelectorAll('.weight-log li')).toHaveLength(2)
   })
@@ -279,8 +280,6 @@ describe('Python Worker integration with the weight search UI', () => {
     await request(worker, 2, 3)
     expect(worker.messages.at(-1)).toMatchObject({ type: 'weighError', requestId: 2, message: expect.stringContaining('動作中') })
     await advance(weightSearchTickMs)
-    expect(worker.messages).toHaveLength(2)
-    await advance(weightSearchTickMs)
     expect(read('.weight-stations div:first-child')).toContain('12 kg')
     expect(read('.weight-metrics')).toContain('10 pt')
     expect(read('.weight-range')).toBe('index 1〜16（16位置）')
@@ -301,7 +300,7 @@ describe('Python Worker integration with the weight search UI', () => {
     expect(worker.terminate).toHaveBeenCalledOnce()
     expect(read('.weight-python-result')).toContain('result = 10')
     expect(read('.weight-python-result')).toContain('正解。')
-    expect(read('.weight-python-result')).toContain('3 回 · 30 pt · 6 Tick')
+    expect(read('.weight-python-result')).toContain(`3 回 · 30 pt · ${3 * ticksPerWeigh} Tick`)
     expect(read('.weight-totals')).toContain('0 クレジット')
     const ship = button('鉱石 10 を出荷する→')
     await act(async () => { ship.click(); ship.click() })
@@ -401,7 +400,7 @@ describe('Python Worker integration with the weight search UI', () => {
   it('parks a stopped robot during retraction without undoing a committed measurement or replying', async () => {
     const worker = await start()
     await request(worker, 1, 15)
-    await advance(2 * weightSearchTickMs)
+    await advance(ticksPerWeigh * weightSearchTickMs)
     expect(gantry().dataset.phase).toBe('raise')
     await click(button('停止'))
     expect(gantry().dataset.phase).toBe('idle')
@@ -437,7 +436,7 @@ describe('Python Worker integration with the weight search UI', () => {
     await advance(32)
     expect(container.querySelectorAll('.weight-log li')).toHaveLength(1024)
     expect(Array.from(container.querySelectorAll('.weight-metrics dd:not(.weight-metric-delta)'), value => value.textContent))
-      .toEqual(['1024 回', '10240 pt', '2048 Tick'])
+      .toEqual(['1024 回', '10240 pt', `${1024 * ticksPerWeigh} Tick`])
     await unmount()
     expect(worker.terminate).toHaveBeenCalledOnce()
     expect(vi.getTimerCount()).toBe(0)

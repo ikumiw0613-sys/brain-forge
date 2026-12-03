@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { getConveyorTickMs } from '../game/conveyor'
-import { assessSearchResult, createWeightSearch, defaultWeights, generateWeights, getWeightSearchView, weightSearchReducer } from '../../factory/warehouse/engine'
+import { assessSearchResult, createWeightSearch, defaultWeights, generateWeights, getWeightSearchView, ticksPerWeigh, weightSearchReducer } from '../../factory/warehouse/engine'
 import type { Measurement, WeightSearchAction } from '../../factory/warehouse/engine'
 import { dockIndex, retractMs, shipmentMs } from './robotMotion'
 import type { RobotMotion, WeighSpeed } from './robotMotion'
@@ -88,8 +88,11 @@ export function useWeightSearch(initialSample: number, random: () => number) {
       const selected = currentSpeed.current
       if (currentRobot.current.motion || !apply({ type: 'weigh', index }, selected !== 'instant')) return false
       if (selected === 'instant') {
-        apply({ type: 'tick' }, false)
-        const next = apply({ type: 'tick' }, false)!
+        let next = current.current
+        for (let step = 0; step < ticksPerWeigh; step++) {
+          const updated = apply({ type: 'tick' }, false)
+          if (updated) next = updated
+        }
         currentRobot.current = { parked: index, motion: null }
         // Worker requests arrive as separate browser tasks. Publish their accumulated
         // results together without delaying the reply or dropping any measurements.

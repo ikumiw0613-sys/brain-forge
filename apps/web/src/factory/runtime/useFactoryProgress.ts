@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
-import { emptyFactoryProgress, getFactoryProgress, warehouseExpansions } from './factoryProgress'
-import type { FactoryProgress } from './factoryProgress'
+import { emptyFactoryProgress, getFactoryProgress, initialLineCount, maxLineCount, warehouseExpansions } from './factoryProgress'
+import type { FactoryProgress, LineCount } from './factoryProgress'
 
 export const factoryProgressKey = 'brain-forge:factory-progress:v1'
 
@@ -8,16 +8,23 @@ function isCounter(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
+function parseLines(value: unknown): LineCount | null {
+  if (value === undefined) return initialLineCount
+  if (value === 1 || value === maxLineCount) return value
+  return null
+}
+
 function restore(value: unknown): FactoryProgress {
   if (!value || typeof value !== 'object') return emptyFactoryProgress
-  const { revenue, shipped, expansions, run, creditedInRun } = value as Partial<FactoryProgress>
-  if (!isCounter(revenue) || !isCounter(shipped) || !isCounter(run) || !isCounter(creditedInRun) ||
+  const { revenue, shipped, expansions, lines: rawLines, run, creditedInRun } = value as Partial<FactoryProgress>
+  const lines = parseLines(rawLines)
+  if (lines === null || !isCounter(revenue) || !isCounter(shipped) || !isCounter(run) || !isCounter(creditedInRun) ||
     creditedInRun > shipped || (run === 0 && (shipped !== 0 || revenue !== 0)) ||
     !Array.isArray(expansions) || expansions.length > warehouseExpansions.length) return emptyFactoryProgress
   if (!expansions.every((entry, index) => entry?.capacity === warehouseExpansions[index].capacity &&
     isCounter(entry.price) && entry.price > 0 && typeof entry.applied === 'boolean' &&
     (entry.applied || index === expansions.length - 1))) return emptyFactoryProgress
-  const progress = { revenue, shipped, expansions, run, creditedInRun }
+  const progress: FactoryProgress = { revenue, shipped, expansions, lines, run, creditedInRun }
   return getFactoryProgress(progress).balance >= 0 ? progress : emptyFactoryProgress
 }
 

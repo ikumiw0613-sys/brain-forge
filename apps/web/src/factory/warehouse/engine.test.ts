@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { assessSearchResult, createWarehouse, createWeightSearch, defaultWeights, generateOrder, generateWeights, getWeightSearchView, lowerBound, weightSearchReducer } from './engine'
+import { assessSearchResult, createWarehouse, createWeightSearch, defaultWeights, generateOrder, generateWeights, getWeightSearchView, lowerBound, ticksPerWeigh, weightSearchReducer } from './engine'
 import type { WeightSearchAction } from './engine'
 
 const create = (sample = 0.5) => createWeightSearch(defaultWeights, sample)
 const play = (state: ReturnType<typeof create>, ...actions: WeightSearchAction[]) =>
   actions.reduce(weightSearchReducer, state)
 const weigh = (state: ReturnType<typeof create>, ...indices: number[]) =>
-  indices.reduce((current, index) => play(current, { type: 'weigh', index }, { type: 'tick' }, { type: 'tick' }), state)
+  indices.reduce((current, index) => play(current, { type: 'weigh', index }, ...Array.from({ length: ticksPerWeigh }, () => ({ type: 'tick' }) as const)), state)
 
 describe('weight search engine', () => {
   it.each([16, 64, 256, 1024])('generates and searches %i weights', size => {
@@ -22,7 +22,7 @@ describe('weight search engine', () => {
     let linear = state
     for (let index = 0; index <= answer; index++) linear = weigh(linear, index)
     expect(getWeightSearchView(linear)).toMatchObject({
-      confirmed: answer, cost: { count: answer + 1, power: (answer + 1) * 10, ticks: (answer + 1) * 2 },
+      confirmed: answer, cost: { count: answer + 1, power: (answer + 1) * 10, ticks: (answer + 1) * ticksPerWeigh },
     })
     let current = state
     let left = 0
@@ -34,7 +34,7 @@ describe('weight search engine', () => {
       else right = mid
     }
     expect(left).toBe(answer)
-    expect(getWeightSearchView(current)).toMatchObject({ confirmed: answer, candidates: { lower: answer, upper: answer }, cost: { power: current.log.length * 10, ticks: current.log.length * 2 } })
+    expect(getWeightSearchView(current)).toMatchObject({ confirmed: answer, candidates: { lower: answer, upper: answer }, cost: { power: current.log.length * 10, ticks: current.log.length * ticksPerWeigh } })
     expect(play(state, { type: 'weigh', index: size })).toBe(state)
   })
   it('changes warehouse and order while retaining completed orders and cumulative cost', () => {
@@ -72,7 +72,7 @@ describe('weight search engine', () => {
     expect(() => generateOrder(12, 128, 1)).toThrow(RangeError)
   })
 
-  it('keeps weights private until two ticks complete a measurement and charges repeats', () => {
+  it('keeps weights private until one tick completes a measurement and charges repeats', () => {
     const initial = create()
     const initialView = getWeightSearchView(initial)
     expect(initialView).not.toHaveProperty('weights')
@@ -82,21 +82,20 @@ describe('weight search engine', () => {
 
     const started = play(initial, { type: 'weigh', index: 9 })
     expect(play(started, { type: 'weigh', index: 10 })).toBe(started)
-    const firstTick = play(started, { type: 'tick' })
-    expect(getWeightSearchView(firstTick)).toMatchObject({
-      pending: { index: 9, elapsedTicks: 1 }, log: [], cost: { count: 0, power: 0, ticks: 0 }, totalPower: 0,
+    expect(getWeightSearchView(started)).toMatchObject({
+      pending: { index: 9, elapsedTicks: 0 }, log: [], cost: { count: 0, power: 0, ticks: 0 }, totalPower: 0,
     })
-    const measured = play(firstTick, { type: 'tick' })
+    const measured = play(started, { type: 'tick' })
     expect(getWeightSearchView(measured)).toMatchObject({
       log: [{ index: 9, weight: 69, qualifies: false, excluded: { lower: 0, upper: 9 } }],
       candidates: { lower: 10, upper: 16, count: 7, resolved: false },
-      cost: { count: 1, power: 10, ticks: 2 }, totalPower: 10, credits: 0, pending: null,
+      cost: { count: 1, power: 10, ticks: 1 }, totalPower: 10, credits: 0, pending: null,
     })
     expect(getWeightSearchView(measured).slots[9].measurement?.weight).toBe(69)
     expect(getWeightSearchView(measured).slots[10].measurement).toBeUndefined()
     expect(play(measured, { type: 'tick' })).toBe(measured)
     expect(getWeightSearchView(weigh(measured, 9))).toMatchObject({
-      cost: { count: 2, power: 20, ticks: 4 }, totalPower: 20, candidates: { lower: 10, upper: 16 },
+      cost: { count: 2, power: 20, ticks: 2 }, totalPower: 20, candidates: { lower: 10, upper: 16 },
     })
     expect(getWeightSearchView(weigh(measured, 9)).log.at(-1)?.excluded).toBeNull()
   })
@@ -132,7 +131,7 @@ describe('weight search engine', () => {
       credits: 100, totalPower: 40,
       completion: {
         shipped: { index: 10, weight: 76 },
-        actual: { count: 4, power: 40, ticks: 8 }, linear: { count: 11, power: 110, ticks: 22 }, savedPower: 70,
+        actual: { count: 4, power: 40, ticks: 4 * ticksPerWeigh }, linear: { count: 11, power: 110, ticks: 11 * ticksPerWeigh }, savedPower: 70,
       },
     })
     expect(getWeightSearchView(completed).history).toHaveLength(1)
@@ -156,7 +155,7 @@ describe('weight search engine', () => {
     const state = create()
     expect(assessSearchResult(state, 10)).toMatchObject({ correct: true, verified: false })
     const measured = weigh(state, 9, 10)
-    expect(assessSearchResult(measured, 10)).toEqual({ correct: true, verified: true, cost: { count: 2, power: 20, ticks: 4 } })
+    expect(assessSearchResult(measured, 10)).toEqual({ correct: true, verified: true, cost: { count: 2, power: 20, ticks: 2 * ticksPerWeigh } })
     expect(assessSearchResult(measured, 11)).toMatchObject({ correct: false, verified: false })
     const noMatch = { ...state, order: { ...state.order, requiredWeight: 129 } }
     expect(assessSearchResult(noMatch, 16)).toMatchObject({ correct: true, verified: false })
@@ -173,7 +172,7 @@ describe('weight search engine', () => {
   it('cancels an unfinished weigh and resets attempts without changing the order or cumulative cost', () => {
     const initial = create()
     const measured = weigh(initial, 9)
-    const pending = play(measured, { type: 'weigh', index: 10 }, { type: 'tick' })
+    const pending = play(measured, { type: 'weigh', index: 10 })
     expect(play(pending, { type: 'resetAttempt' })).toBe(pending)
     const cancelled = play(pending, { type: 'cancelWeigh' }, { type: 'tick' })
     expect(cancelled.log).toBe(measured.log)

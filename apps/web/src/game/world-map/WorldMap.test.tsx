@@ -106,7 +106,7 @@ it('shows the accepted handoff only until production starts and retains the phas
     await render({ order: { id: next.orderId, requiredWeight: 10 }, machineStatus: 'WAITING',
       measurement: { index: 0, elapsedTicks: 0 }, running: true })
     expect(container.querySelector('[data-activity="weighing"]')).not.toBeNull()
-    expect(container.querySelector('[data-weighing] a')?.getAttribute('aria-label')).toContain('棚 0 · 0/2 Tick')
+    expect(container.querySelector('[data-weighing] a')?.getAttribute('aria-label')).toContain('棚 0 · 0/1 Tick')
     expect(container.querySelector('[data-activity="producing"]')).toBeNull()
     expect(cargo()).toBeNull()
     await render({ delivery: next, machineStatus: 'RECEIVED', running: true })

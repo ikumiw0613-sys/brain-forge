@@ -30,15 +30,17 @@ export function FactoryApp() {
   const runtime = useFactoryRuntime(sortingDraft)
   const workspace = useWindowLayout()
   const [screen, setScreen] = useState(currentScreen)
-  const { line, search, lastDelivery, started } = runtime.line
+  const { line, search, lastDelivery, started, metrics, simulation, lineBInstalledAt } = runtime.line
   const currentDelivery = lastDelivery && lastDelivery.orderId === search?.order.id ? lastDelivery : null
   const goals = useFactoryGoals({
     started, orderId: currentDelivery?.orderId, measurements: search?.log.length ?? 0,
     // A verified delivery identifies the first qualifying shelf in the sorted warehouse.
     linearMeasurements: (currentDelivery?.index ?? -1) + 1, program: runtime.line.program.active,
   })
-  const partsDispatched = line.completed + Number(line.status === 'RECEIVED' || line.status === 'PROCESSING')
+  const inProduction = metrics.lines.filter(item => item.installed && (item.status === 'RECEIVED' || item.status === 'PROCESSING')).length
+  const partsDispatched = line.completed + inProduction
   const dashboard = screen === 'map' ? getManufacturingDashboard(line) : undefined
+  const lineBJustInstalled = lineBInstalledAt !== null && line.tick - lineBInstalledAt < 8
   const warehouseEditor = {
     draft: runtime.draft, onChange: runtime.setDraft, onApply: () => runtime.line.applyCode(runtime.draft),
     program: runtime.line.program, report: runtime.line.report, n: runtime.line.warehouseSize,
@@ -79,7 +81,10 @@ export function FactoryApp() {
           : screen === 'benchmark' ? <BenchmarkScreen initialCode={runtime.draft} />
           : screen === 'sorting' ? <SortingScreen code={sortingDraft} onChange={setSortingDraft}
             workspace={workspace} warehouseEditor={<MapPythonEditor data={warehouseEditor} />} />
-          : <MapScreen measurement={search?.pending} running={line.running}
+          : <MapScreen measurement={search?.pending} simulation={simulation} scaleActive={simulation?.scale.active ?? null}
+            scaleQueue={simulation?.scale.queue ?? []} metrics={metrics} lineBJustInstalled={lineBJustInstalled}
+            speed={runtime.speed} onChangeSpeed={runtime.setSpeed} onReset={runtime.line.reset}
+            running={line.running}
             workspace={workspace}
             machineStatus={started ? line.status : undefined} progress={line.progress} delivery={lastDelivery}
             shipment={runtime.line.lastShipment}
@@ -89,7 +94,7 @@ export function FactoryApp() {
             editor={warehouseEditor}
             sortingEditor={<SortingEditor code={sortingDraft} onChange={setSortingDraft} />}
             growthData={runtime.line}
-            revenue={runtime.line.growth.revenue} revenueRate={dashboard?.revenueRate} windowTicks={dashboard?.windowTicks} />}
+            revenue={runtime.line.growth.revenue} revenueRate={metrics.revenueRate} windowTicks={dashboard?.windowTicks ?? metrics.windowTicks} />}
     </div>
   )
 }

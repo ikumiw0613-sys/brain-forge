@@ -1,0 +1,313 @@
+.f3d-stage {
+  position: relative;
+  width: 100%;
+  height: clamp(460px, 64vh, 760px);
+  min-height: 440px;
+  background: linear-gradient(180deg, #d9e3e8 0%, #c8d2d7 100%);
+  overflow: hidden;
+  user-select: none;
+}
+
+.f3d-stage canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+  outline: none;
+}
+
+.f3d-fallback {
+  padding: 20px;
+  color: #cfe0ee;
+  font-size: .88rem;
+  text-align: center;
+}
+
+/* 3D floating equipment tags */
+.f3d-tag {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 8px;
+  border: 1px solid rgba(56, 72, 84, 0.72);
+  border-radius: 6px;
+  background: rgba(20, 31, 41, 0.86);
+  color: #f0f6fa;
+  font-size: 11px;
+  line-height: 1.25;
+  white-space: nowrap;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(4px);
+}
+
+.f3d-tag[data-selected="true"] {
+  border-color: #58cde5;
+  box-shadow: 0 0 0 2px rgba(88, 205, 229, 0.45);
+}
+
+.f3d-tag-name {
+  font-weight: 750;
+  letter-spacing: 0.02em;
+}
+
+.f3d-tag-status {
+  font-size: 10px;
+  color: #cbdbe7;
+}
+
+.f3d-tag[data-state="active"] .f3d-tag-status { color: #7ce6fa; }
+.f3d-tag[data-state="complete"] .f3d-tag-status { color: #84ebaa; }
+.f3d-tag[data-state="paused"] .f3d-tag-status { color: #ffd47d; }
+.f3d-tag[data-state="error"] .f3d-tag-status { color: #ff9c87; }
+.f3d-tag[data-state="uninstalled"] .f3d-tag-status { color: #f2be76; }
+
+.f3d-tag-meta {
+  font-size: 10px;
+  color: #a9bfcf;
+  font-variant-numeric: tabular-nums;
+}
+
+.f3d-item-badge {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(18, 28, 38, 0.88);
+  border: 1px solid rgba(88, 205, 229, 0.65);
+  color: #e9f9ff;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.f3d-item-badge[data-status="queued"] {
+  border-color: rgba(230, 179, 76, 0.85);
+  color: #ffe4a8;
+}
+
+.f3d-item-badge[data-status="outbound"] {
+  border-color: rgba(92, 214, 141, 0.85);
+  color: #c8f7d9;
+}
+
+/* Camera & display overlay toolbar */
+.f3d-camera-bar {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 6;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 24px);
+  padding: 6px 8px;
+  border: 1px solid rgba(56, 74, 88, 0.72);
+  border-radius: 8px;
+  background: rgba(16, 26, 36, 0.84);
+  backdrop-filter: blur(6px);
+}
+
+.f3d-camera-bar button {
+  padding: 5px 9px;
+  border: 1px solid #49667a;
+  border-radius: 5px;
+  background: #1b3143;
+  color: #eaf6ff;
+  font: 650 0.74rem/1.3 "Segoe UI", "Yu Gothic UI", sans-serif;
+  cursor: pointer;
+}
+
+.f3d-camera-bar button:hover {
+  background: #284961;
+}
+
+.f3d-camera-bar button[aria-pressed="true"] {
+  border-color: #58cde5;
+  background: #16485a;
+  color: #d7fbff;
+}
+
+.f3d-camera-bar button:focus-visible {
+  outline: 2px solid #58cde5;
+  outline-offset: 2px;
+}
+
+.f3d-camera-hint {
+  margin-inline-start: 4px;
+  color: #b7cad8;
+  font-size: 0.71rem;
+}
+
+/* Equipment Inspector panel */
+.f3d-inspector {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 7;
+  width: min(290px, calc(100% - 24px));
+  padding: 11px 13px;
+  border: 1px solid #4f7085;
+  border-radius: 9px;
+  background: rgba(15, 25, 36, 0.92);
+  color: #e4f0f8;
+  font-size: 0.78rem;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(8px);
+}
+
+.f3d-inspector-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.f3d-inspector-category {
+  margin: 0;
+  color: #93b5c9;
+  font-size: 0.68rem;
+  font-weight: 650;
+}
+
+.f3d-inspector-head h3 {
+  margin: 2px 0 0;
+  color: #f4fbff;
+  font-size: 0.96rem;
+}
+
+.f3d-inspector-close {
+  width: 26px;
+  height: 26px;
+  border: 1px solid #496578;
+  border-radius: 5px;
+  background: #1b3042;
+  color: #dbeaf5;
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.f3d-inspector-close:hover {
+  background: #29465c;
+}
+
+.f3d-inspector-list {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding-block: 6px;
+  border-top: 1px solid #2b4356;
+  border-bottom: 1px solid #2b4356;
+}
+
+.f3d-inspector-list > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.f3d-inspector-list dt {
+  color: #a9c1d3;
+}
+
+.f3d-inspector-list dd {
+  margin: 0;
+  font-weight: 700;
+  color: #f0f8ff;
+  font-variant-numeric: tabular-nums;
+}
+
+.f3d-inspector-list dd[data-state="active"] { color: #6ce3fa; }
+.f3d-inspector-list dd[data-state="complete"] { color: #84ebaa; }
+.f3d-inspector-list dd[data-state="error"] { color: #ff9f8b; }
+.f3d-inspector-list dd[data-state="paused"] { color: #ffd47d; }
+
+.f3d-inspector-details {
+  margin: 8px 0 0;
+  padding-inline-start: 16px;
+  display: grid;
+  gap: 3px;
+  color: #c7d9e6;
+  font-size: 0.74rem;
+  line-height: 1.45;
+}
+
+.f3d-inspector-link {
+  display: inline-block;
+  margin-top: 9px;
+  padding: 5px 10px;
+  border: 1px solid #58cde5;
+  border-radius: 5px;
+  background: #16485a;
+  color: #e2fcff;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.f3d-inspector-link:hover {
+  background: #1f6178;
+}
+
+/* View mode switch & header controls in WorldMap */
+.map-view-switch {
+  display: inline-flex;
+  border: 1px solid #3f5d73;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #102030;
+}
+
+.map-view-switch button {
+  padding: 4px 10px;
+  border: 0;
+  background: transparent;
+  color: #b7cede;
+  font: 650 0.75rem/1.3 "Segoe UI", "Yu Gothic UI", sans-serif;
+  cursor: pointer;
+}
+
+.map-view-switch button[aria-pressed="true"] {
+  background: #1d5678;
+  color: #f0fbff;
+}
+
+.map-speed-select {
+  padding: 4px 7px;
+  border: 1px solid #48677c;
+  border-radius: 5px;
+  background: #142738;
+  color: #e8f4fc;
+  font: 650 0.76rem "Segoe UI", "Yu Gothic UI", sans-serif;
+}
+
+.map-reset-control {
+  min-height: 36px;
+  padding: 4px 10px;
+  border: 1px solid #566e80;
+  border-radius: 6px;
+  background: #1c2f40;
+  color: #d8e7f2;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.map-reset-control:hover {
+  background: #274055;
+}
+
+@media (min-width: 961px) {
+  .map-scene .f3d-stage {
+    height: 100%;
+    min-height: 520px;
+  }
+}
+
+@media (max-width: 720px) {
+  .f3d-camera-hint {
+    display: none;
+  }
+}

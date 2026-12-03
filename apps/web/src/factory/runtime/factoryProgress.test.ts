@@ -1,5 +1,14 @@
 import { expect, it } from 'vitest'
-import { applyExpansion, buyExpansion, creditShipment, emptyFactoryProgress, getFactoryProgress } from './factoryProgress'
+import {
+  applyExpansion,
+  buyExpansion,
+  buyLineExpansion,
+  creditShipment,
+  creditShipments,
+  emptyFactoryProgress,
+  getFactoryProgress,
+  lineBPrice,
+} from './factoryProgress'
 
 it('credits each committed shipment once per run and keeps cumulative sales when a new run starts', () => {
   const firstRun = { ...emptyFactoryProgress, run: 1 }
@@ -17,6 +26,29 @@ it('credits each committed shipment once per run and keeps cumulative sales when
   const creditedAgain = creditShipment(secondRun, 2, highValueReceipt)
   expect(getFactoryProgress(creditedAgain)).toMatchObject({ balance: 280, shipped: 2 })
   expect(creditShipment(creditedAgain, 2, highValueReceipt)).toBe(creditedAgain)
+
+  // Two lines completing on the same tick credit sequentially without double counting.
+  const dual = creditShipments(creditedAgain, 2, [
+    { shipped: 2, revenueDelta: 180 },
+    { shipped: 3, revenueDelta: 180 },
+  ])
+  expect(getFactoryProgress(dual)).toMatchObject({ balance: 640, revenue: 640, shipped: 4 })
+  expect(creditShipments(dual, 2, [{ shipped: 2, revenueDelta: 180 }, { shipped: 3, revenueDelta: 180 }])).toBe(dual)
+})
+
+it('purchases manufacturing line B once when funded and prevents double purchase', () => {
+  expect(getFactoryProgress(emptyFactoryProgress)).toMatchObject({
+    lines: 1, nextLine: { lineId: 'B', count: 2, price: lineBPrice },
+  })
+  const poor = { ...emptyFactoryProgress, revenue: lineBPrice - 1 }
+  expect(buyLineExpansion(poor)).toBe(poor)
+
+  const funded = { ...emptyFactoryProgress, revenue: lineBPrice }
+  const expanded = buyLineExpansion(funded)
+  expect(getFactoryProgress(expanded)).toMatchObject({
+    lines: 2, balance: 0, invested: lineBPrice, nextLine: undefined,
+  })
+  expect(buyLineExpansion(expanded)).toBe(expanded)
 })
 
 it('charges sequential upgrades exactly once and keeps bought stock pending until it is applied', () => {

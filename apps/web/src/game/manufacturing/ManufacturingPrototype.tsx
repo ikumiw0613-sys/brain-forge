@@ -10,13 +10,13 @@ const labels: Record<MachineStatus, string> = {
 }
 export function ManufacturingPrototype({ runtime }: { runtime: FactoryRuntime }) {
   const { line, speed, setSpeed } = runtime
-  const { line: state, search, started, lastDelivery, preparation } = line
+  const { line: state, search, started, lastDelivery, preparation, metrics } = line
   const dashboard = getManufacturingDashboard(state)
   const preparing = preparation.status === 'preparing'
   const sortingError = preparation.status === 'error'
   const status = preparing ? '仕分け準備中' : sortingError ? '仕分けエラー' : state.running ? '稼働中' : started ? '一時停止中' : '停止中'
 
-  const utilization = state.tick ? (state.totalProcessing / state.tick * 100).toFixed(1) : '0.0'
+  const utilization = metrics.totalLineUtilization.toFixed(1)
   return (
     <div className="manufacturing">
       <header className="manufacturing-header"><div>◈ <strong>Brain Forge</strong>
@@ -24,12 +24,12 @@ export function ManufacturingPrototype({ runtime }: { runtime: FactoryRuntime })
         <span>Gameplay Prototype 04-B</span>
       </div></header>
       <section className="manufacturing-dashboard" aria-label="生産ダッシュボード">
-        <p>生産指標 · 速度と稼働率は直近 {dashboardWindowTicks} Tick</p>
+        <p>生産指標 · 速度と稼働率は直近 {dashboardWindowTicks} Tick（稼働ライン {metrics.installedLines} 本）</p>
         <dl>
           <div><dt>累計売上</dt><dd>{line.growth.revenue.toLocaleString('ja-JP')}<small> Cr</small></dd></div>
-          <div><dt>生産速度</dt><dd>{dashboard.productionRate.toFixed(2)}<small> 個/100 Tick</small></dd></div>
-          <div><dt>製造機械稼働率</dt><dd>{dashboard.utilization.toFixed(1)}<small> %</small></dd></div>
-          <div><dt>部品待ち率</dt><dd>{dashboard.waitingRate.toFixed(1)}<small> %</small></dd></div>
+          <div><dt>生産速度</dt><dd>{metrics.productionRate.toFixed(2)}<small> 個/100 Tick</small></dd></div>
+          <div><dt>製造機械稼働率</dt><dd>{metrics.lineUtilization.toFixed(1)}<small> %</small></dd></div>
+          <div><dt>部品待ち率</dt><dd>{metrics.waitingRate.toFixed(1)}<small> %</small></dd></div>
         </dl>
       </section>
       <div className="manufacturing-workspace">
@@ -91,6 +91,9 @@ export function ManufacturingPrototype({ runtime }: { runtime: FactoryRuntime })
             <div><dt>累計製造時間</dt><dd>{state.totalProcessing}<small> Tick</small></dd></div>
             <div><dt>機械稼働率</dt><dd>{utilization}<small> %</small></dd></div>
             <div><dt>売上</dt><dd>{dashboard.revenue}<small> クレジット</small></dd></div>
+            <div><dt>計量機使用率</dt><dd>{metrics.scaleUtilization.toFixed(1)}<small> %</small></dd></div>
+            <div><dt>計量待ちキュー</dt><dd>{metrics.scaleQueueLength}<small> 件</small></dd></div>
+            <div><dt>平均計量回数</dt><dd>{metrics.averageMeasurements.toFixed(2)}<small> 回</small></dd></div>
           </dl>
         </section>
       </main>

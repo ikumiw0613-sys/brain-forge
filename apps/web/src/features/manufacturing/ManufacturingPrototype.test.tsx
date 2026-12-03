@@ -8,6 +8,7 @@ import type { PythonCommand, PythonEvent, PythonPrepareCommand } from '../../fac
 import type { SortingCommand, SortingEvent } from '../sorting/sortingProtocol'
 import { createPythonSupply, defaultSupplySeed } from './pythonSupply'
 import { initialPythonCode } from '../../factory/warehouse/initialPythonCode'
+import { ticksPerWeigh } from '../../factory/warehouse/engine'
 import { factoryProgressKey } from '../../factory/runtime/useFactoryProgress'
 
 let container: HTMLDivElement
@@ -58,7 +59,7 @@ it.each([[1, 500], [2, 250]])('updates map revenue at %i× and retains it across
   expect(container.querySelector('.map-cargo')?.getAttribute('data-delivery')).toBe('ORD-001')
   expect(productionIntervals()).toBe(1)
   await navigate('[data-facility="warehouse"] a')
-  const waiting = count * 2
+  const waiting = count * ticksPerWeigh
   const weights = createPythonSupply(16, defaultSupplySeed).search.weights
   const index = weights.findIndex(weight => weight >= worker.run.target)
   const shipment = `ORD-001 · 棚 ${index} · ${weights[index]} kg`
@@ -232,19 +233,16 @@ it('starts from the map and holds late measurements, delivery and production acr
     await toggle()
     expect(scaleHead()).toBe('translate(0 0)')
     expect(order()?.getAttribute('data-new-order')).toBe('false')
-    await advance(1)
-    expect(tick()).toBe('1 Tick')
     const position = scaleHead()
-    expect(position).toBe('translate(0 5)')
     await toggle()
     await advance(20_000)
-    expect(tick()).toBe('1 Tick')
+    expect(tick()).toBe('0 Tick')
     expect(scaleHead()).toBe(position)
     expect(warehouse().textContent).toContain('計量 0 回')
     expect(worker.commands).toHaveLength(1)
     await act(async () => { control().click(); control().click(); control().click() })
     await advance(1)
-    expect(tick()).toBe('2 Tick')
+    expect(tick()).toBe(`${ticksPerWeigh} Tick`)
     expect(scaleHead()).toBeUndefined()
     expect(warehouse().textContent).toContain('計量 1 回')
     expect(order()?.getAttribute('data-new-order')).toBe('false')
@@ -253,7 +251,7 @@ it('starts from the map and holds late measurements, delivery and production acr
 
     const count = await runSearch(worker, true, toggle)
     expect(container.querySelector('.map-cargo')).toBeNull()
-    const waiting = (count + 1) * 2
+    const waiting = (count + 1) * ticksPerWeigh
     expect(tick()).toBe(`${waiting} Tick`)
     await advance(5000)
     expect(progress()).toBe('0')
@@ -323,16 +321,13 @@ async function runSearch(worker: TestWorker, binary: boolean, beforeDelivery?: (
   let count = 0
   const weigh = async (index: number) => {
     const requestId = requestOffset + ++count
-    const repliesBefore = worker.commands.length
     await worker.emit({ type: 'weigh', runId, requestId, index })
     const map = container.querySelector('.world-map')
     if (map) {
       expect(map.querySelector('[data-weighing] .map-facility-status')?.textContent).toContain('計量中')
-      expect(map.querySelector('[data-weighing] .map-facility-activity')?.textContent).toBe(`棚 ${index} · 0/2 Tick`)
+      expect(map.querySelector('[data-weighing] .map-facility-activity')?.textContent).toContain(`棚 ${index} · 0/${ticksPerWeigh} Tick`)
     } else expect(metric('計量中の index')).toBe(String(index))
-    await advance(1)
-    expect(worker.commands).toHaveLength(repliesBefore)
-    await advance(1)
+    for (let step = 0; step < ticksPerWeigh; step++) await advance(1)
     const response = worker.commands.at(-1)
     if (response?.type !== 'weighed' || response.requestId !== requestId) throw new Error('Missing measurement reply')
     return response.weight
@@ -372,7 +367,6 @@ it('locks each order reward, unlocks both ranks after sorting, and credits each 
     expect(lastShipment()).toBeUndefined()
     await first.emit({ type: 'ready', runId: first.run.runId })
     await first.emit({ type: 'weigh', runId: first.run.runId, requestId: 1, index: 0 })
-    await advance(1)
     await navigate('.factory-warehouse a[href="/map/"]')
     await act(async () => { container.querySelector<HTMLDetailsElement>('.map-growth')!.open = true })
     await click('購入を確認')
@@ -404,7 +398,7 @@ it('locks each order reward, unlocks both ranks after sorting, and credits each 
     expect(metric('累計売上')).toBe('4,000 Cr')
     expect(metric('製品出荷済み')).toBe('40 個')
     expect(container.querySelector('.map-shipment-gain')?.textContent).toBe('+100 Cr')
-    expect(container.querySelector('.factory-growth-search')?.textContent).toContain(`計量 ${measurements} 回 · ${measurements * 2} Tick · ${measurements * 10} pt`)
+    expect(container.querySelector('.factory-growth-search')?.textContent).toContain(`計量 ${measurements} 回 · ${measurements * ticksPerWeigh} Tick · ${measurements * 10} pt`)
 
     const correctSort = TestWorker.sort
     TestWorker.sort = input => [...input]
@@ -489,10 +483,10 @@ it('processes the same consecutive orders with both strategies and preserves fix
       targets.push(worker.run.target)
       const measured = await runSearch(worker, binary)
       count += measured
-      expect(metric('今回の部品待ち')).toBe(`${measured * 2} Tick`)
+      expect(metric('今回の部品待ち')).toBe(`${measured * ticksPerWeigh} Tick`)
       expect(metric('累計電力消費')).toBe(`${count * 10} pt`)
       await toFactory()
-      expect(metric('累計部品待ち')).toBe(`${count * 2} Tick`)
+      expect(metric('累計部品待ち')).toBe(`${count * ticksPerWeigh} Tick`)
       await advance(9999)
       const progress = container.querySelector('progress')
       expect(progress?.max).toBe(20)
@@ -551,7 +545,7 @@ it('snapshots benchmark code and isolates trial failure and cancellation from th
   await first.emit({ type: 'finished', runId: first.run.runId, index: lower })
   expect(first.terminate).toHaveBeenCalledOnce()
   expect(metric('確定売上')).toBe('100 Cr')
-  expect(metric('計測Tick')).toBe(`${requestId * 2 + 20} Tick`)
+  expect(metric('計測Tick')).toBe(`${requestId * ticksPerWeigh + 20} Tick`)
   const second = TestWorker.instances.find(worker => worker !== first && worker.run?.code === queued)!
   expect(second.run.code).toBe(queued)
   const stale = second.onmessage!
@@ -583,14 +577,13 @@ it('pauses a pending measurement, refuses an unsupported result and ignores mess
   await worker.emit({ type: 'ready', runId })
   await worker.emit({ type: 'weigh', runId, requestId: 1, index: 0 })
   await worker.emit({ type: 'weigh', runId, requestId: 1, index: 0 })
-  await advance(1)
   await toFactory()
   await click('一時停止')
   await advance(20_000)
-  expect(metric('経過時間')).toBe('1 Tick')
+  expect(metric('経過時間')).toBe('0 Tick')
   await click('再開')
   await advance(1)
-  expect(metric('経過時間')).toBe('2 Tick')
+  expect(metric('経過時間')).toBe(`${ticksPerWeigh} Tick`)
   await toWarehouse()
   expect(metric('累計電力消費')).toBe('10 pt')
   expect(worker.commands.filter(command => command.type === 'weighed')).toHaveLength(1)
@@ -669,7 +662,6 @@ it('keeps the editor and its draft across panel changes and applies only the que
   const { runId } = first.run
   await first.emit({ type: 'ready', runId })
   await first.emit({ type: 'weigh', runId, requestId: 1, index: 0 })
-  await advance(1)
   await navigate('.factory-warehouse a[href="/map/"]')
   expect(container.querySelector('[data-activity="weighing"]')).not.toBeNull()
   const orderDetails = () => container.querySelector('.map-process')?.textContent
@@ -729,7 +721,7 @@ it('keeps the editor and its draft across panel changes and applies only the que
   expect(first.run.code).toBe(initialPythonCode)
   await navigate('[data-facility="factory"] a')
   expect(TestWorker.instances).toHaveLength(1)
-  expect(metric('経過時間')).toBe('2 Tick')
+  expect(metric('経過時間')).toBe(`${ticksPerWeigh} Tick`)
   await toWarehouse()
   expect(metric('累計電力消費')).toBe('10 pt')
   expect(container.querySelector('#manufacturing-warehouse + span')?.textContent).toBe('ORD-001')

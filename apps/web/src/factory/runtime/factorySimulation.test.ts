@@ -1,0 +1,208 @@
+import { describe, expect, it } from 'vitest'
+import { productionTicks } from '../manufacturing/engine'
+import { lowerBound, ticksPerWeigh } from '../warehouse/engine'
+import {
+  advanceCompletedLines,
+  allInstalledLinesCompleted,
+  createFactorySimulation,
+  deliverOrderPart,
+  failLineOrder,
+  getFactoryMetrics,
+  getLineOrder,
+  installLineB,
+  requestWeigh,
+  retryLineOrder,
+  skipFailedOrder,
+  tickFactorySimulation,
+} from './factorySimulation'
+import type { FactorySimulationState, LineId } from './factorySimulation'
+
+function weighAndTick(state: FactorySimulationState, lineId: LineId, index: number) {
+  const order = getLineOrder(state, lineId)!
+  const requested = requestWeigh(state, lineId, order.orderId, index)
+  expect(requested).not.toBeNull()
+  return tickFactorySimulation(requested!.state)
+}
+
+function solveOrderByBinarySearch(initial: FactorySimulationState, lineId: LineId) {
+  let state = initial
+  const order = getLineOrder(state, lineId)!
+  let lo = 0
+  let hi = state.weights.length
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2)
+    const tick = weighAndTick(state, lineId, mid)
+    state = tick.state
+    expect(tick.completedWeighing?.orderId).toBe(order.orderId)
+    expect(tick.completedWeighing?.lineId).toBe(lineId)
+    if (tick.completedWeighing!.measurement.qualifies) hi = mid
+    else lo = mid + 1
+  }
+  return deliverOrderPart(state, lineId, order.orderId, lo)
+}
+
+describe('multi-line factory simulation with shared weighing scale', () => {
+  it('starts with 1 line and activates line B with a distinct order after installation', () => {
+    const single = createFactorySimulation({ seed: 42, installedLines: 1, running: true })
+    expect(single.installedLines).toBe(1)
+    expect(single.lines.A.installed).toBe(true)
+    expect(single.lines.B.installed).toBe(false)
+    expect(single.lines.A.currentOrderId).toBe('ORD-001')
+    expect(single.lines.B.currentOrderId).toBeNull()
+
+    const dual = installLineB(single)
+    expect(dual.installedLines).toBe(2)
+    expect(dual.lines.B.installed).toBe(true)
+    expect(dual.lines.A.currentOrderId).toBe('ORD-001')
+    expect(dual.lines.B.currentOrderId).toBe('ORD-002')
+    expect(dual.lines.A.currentOrderId).not.toBe(dual.lines.B.currentOrderId)
+    expect(installLineB(dual)).toBe(dual)
+  })
+
+  it('enforces single shared scale, 1-tick completion, strict FIFO order, and zero cross-order contamination', () => {
+    const state = createFactorySimulation({ seed: 42, installedLines: 2, running: true })
+    const orderA = getLineOrder(state, 'A')!
+    const orderB = getLineOrder(state, 'B')!
+
+    const reqA1 = requestWeigh(state, 'A', orderA.orderId, 0)!
+    expect(reqA1).not.toBeNull()
+    // Same line/order cannot submit a second concurrent weighing request.
+    expect(requestWeigh(reqA1.state, 'A', orderA.orderId, 1)).toBeNull()
+    // Wrong orderId for lineId is rejected.
+    expect(requestWeigh(reqA1.state, 'B', orderA.orderId, 0)).toBeNull()
+
+    const reqB1 = requestWeigh(reqA1.state, 'B', orderB.orderId, 3)!
+    expect(reqB1).not.toBeNull()
+    expect(reqB1.state.scale.active).toMatchObject({ lineId: 'A', orderId: orderA.orderId, index: 0 })
+    expect(reqB1.state.scale.queue).toEqual([{ requestId: reqB1.requestId, lineId: 'B', orderId: orderB.orderId, index: 3 }])
+
+    // Tick 1 completes ONLY A's request (1 tick per weigh) and promotes B to active.
+    const t1 = tickFactorySimulation(reqB1.state)
+    expect(ticksPerWeigh).toBe(1)
+    expect(t1.state.tick).toBe(1)
+    expect(t1.completedWeighing).toMatchObject({ requestId: reqA1.requestId, lineId: 'A', orderId: orderA.orderId, index: 0 })
+    expect(t1.state.scale.active).toMatchObject({ requestId: reqB1.requestId, lineId: 'B', orderId: orderB.orderId, index: 3 })
+    expect(t1.state.scale.queue).toHaveLength(0)
+    expect(getLineOrder(t1.state, 'A')!.search.log).toHaveLength(1)
+    expect(getLineOrder(t1.state, 'B')!.search.log).toHaveLength(0)
+
+    // Queue A's 2nd request behind B's active request -> FIFO must complete B before A2.
+    const reqA2 = requestWeigh(t1.state, 'A', orderA.orderId, 1)!
+    const t2 = tickFactorySimulation(reqA2.state)
+    expect(t2.state.tick).toBe(2)
+    expect(t2.completedWeighing).toMatchObject({ requestId: reqB1.requestId, lineId: 'B', orderId: orderB.orderId, index: 3 })
+    expect(getLineOrder(t2.state, 'B')!.search.log).toHaveLength(1)
+    expect(getLineOrder(t2.state, 'A')!.search.log).toHaveLength(1)
+
+    const t3 = tickFactorySimulation(t2.state)
+    expect(t3.state.tick).toBe(3)
+    expect(t3.completedWeighing).toMatchObject({ requestId: reqA2.requestId, lineId: 'A', orderId: orderA.orderId, index: 1 })
+    expect(getLineOrder(t3.state, 'A')!.search.log.map(entry => entry.index)).toEqual([0, 1])
+    expect(getLineOrder(t3.state, 'B')!.search.log.map(entry => entry.index)).toEqual([3])
+  })
+
+  it('advances both lines in parallel on the same tick and ships both without duplicating rewards', () => {
+    let state = createFactorySimulation({ seed: 42, installedLines: 2, running: true })
+    // Solve both orders completely while keeping both ready to start manufacturing on the same tick.
+    const orderA = getLineOrder(state, 'A')!
+    const orderB = getLineOrder(state, 'B')!
+    const answerA = lowerBound(state.weights, orderA.requiredWeight)
+    const answerB = lowerBound(state.weights, orderB.requiredWeight)
+
+    for (const [lineId, answer] of [['A', answerA], ['B', answerB]] as const) {
+      let lo = 0
+      let hi = state.weights.length
+      while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2)
+        const step = weighAndTick(state, lineId, mid)
+        state = step.state
+        if (step.completedWeighing!.measurement.qualifies) hi = mid
+        else lo = mid + 1
+      }
+      expect(lo).toBe(answer)
+    }
+
+    state = deliverOrderPart(state, 'A', orderA.orderId, answerA)
+    state = deliverOrderPart(state, 'B', orderB.orderId, answerB)
+    expect(state.lines.A.status).toBe('RECEIVED')
+    expect(state.lines.B.status).toBe('RECEIVED')
+
+    // Pause prevents progress; resume continues both lines in lockstep.
+    const paused = { ...state, running: false }
+    expect(tickFactorySimulation(paused).state).toBe(paused)
+
+    let allShipments: Array<{ orderId: string; lineId: LineId; shipped: number; revenueDelta: number }> = []
+    for (let step = 0; step < productionTicks; step++) {
+      const tick = tickFactorySimulation(state)
+      state = tick.state
+      allShipments = [...allShipments, ...tick.shipments]
+      expect(state.lines.A.manufacturingProgressTicks).toBe(step + 1)
+      expect(state.lines.B.manufacturingProgressTicks).toBe(step + 1)
+    }
+
+    expect(state.lines.A.status).toBe('COMPLETED')
+    expect(state.lines.B.status).toBe('COMPLETED')
+    expect(state.completed).toBe(2)
+    expect(state.revenue).toBe(200)
+    expect(allShipments).toEqual([
+      { tick: state.tick, shipped: 1, orderId: 'ORD-001', lineId: 'A', revenueDelta: 100 },
+      { tick: state.tick, shipped: 2, orderId: 'ORD-002', lineId: 'B', revenueDelta: 100 },
+    ])
+  })
+
+  it('prevents a failed order from permanently occupying a line via retry or skip', () => {
+    const state = createFactorySimulation({ seed: 42, installedLines: 2, running: true })
+    const orderA = getLineOrder(state, 'A')!
+    const orderB = getLineOrder(state, 'B')!
+
+    const reqA = requestWeigh(state, 'A', orderA.orderId, 0)!
+    const reqB = requestWeigh(reqA.state, 'B', orderB.orderId, 0)!
+    // Failing line A clears A's active scale request and promotes line B immediately.
+    const failed = failLineOrder(reqB.state, 'A')
+    expect(getLineOrder(failed, 'A')!.status).toBe('FAILED')
+    expect(failed.scale.active).toMatchObject({ lineId: 'B', orderId: orderB.orderId })
+
+    // Retrying line A resets its search attempt cleanly.
+    const retried = retryLineOrder(failed, 'A')
+    expect(getLineOrder(retried, 'A')!.status).toBe('SEARCHING')
+    expect(getLineOrder(retried, 'A')!.orderId).toBe(orderA.orderId)
+
+    // Skipping a failed order assigns a brand new order ID so the line is never blocked forever.
+    const failedAgain = failLineOrder(retried, 'A')
+    const skipped = skipFailedOrder(failedAgain, 'A')
+    expect(getLineOrder(skipped, 'A')!.orderId).toBe('ORD-003')
+    expect(getLineOrder(skipped, 'A')!.status).toBe('SEARCHING')
+    expect(getLineOrder(skipped, 'B')!.orderId).toBe(orderB.orderId)
+  })
+
+  it('protects in-flight orders during pending warehouse expansion and swaps stock once all lines complete', () => {
+    let state = createFactorySimulation({ seed: 42, installedLines: 2, running: true })
+    state = solveOrderByBinarySearch(state, 'A')
+    for (let i = 0; i < 10; i++) state = tickFactorySimulation(state, { holdNewOrders: true }).state
+    state = solveOrderByBinarySearch(state, 'B')
+
+    // Finish line A while line B is still mid-production; A must wait for expansion without breaking B.
+    for (let i = 0; i < 10; i++) state = tickFactorySimulation(state, { holdNewOrders: true }).state
+    expect(state.lines.A.status).toBe('COMPLETED')
+    expect(state.lines.B.status).toBe('PROCESSING')
+    expect(allInstalledLinesCompleted(state)).toBe(false)
+
+    // Finish line B.
+    while (state.lines.B.status !== 'COMPLETED') {
+      state = tickFactorySimulation(state, { holdNewOrders: true }).state
+    }
+    expect(allInstalledLinesCompleted(state)).toBe(true)
+    expect(state.completed).toBe(2)
+
+    // Apply 64-part sorted replacement safely to both lines.
+    const newStock = Array.from({ length: 64 }, (_, index) => (index + 1) * 3)
+    const { state: expanded, assignedOrderIds } = advanceCompletedLines(state, newStock)
+    expect(assignedOrderIds).toEqual(['ORD-003', 'ORD-004'])
+    expect(expanded.weights).toHaveLength(64)
+    expect(getLineOrder(expanded, 'A')!.reward).toBe(180)
+    expect(getLineOrder(expanded, 'B')!.reward).toBe(180)
+    const metrics = getFactoryMetrics(expanded)
+    expect(metrics.installedLines).toBe(2)
+    expect(metrics.shipped).toBe(2)
+  })
+})

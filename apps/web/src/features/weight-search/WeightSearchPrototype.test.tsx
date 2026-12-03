@@ -3,6 +3,7 @@ import { act, StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ticksPerWeigh } from '../../factory/warehouse/engine'
 import { retractMs, shipmentMs } from './robotMotion'
 import { WeightSearchPrototype } from './WeightSearchPrototype'
 import { weightSearchTickMs } from './useWeightSearch'
@@ -49,7 +50,7 @@ async function choose(index: number) {
 
 async function measure(index: number) {
   await choose(index)
-  await advance(2 * weightSearchTickMs + retractMs)
+  await advance(ticksPerWeigh * weightSearchTickMs + retractMs)
 }
 
 describe('weight search prototype', () => {
@@ -70,9 +71,7 @@ describe('weight search prototype', () => {
     expect(gantry().dataset.targetIndex).toBe('10')
     expect(gantry().querySelector('[data-index="10"]')?.getAttribute('data-target')).toBe('true')
     expect(gantry().dataset.phase).toBe('travel')
-    expect(read('.weight-stations [role="status"]')).toContain('0/2 Tick')
-    await advance(weightSearchTickMs)
-    expect(read('.weight-stations [role="status"]')).toContain('1/2 Tick')
+    expect(read('.weight-stations [role="status"]')).toContain('0/1 Tick')
     expect(container.textContent).not.toContain('76 kg')
     expect(read('.weight-range')).toBe('index 0〜16（17位置）')
     expect(metricValues()).toEqual(['0 回', '0 pt', '0 Tick'])
@@ -87,7 +86,7 @@ describe('weight search prototype', () => {
     expect(slot(11).getAttribute('aria-label')).toContain('未計量、除外済み')
     expect(gantry().querySelector('[data-index="11"] .weight-shelf-ore')).not.toBeNull()
     expect(gantry().querySelector('[data-index="11"] .weight-shelf-excluded')).not.toBeNull()
-    expect(metricValues()).toEqual(['1 回', '10 pt', '2 Tick'])
+    expect(metricValues()).toEqual(['1 回', '10 pt', '1 Tick'])
     expect(gantry().dataset.phase).toBe('raise')
     expect(primary().disabled).toBe(true)
 
@@ -98,7 +97,7 @@ describe('weight search prototype', () => {
     expect(read('.weight-range')).toBe('index 10（1位置）')
     expect(read('.weight-bound-state')).toBe('境界確定')
     expect(read('.weight-range-change')).toContain('基準 70 kg 未満。index 0〜9 を除外')
-    expect(read('.weight-log li')).toContain('2回目index 969 kg必要重量未満10位置を除外+10 pt · +2 Tick')
+    expect(read('.weight-log li')).toContain('2回目index 969 kg必要重量未満10位置を除外+10 pt · +1 Tick')
     expect(primary().disabled).toBe(false)
     await click(primary())
     expect(read('.weight-stations > div + div')).toContain('鉱石 10 を搬送中')
@@ -110,7 +109,7 @@ describe('weight search prototype', () => {
     expect(gantry().querySelector('[data-index="10"] .weight-shelf-ore')).toBeNull()
     expect(read('.weight-comparison')).toContain('2 回11 回')
     expect(read('.weight-comparison')).toContain('20 pt110 pt')
-    expect(read('.weight-comparison')).toContain('4 Tick22 Tick')
+    expect(read('.weight-comparison')).toContain('2 Tick11 Tick')
     expect(read('.weight-delta strong')).toBe('+90 pt')
     expect(read('.weight-totals')).toContain('100 クレジット')
 
@@ -144,11 +143,11 @@ describe('weight search prototype', () => {
     expect(slot(9).querySelector('.weight-slot-excluded-mark')).not.toBeNull()
     expect(slot(9).querySelector('.weight-slot-active-mark')).not.toBeNull()
     expect(read('.weight-range')).toBe('index 10（1位置）')
-    await advance(2 * weightSearchTickMs + retractMs)
+    await advance(weightSearchTickMs + retractMs)
     expect(read('.weight-range')).toBe('index 10（1位置）')
     expect(read('.weight-range-change')).toContain('候補範囲は変わりません')
     expect(read('.weight-log li')).toContain('0位置を除外')
-    expect(metricValues()).toEqual(['3 回', '30 pt', '6 Tick'])
+    expect(metricValues()).toEqual(['3 回', '30 pt', '3 Tick'])
   })
 
   it.each([0, 60])('produces identical costs and rewards with %i animation frames', async (frameCount) => {
@@ -161,7 +160,7 @@ describe('weight search prototype', () => {
     const start = performance.now()
     for (let index = 0; index < frameCount; index++) frames.shift()?.(start + index * 20)
     await advance(shipmentMs)
-    expect(metricValues()).toEqual(['2 回', '20 pt', '4 Tick'])
+    expect(metricValues()).toEqual(['2 回', '20 pt', '2 Tick'])
     expect(read('.weight-totals')).toContain('100 クレジット')
     expect(read('.weight-delta strong')).toBe('+90 pt')
   })

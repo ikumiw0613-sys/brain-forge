@@ -1,5 +1,6 @@
 import { memo } from 'react'
 import { warehouseExpansions } from '../../factory/runtime/factoryProgress'
+import type { FactoryLineMetric, LineId } from '../../factory/runtime/factorySimulation'
 import { projectedPoints, projectedTranslate } from '../../renderers/conveyorProjection'
 
 type Box = readonly [x: number, y: number, width: number, depth: number, height: number, base?: number]
@@ -90,11 +91,17 @@ const structures = {
 export type FacilityKind = keyof typeof structures
 
 const factoryPipe = projectedPoints([1.76, .65, 47], [1.93, .65, 47], [1.93, .65, 19], [1.93, 1.27, 19], [1.93, 1.27, 5])
+const factoryPipeB = projectedPoints([1.56, .35, 36], [1.88, .35, 36], [1.88, .35, 14], [1.88, .92, 14], [1.88, .92, 5])
 
-const Building = memo(function Building({ kind, warehouseCapacity }: { kind: FacilityKind; warehouseCapacity?: number }) {
+const Building = memo(function Building({ kind, warehouseCapacity, lineBInstalled }: {
+  kind: FacilityKind
+  warehouseCapacity?: number
+  lineBInstalled?: boolean
+}) {
   const { boxes, doors } = structures[kind]
   return (
-    <g className="map-building" aria-hidden="true" data-warehouse-capacity={warehouseCapacity}>
+    <g className="map-building" aria-hidden="true" data-warehouse-capacity={warehouseCapacity}
+      data-line-b-installed={kind === 'factory' ? String(Boolean(lineBInstalled)) : undefined}>
       <Structure box={[0, 0, 2.05, 2.02, 9, -9]} />
       <polygon className="map-platform-edge" points={projectedPoints([.06, .07, 1], [1.99, .07, 1], [1.99, 1.95, 1], [.06, 1.95, 1])} />
       <g className="map-buildings">
@@ -105,7 +112,15 @@ const Building = memo(function Building({ kind, warehouseCapacity }: { kind: Fac
           </g>
         ))}
       </g>
-      {kind === 'factory' && <polyline className="map-factory-pipe" points={factoryPipe} />}
+      {kind === 'factory' && <>
+        <polyline className="map-factory-pipe" points={factoryPipe} />
+        {lineBInstalled ? <g className="map-line-b-extension" data-line="B" data-installed="true">
+          <Structure box={[1.08, .12, .68, .38, 36]} accent />
+          <polyline className="map-factory-pipe map-factory-pipe-b" points={factoryPipeB} />
+        </g> : <g className="map-line-b-pad" data-line="B" data-installed="false">
+          <polygon points={projectedPoints([1.08, .12, 2], [1.76, .12, 2], [1.76, .48, 2], [1.08, .48, 2])} />
+        </g>}
+      </>}
       {doors.map(([x, y]) => <LoadingDoor key={x} x={x} y={y} wide={kind === 'warehouse' || kind === 'shipping'} />)}
       {kind === 'warehouse' && <><PalletStack x={.25} y={1.57} /><PalletStack x={.62} y={1.68} /></>}
       {warehouseCapacity && warehouseCapacity >= warehouseExpansions[0].capacity ? <g className="map-warehouse-extension">
@@ -128,30 +143,70 @@ const Building = memo(function Building({ kind, warehouseCapacity }: { kind: Fac
   )
 })
 
-export function FacilityBuilding({ kind, weighingTick, productionTick, shipped, warehouseCapacity }: {
+export function FacilityBuilding({
+  kind,
+  weighingTick,
+  weighingLineId,
+  scaleQueueLength = 0,
+  productionTick,
+  lines,
+  lineBJustInstalled = false,
+  shipped,
+  warehouseCapacity,
+}: {
   kind: FacilityKind
   weighingTick?: number
+  weighingLineId?: LineId
+  scaleQueueLength?: number
   productionTick?: number
+  lines?: readonly FactoryLineMetric[]
+  lineBJustInstalled?: boolean
   shipped: boolean
   warehouseCapacity?: number
 }) {
+  const lineA = lines?.find(line => line.lineId === 'A')
+  const lineB = lines?.find(line => line.lineId === 'B')
+  const lineBInstalled = Boolean(lineB?.installed)
+  const lineAProducing = lineA ? lineA.status === 'PROCESSING' : productionTick !== undefined
+  const lineAProgress = lineA ? lineA.manufacturingProgressTicks : (productionTick ?? 0)
+  const lineBProducing = Boolean(lineB?.installed && lineB.status === 'PROCESSING')
+  const lineBProgress = lineB?.manufacturingProgressTicks ?? 0
+
   return (
     <>
-      <Building kind={kind} warehouseCapacity={warehouseCapacity} />
+      <Building kind={kind} warehouseCapacity={warehouseCapacity} lineBInstalled={lineBInstalled} />
       <g className="map-building-signals" aria-hidden="true">
-        {weighingTick !== undefined && <g data-activity="weighing" transform={projectedTranslate([1.7, .42, 63])}>
+        {weighingTick !== undefined && <g data-activity="weighing" data-weighing-line={weighingLineId} transform={projectedTranslate([1.7, .42, 63])}>
           <path className="map-scale-frame" d="M-36 6V-14h23V6m-25 0h27" />
           <path className="map-scale-head map-tick-motion" d="M-31-8h13m-6.5 0v-6"
             transform={`translate(0 ${weighingTick * 5})`} />
           <circle className="map-activity-lamp" r="8" />
           <circle className="map-activity-core" r="3.5" />
+          {weighingLineId && <text className="map-scale-line-tag" x="-24.5" y="-17" textAnchor="middle">{weighingLineId}</text>}
         </g>}
-        {productionTick !== undefined && <g data-activity="producing">
-          <polyline className="map-pipe-flow map-tick-motion" points={factoryPipe} strokeDashoffset={-productionTick * 5} />
+        {kind === 'warehouse' && scaleQueueLength > 0 && <g className="map-scale-queue-indicator" data-scale-queue={scaleQueueLength}
+          transform={projectedTranslate([1.45, 1.15, 65])}>
+          <rect x="-18" y="-12" width="36" height="18" rx="4" />
+          <text x="0" y="1" textAnchor="middle">Q:{scaleQueueLength}</text>
+        </g>}
+        {kind === 'factory' && lineAProducing && <g data-activity="producing" data-line-activity="A">
+          <polyline className="map-pipe-flow map-tick-motion" points={factoryPipe} strokeDashoffset={-lineAProgress * 5} />
           <g transform={projectedTranslate([1.55, .68, 50])}>
             <circle className="map-activity-lamp" r="8" />
             <circle className="map-activity-core" r="3.5" />
           </g>
+        </g>}
+        {kind === 'factory' && lineBProducing && <g data-activity="producing" data-line-activity="B">
+          <polyline className="map-pipe-flow map-pipe-flow-b map-tick-motion" points={factoryPipeB} strokeDashoffset={-lineBProgress * 5} />
+          <g transform={projectedTranslate([1.42, .32, 38])}>
+            <circle className="map-activity-lamp map-activity-lamp-b" r="7" />
+            <circle className="map-activity-core" r="3" />
+          </g>
+        </g>}
+        {kind === 'factory' && lineBJustInstalled && <g className="map-line-b-installed-mark" data-installed-effect="true"
+          transform={projectedTranslate([1.42, .25, 48])}>
+          <rect x="-28" y="-12" width="56" height="18" rx="4" />
+          <text x="0" y="1" textAnchor="middle">+LINE B</text>
         </g>}
         {shipped && <g className="map-outbound-mark" data-activity="shipping" transform={projectedTranslate([1.79, 1.75, 19])}>
           <circle r="10" />

@@ -42,6 +42,8 @@ export function FactoryWarehouse({ runtime }: { runtime: FactoryRuntime }) {
                 <div><dt>今回の計量回数</dt><dd>{view?.cost.count ?? 0} 回</dd></div>
                 <div><dt>今回の部品待ち</dt><dd>{line.line.waiting} Tick</dd></div>
                 <div><dt>累計電力消費</dt><dd>{view?.totalPower ?? 0} pt</dd></div>
+                <div><dt>計量待ちキュー</dt><dd>{line.metrics.scaleQueueLength} 件</dd></div>
+                <div><dt>計量機使用率</dt><dd>{line.metrics.scaleUtilization.toFixed(1)} %</dd></div>
               </dl>
             </section>
             <aside className="manufacturing-panel manufacturing-controls">

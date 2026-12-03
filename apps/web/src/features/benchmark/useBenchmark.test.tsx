@@ -109,7 +109,7 @@ it('records case failures, uses fresh prepared workers, and releases active and 
 
 it('progresses to the next order using a prepared worker and preserves costs across a stop and rerun', async () => {
   await withBenchmark(async ({ runs, workers, benchmark }) => {
-    const job: BenchmarkJob = { variant: 'A', code: 'search', conditions: { ...benchmarkConditions, ticks: 26 } }
+    const job: BenchmarkJob = { variant: 'A', code: 'search', conditions: { ...benchmarkConditions, ticks: 23 } }
     const { weights, order } = createBenchmark().search
     const index = lowerBound(weights, order.requiredWeight)
     const submitFirstOrder = async (worker: TestWorker) => {
@@ -126,7 +126,7 @@ it('progresses to the next order using a prepared worker and preserves costs acr
     expect(runs[1].command.target).not.toBe(order.requiredWeight)
     await act(async () => benchmark().stop())
     expect(benchmark().results[0]).toMatchObject({
-      status: 'stopped', result: { ticks: 24, completed: 1, measurements: 2, power: 20 },
+      status: 'stopped', result: { ticks: 22, completed: 1, measurements: 2, power: 20 },
     })
     expect(workers.every(worker => worker.terminate.mock.calls.length === 1)).toBe(true)
     await act(async () => benchmark().start([job]))
@@ -135,7 +135,7 @@ it('progresses to the next order using a prepared worker and preserves costs acr
     await runs[3].emit({ type: 'ready' })
     await runs[3].emit({ type: 'weigh', index: 0, requestId: 1 })
     expect(benchmark().results[0]).toMatchObject({
-      status: 'completed', result: { ticks: 26, completed: 1, measurements: 3, power: 30 },
+      status: 'completed', result: { ticks: 23, completed: 1, measurements: 3, power: 30 },
     })
     expect(workers.every(worker => worker.terminate.mock.calls.length === 1)).toBe(true)
   })

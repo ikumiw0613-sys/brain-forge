@@ -11,7 +11,7 @@ export function generateWeights(size: number, random: () => number): number[] {
 }
 export const defaultWeights = [12, 19, 27, 31, 36, 43, 51, 58, 64, 69, 76, 84, 91, 103, 116, 128] as const
 export const powerPerWeigh = 10
-export const ticksPerWeigh = 2
+export const ticksPerWeigh = 1
 export const shippingReward = 100
 
 type Order = Readonly<{
