@@ -121,5 +121,6 @@ else:
 ## 4. 再現性・2 コード比較・工場適用条件
 
 - **再現性メタデータ**: すべての評価結果に `suiteVersion`、`scoringConfig`（`maxCaseScore` / `ticksPerWeigh` / `powerPerWeigh` / `maxWeighLimit`）、`caseId`、`size`、`distribution`、`seed`（非公開ケースは `null`）、`codeHash`（64-bit FNV-1a `rev-xxxxxxxxxxxx`）を紐づける。
+- **「非公開ケース」の信頼境界**: `WH-SCORE-v2` の非公開ケース（`WH-11` / `WH-15` / `WH-18`）の配列と期待値はブラウザー側の TypeScript で生成・評価され（Pyodide Worker には `n` と `target` を渡し、`weigh(index)` 応答で重量を返す）、結果画面上の詳細を伏せることでハードコード対策・汎用性確認を目的とする。ST-001 のようなサーバー権威秘匿（FastAPI / PostgreSQL `private` スキーマ）とは信頼境界が異なる。
 - **2 コード比較の公平性**: 工場稼働試験の 2 コード比較では、同一の `(warehouseSize, distribution, seed, ticks)` と独立した Worker 状態を使用し、`supplySample(seed, weights.length + orderNumber)` により注文列が計量回数に依存せず一致する（`generateBenchmarkOrderSequence` で事前検証可能）。また、プレイヤー画面の比較用コード B 初期値には最適化済み基準コードを含めない。
 - **工場適用ゲート**: すべての必須ケースが `AC` であり、評価済み `codeHash` が適用対象コードと一致する場合にのみ実工場へ適用可能（初期検証済み線形探索への復帰も許可）。コード編集でハッシュが変わると即座に再評価必須となり、実工場実行時も `deliverOrderPart` と Worker 制限により二重に安全性を検証する。

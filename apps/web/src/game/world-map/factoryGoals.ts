@@ -15,27 +15,33 @@ export type FactoryGoalProgress = {
 
 const emptyProgress: FactoryGoalProgress = { first: null, reviewed: false, revised: null }
 
-export function useFactoryGoals({ started, orderId, measurements, linearMeasurements, program }: {
+export function useFactoryGoals({ started, orderId, measurements, linearMeasurements, program, deliveries }: {
   started: boolean
   orderId?: string
   measurements: number
   linearMeasurements: number
   program: string
+  deliveries?: readonly SearchReceipt[]
 }) {
   const [progress, setProgress] = useState(emptyProgress)
 
   useEffect(() => {
     if (!started) {
       setProgress(emptyProgress)
-    } else if (orderId) {
-      setProgress(current => {
-        const receipt = { orderId, measurements, linearMeasurements, program }
-        if (!current.first) return { ...current, first: receipt }
-        if (current.first.orderId === orderId || current.first.program === program) return current
-        return current.revised?.orderId === orderId ? current : { ...current, revised: receipt }
-      })
+      return
     }
-  }, [started, orderId, measurements, linearMeasurements, program])
+    const batch: readonly SearchReceipt[] = deliveries && deliveries.length > 0
+      ? deliveries
+      : orderId
+        ? [{ orderId, measurements, linearMeasurements, program }]
+        : []
+    if (batch.length === 0) return
+    setProgress(current => batch.reduce((acc, receipt) => {
+      if (!acc.first) return { ...acc, first: receipt }
+      if (acc.first.orderId === receipt.orderId || acc.first.program === receipt.program) return acc
+      return acc.revised ? acc : { ...acc, revised: receipt }
+    }, current))
+  }, [started, orderId, measurements, linearMeasurements, program, deliveries])
 
   function review() {
     setProgress(current => current.first && !current.reviewed ? { ...current, reviewed: true } : current)

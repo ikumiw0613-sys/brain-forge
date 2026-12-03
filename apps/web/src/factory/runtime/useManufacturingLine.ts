@@ -47,6 +47,14 @@ export type ProductShipment = Readonly<{
   lineId?: LineId
 }>
 
+export type DeliveredOrderReceipt = Readonly<{
+  orderId: string
+  lineId: LineId
+  measurements: number
+  linearMeasurements: number
+  program: string
+}>
+
 const stoppedLine = createManufacturingState()
 
 function createIdleMetrics(installedLines: LineCount): FactoryMetrics {
@@ -113,11 +121,12 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
   const [preparation, setPreparation] = useState<WarehousePreparation>({ status: 'idle' })
   const preparationRun = useRef<AbortController | null>(null)
   const replies = useRef<Map<number, PendingReply>>(new Map())
-  const startedOrders = useRef<Record<LineId, string | null>>({ A: null, B: null })
+  const startedOrders = useRef<Record<LineId, Readonly<{ orderId: string; code: string }> | null>>({ A: null, B: null })
   const [program, setProgram] = useState({ active: initialCode, queued: null as string | null })
   const programRef = useRef(program)
   const [lastGoodCode, setLastGoodCode] = useState(initialCode)
   const lastGoodCodeRef = useRef(initialCode)
+  const [deliveredBatch, setDeliveredBatch] = useState<readonly DeliveredOrderReceipt[]>([])
 
   const line = model ? toLegacyManufacturingState(model) : stoppedLine
   const metrics = model ? getFactoryMetrics(model) : createIdleMetrics(growth.lines)
@@ -251,6 +260,7 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
 
     let changed = false
     let shouldPause = false
+    const batchDeliveries: DeliveredOrderReceipt[] = []
 
     for (const lineId of lineIds) {
       const targetLine = state.lines[lineId]
@@ -258,13 +268,15 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
       const order = getLineOrder(state, lineId)
       if (!order || order.status !== 'SEARCHING') continue
       const runner = pythonByLine[lineId]
+      const startedRun = startedOrders.current[lineId]
 
-      if (startedOrders.current[lineId] !== order.orderId) {
+      if (!startedRun || startedRun.orderId !== order.orderId) {
         if (runner.busy) continue
-        startedOrders.current[lineId] = order.orderId
         const code = applyQueuedCode()
+        startedOrders.current[lineId] = { orderId: order.orderId, code }
         runner.start(code)
       } else if (runner.report.status === 'finished' || runner.report.status === 'failed') {
+        const executedCode = startedRun.code
         const delivered = runner.report.status === 'finished'
           ? deliverOrderPart(state, lineId, order.orderId, runner.report.index)
           : state
@@ -275,12 +287,26 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
         } else {
           state = delivered
           changed = true
-          if (lastGoodCodeRef.current !== programRef.current.active) {
-            lastGoodCodeRef.current = programRef.current.active
-            setLastGoodCode(programRef.current.active)
+          const lineDelivery = delivered.lines[lineId].lastDelivery
+          if (lineDelivery && lineDelivery.orderId === order.orderId) {
+            batchDeliveries.push({
+              orderId: lineDelivery.orderId,
+              lineId,
+              measurements: lineDelivery.cost.count,
+              linearMeasurements: lineDelivery.index + 1,
+              program: executedCode,
+            })
+          }
+          if (lastGoodCodeRef.current !== executedCode) {
+            lastGoodCodeRef.current = executedCode
+            setLastGoodCode(executedCode)
           }
         }
       }
+    }
+
+    if (batchDeliveries.length > 0) {
+      setDeliveredBatch(batchDeliveries)
     }
 
     if (shouldPause) {
@@ -403,6 +429,7 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
     applyQueuedCode()
     replies.current.clear()
     startedOrders.current = { A: null, B: null }
+    setDeliveredBatch([])
     runId.current = 0
     setLastShipment(null)
     setUnlockedOrderId(null)
@@ -464,6 +491,7 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
     program,
     lastGoodCode,
     lastDelivery: model?.lastDelivery ?? null,
+    deliveredBatch,
     lastShipment,
     lineBInstalledAt,
     releaseFailedLine,

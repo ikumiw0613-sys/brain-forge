@@ -98,3 +98,13 @@ Round 1（`TOPIC-001`）のうち、**ステップ4の操作案内を直し、�
    - ただし `DECISION.md` で「`TOPIC-001` では既存シミュレーション・工場ランタイムを変更しない」と確定しているため、スコープ逸脱を防ぎつつ **`TOPIC-002`（2 ライン並列稼働時の注文実行コード帰属・`lastGoodCode` 整合性修正＋非公開ケース信頼境界の明記）** として次サイクルの最優先候補へ登録する。
 3. **運用プロセス改善**：
    - 人間の承認を経て先行変更をコミットした後、1 トピック＝ 1 明確な差分で `scripts/codex-review.mjs --mode implementation` を実行する運用を徹底する。
+
+---
+
+## Implementation Review — `TOPIC-002`（2026-12-03 / Codex CLI `0.173.0`）
+
+- **対象**: 2 ライン並列稼働時の注文実行コード帰属・`lastGoodCode` 整合性修正および `docs/benchmark-specification.md` の信頼境界明記
+- **Codex 指摘と即時対応**:
+  - **Medium（採用・修正済み）**: 一時停止解除時など同一 `syncOrders` 更新で A（新版）・B（旧版）が両方完了すると最新 1 件しか目標判定に渡らずステップ 5 が取りこぼされる → `deliveredBatch: readonly DeliveredOrderReceipt[]` としてバッチ受理し、`useFactoryGoals` が全受理分を順に処理するよう修正。同一バッチ完了の回帰テストも `twoLineFactory.test.tsx` へ追加し通過。
+  - **Low（採用・修正済み）**: 非公開ケースの生成・評価主体がブラウザー側 TypeScript であることを `docs/benchmark-specification.md` に正確に記述。
+  - **Low（採用・修正済み）**: `startedRun` をローカル変数へ束縛し、非 null アサーションと `program.active` フォールバックを除去。

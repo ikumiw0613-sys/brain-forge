@@ -28,3 +28,10 @@
   - `TOPIC-001` 範囲内の `aria-controls="workspace-python"` を即時反映して再検証を完了し、2 ライン競合バグおよび非公開ケース信頼境界の明記を次期トピック候補 **`TOPIC-002`** として `ai-team/TASKS.md` へ登録した。
 - **Git 自律運用規約の永続化**:
   - `AGENTS.md` §11、`ai-team/MISSION.md`、`ai-team/PRINCIPLES.md`、`docs/testing-and-harness.md` へ feature ブランチ運用・Conventional Commits・Codex レビュー後の自律コミット/プッシュ規約・安全境界（`main` 直接プッシュ/force push/承認なしマージ禁止）・8 項目最終報告フォーマットを反映。
+
+## 2026-12-03 — `TOPIC-002`（2 ライン並列稼働時のコード帰属・`lastGoodCode` 整合性修正）完了
+
+- `useManufacturingLine.ts` で各ラインの開始注文ごとに実行コードスナップショット（`startedOrders`）を保持し、部品引き渡し時に `deliveredBatch` としてバッチ出力・`lastGoodCode` を実際の実行コードで更新するよう修正。
+- `factoryGoals.ts` / `FactoryApp.tsx` で `deliveredBatch` を順処理し、一時停止解除で 2 ライン同時完了しても新版コードの達成を取りこぼさない構成へ改善。
+- `docs/benchmark-specification.md` にクライアント側 TypeScript 生成による非公開ケースの信頼境界を明記。
+- Codex 実装レビュー指摘（同時完了バッチ取りこぼし・型絞り込み・設計書記述）を全件反映し、回帰テスト 2 件を `twoLineFactory.test.tsx` に追加して通過。

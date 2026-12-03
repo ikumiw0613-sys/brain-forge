@@ -30,12 +30,15 @@ export function FactoryApp() {
   const runtime = useFactoryRuntime(sortingDraft)
   const workspace = useWindowLayout()
   const [screen, setScreen] = useState(currentScreen)
-  const { line, search, lastDelivery, started, metrics, simulation, lineBInstalledAt } = runtime.line
-  const currentDelivery = lastDelivery && lastDelivery.orderId === search?.order.id ? lastDelivery : null
+  const { line, search, lastDelivery, deliveredBatch, started, metrics, simulation, lineBInstalledAt } = runtime.line
   const goals = useFactoryGoals({
-    started, orderId: currentDelivery?.orderId, measurements: search?.log.length ?? 0,
+    started,
+    orderId: deliveredBatch.at(-1)?.orderId,
+    measurements: deliveredBatch.at(-1)?.measurements ?? 0,
     // A verified delivery identifies the first qualifying shelf in the sorted warehouse.
-    linearMeasurements: (currentDelivery?.index ?? -1) + 1, program: runtime.line.program.active,
+    linearMeasurements: deliveredBatch.at(-1)?.linearMeasurements ?? 0,
+    program: deliveredBatch.at(-1)?.program ?? runtime.line.program.active,
+    deliveries: deliveredBatch,
   })
   const inProduction = metrics.lines.filter(item => item.installed && (item.status === 'RECEIVED' || item.status === 'PROCESSING')).length
   const partsDispatched = line.completed + inProduction
