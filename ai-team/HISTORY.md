@@ -35,3 +35,15 @@
 - `factoryGoals.ts` / `FactoryApp.tsx` で `deliveredBatch` を順処理し、一時停止解除で 2 ライン同時完了しても新版コードの達成を取りこぼさない構成へ改善。
 - `docs/benchmark-specification.md` にクライアント側 TypeScript 生成による非公開ケースの信頼境界を明記。
 - Codex 実装レビュー指摘（同時完了バッチ取りこぼし・型絞り込み・設計書記述）を全件反映し、回帰テスト 2 件を `twoLineFactory.test.tsx` に追加して通過。
+
+## 2026-12-03 — `TOPIC-003`（Brain Forge v0.1 生産契約ループ & 工場内 UI 簡略化）完了
+
+- **設計議論（Round 1〜2）**:
+  - Codex が実 `factorySimulation.ts` を 5 seed で検証して数値反例（C2 seed 123・256 部品既存セーブの C3・C4 余裕）を提示 → 5 seed 再計測により **C1（3個/120T）・C2（7個/160T）・C3（8個/180T）・C4（10個/240T）** へ確定。
+  - クリーン `tick = 0` 開始（`runId` 切替・仕掛品ゼロ）・挑戦中の設備変更凍結・`contractBonus` と `revenue` の分離・契約窓実測診断・簡略ドロワー仕様を `DECISION.md` に確定。
+- **実装・実機検証**:
+  - `productionContracts.ts` / `ContractMissionPanel.tsx` / `factoryProgress.ts` / `useFactoryProgress.ts` / `useManufacturingLine.ts` / `WarehouseBenchmarkPanel.tsx`（`compact` 簡略化）を実装。
+  - Headless Chrome + 実 Pyodide で `/map/` の C1 開始 → 85/120 Tick 達成 → +300 Cr 報奨永続化 → 簡略 `warehouse.py` ドロワー表示（コンソールエラー 0 件）を確認。
+- **Codex 実装レビューと最終修正**:
+  - High（保存失敗時の達成記録が閉じる・通常リセットで消える）→ 独立 `pendingSaveContract` 状態へ分離し、閉じる/リセット後も再保存可能化。
+  - Medium（仕分けエラー後のキャッシュ不整合・C3 テストの実コード伝播・資金十分時の凍結検証）および Low（契約記録復元条件厳格化・開始時キーボードフォーカス移動）を全件修正して再検証を通過。

@@ -108,3 +108,45 @@ Round 1（`TOPIC-001`）のうち、**ステップ4の操作案内を直し、�
   - **Medium（採用・修正済み）**: 一時停止解除時など同一 `syncOrders` 更新で A（新版）・B（旧版）が両方完了すると最新 1 件しか目標判定に渡らずステップ 5 が取りこぼされる → `deliveredBatch: readonly DeliveredOrderReceipt[]` としてバッチ受理し、`useFactoryGoals` が全受理分を順に処理するよう修正。同一バッチ完了の回帰テストも `twoLineFactory.test.tsx` へ追加し通過。
   - **Low（採用・修正済み）**: 非公開ケースの生成・評価主体がブラウザー側 TypeScript であることを `docs/benchmark-specification.md` に正確に記述。
   - **Low（採用・修正済み）**: `startedRun` をローカル変数へ束縛し、非 null アサーションと `program.active` フォールバックを除去。
+
+---
+
+## Design Review — `TOPIC-003` Round 1（2026-12-03 / Codex CLI `0.173.0`）
+
+- **対象**: Brain Forge v0.1 — 生産契約（C1〜C4）と工場内 UI 簡略化
+- **判定**: **要修正**（生産契約＋計量機詰まりの実測診断の方向性は設計原則に適合。数値根拠・契約開始状態・既存上位設備セーブの経路・永続化を確定要）
+- **主な実測反例と指摘（Codex が実 `factorySimulation.ts` を 5 seed で再計測）**:
+  1. **数値反例**:
+     - C2（16部品/2ライン・`7 / 140 Tick`）で線形探索が `6〜9`（seed 123 で未達）。
+     - C3（`9 / 160 Tick`）を 256 部品拡張済みの既存セーブで挑むと二分探索でも `8` で全 5 seed 未達。
+     - C4（256部品/2ライン・`10 / 180 Tick`）は二分探索が 174 Tick 目で完了し余裕が 6 Tick しかなく、実 Pyodide Worker の非同期揺らぎに対して過密。
+  2. **フライング出荷と注文コード帰属**: 案 A/B とも仕掛品（`RECEIVED`/`PROCESSING`/計量途中）を持ち込める。契約用の稼働をクリーンに新規開始（同条件再現・仕掛品ゼロ・契約窓の厳密メトリクス）する設計が最も簡潔で公平。
+  3. **永続化と売上分離**: `revenue` は出荷売上のまま保ち、契約報奨金（`contractBonus`）と達成履歴（`completedContracts`）を同一更新で原子的に確定・`useFactoryProgress.ts` で復元検証する。通常リセット（挑戦中断・履歴保持）と工場進行初期化（全消去）を分離。
+  4. **学習原則**: C4 から「平方根級は未達」の固定制約を外し、初期線形探索の明確な壁と複数有効解法での突破可能性を検証する。
+  5. **UI 簡略化**: ドロワーでは「動作テスト」「工場に適用」・下書き状態（予約中/稼働中/再評価理由）を常時表示し、失敗例は既存構造化フィールドの範囲で表示（非公開ケースの `target`/期待値を露出しない）、計量削減率は全合格時のみ表示。
+
+---
+
+## Design Review — `TOPIC-003` Round 2（2026-12-03 / Codex CLI `0.173.0`）
+
+- **判定**: **要修正（以下の実装前仕様 6 点を確定すれば採用可能）**
+- **Codex からの重要指摘と全件採用による解決**:
+  1. **ラン切替と会計・Worker・初回ガイドの原子リセット**: 新規契約開始時は Worker 停止・保留応答破棄・`startedOrders` / `deliveredBatch` 初期化と同時に `account.update` で `run + 1` / `creditedInRun = 0` を更新し、新ラン 1 件目から漏れなく売上計上する。
+  2. **契約中の設備変更凍結と仕分け統合**: 挑戦中（`active`）はライン B / 倉庫拡張購入を無効化し、未適用拡張（`pending`）や未仕分け状態で開始した場合は仕分け検証・保存が成功してから `tick = 0` へ遷移する。
+  3. **保存失敗時の回復と復元整合性**: 達成時の `account.update(..., true)` 失敗時は `pendingSave` 状態で達成記録を保持し再保存可能とし、保存成功後にのみ次契約を解放する。`restore()` で `contractBonus === sum(completedContracts.bonus)` も検証する。
+  4. **診断指標の正確性と複数版コード表記**: `deliveredOrders === 0` のときは `avgMeasurements = null`（平均扱いしない）、計量機ボトルネック診断は `scaleUtilization >= 75` を必須条件とし、契約中に複数コードが動いた場合は `'mixed'`（「複数版で稼働」）として記録する。
+  5. **簡略ドロワーの現下書き一致と非公開ケース保護**: 削減率は現在下書きの評価結果一致（`isEvaluatedCurrent`）かつ全合格時のみ表示。非公開ケースの失敗理由は `verdict` 由来の一般化メッセージのみ表示（`detail` 非露出）。評価停止・エラー復帰操作を常時到達可能にする。
+  6. **C4 の複数解法余裕**: 締切を **240 Tick**（目標 10 個）とすることで、線形探索は全 5 seed で 0〜2 個と完全未達のまま、二分探索（174 Tick 達成・余裕 66 Tick）に加えて指数（ギャロッピング）探索でも突破可能な解法自由度を確保する。
+
+---
+
+## Implementation Review — `TOPIC-003`（2026-12-03 / Codex CLI `0.173.0`）
+
+- **判定**: **要修正**（High 1 件・Medium 3 件・Low 2 件）
+- **Antigravity の精査と全件対応**:
+  1. **High（採用・修正済み）**: 保存失敗時の達成記録を `contractState` から独立した `pendingSaveContract` 状態として保持し、「閉じる」や通常リセット後も `ContractMissionPanel` で再保存可能にした（工場進行初期化のみで消去）。`contractFlow.test.tsx` で閉じる＋通常リセット後の再保存を検証。
+  2. **Medium（採用・修正済み）**: `resetLine()` で `lastVerifiedSorting` キャッシュを破棄し、`startContract` のキャッシュ再利用条件を `current !== null && preparation.status !== 'error'` に厳格化（再利用時は `preparation` を `ready` へ整合）。
+  3. **Medium（採用・修正済み）**: `contractFlow.test.tsx` の C3 結合テストを実 `referenceBinaryCode` の適用＋両ライン Worker 受信検証へ強化し、256 部品購入資金（3,900 Cr）およびライン B 購入資金（600 Cr）を満たした状態での挑戦中凍結・終了後解除を検証。
+  4. **Medium（根拠付き不採用・`DECISION.md` 更新）**: `FactoryObjectives` の 5/5 自動折りたたみは、5/5 到達直後の計量削減フィードバック（`.factory-goal-hint`）を隠してしまい既存テスト 2 件の検証条件変更も伴うため、既存の手動折りたたみ維持を採用（`AGENTS.md` §5 準拠）。
+  5. **Low（採用・修正済み）**: `useFactoryProgress.ts` / `factoryProgress.ts` の契約記録検証で `installedLines` 必須、`completedTick <= deadlineTicks`、`shipped >= targetShipments`、`capacity >= requiredCapacity` を厳格化し、`factoryProgress.test.ts` に異常系テストを追加。
+  6. **Low（採用・修正済み）**: `ContractMissionPanel` の契約開始・再挑戦時に `#contract-mission-title` へフォーカス移動し、`contractFlow.test.tsx` で検証。

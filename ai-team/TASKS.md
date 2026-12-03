@@ -1,24 +1,15 @@
 # 実装・検証タスク（TASKS）
 
-- **対象トピック**: `TOPIC-001`（`DECISION.md` 確定済み・完了）
+- **対象トピック**: `TOPIC-003`（Brain Forge v0.1 — 生産契約 C1〜C4 と工場内 UI 簡略化・完了）
 
 ---
 
-## `TOPIC-001` 完了チェックリスト
-
-- [x] `apps/web/src/game/world-map/factoryGoals.ts`: `GoalContext` に `readyToApply?: boolean` を追加し、ステップ 4 ヒント文言を改訂する
-- [x] `apps/web/src/game/world-map/FactoryObjectives.tsx`: `onOpenWarehouseEditor?: () => void` と `readyToApply?: boolean` を受け取り、ステップ 4 でドロワー直接起動ボタン（`aria-controls="workspace-python"` 付き、未指定時は倉庫リンクへフォールバック）を描画する
-- [x] `apps/web/src/game/world-map/WorldMap.tsx`: `editor && workspace` 条件で `onOpenWarehouseEditor={openPythonEditor}` と `readyToApply` を `FactoryObjectives` へ接続する
-- [x] `apps/web/src/game/world-map/WorldMap.test.tsx`: ステップ 4 目標ボタン起動（URL 不変・`aria-controls`・`.workspace-surface` と `#workspace-python` の可視性・閉じて再起動・狭幅タブ切替・フォールバック倉庫リンク）の単体テストを追加する
-- [x] `apps/web/src/features/benchmark/scoringAndFactoryApply.test.tsx`: ステップ 4 を実際に経由し、未評価→合格→採点中無効化→再編集→再読込→適用予約→次注文の部品出荷で 5/5 達成する結合テストを追加する
-- [x] `docs/product-design.md` / `docs/testing-and-harness.md`: 工場拠点マップのステップ 4 直接起動導線とテスト件数（32 ファイル・275 テスト）を反映する
-- [x] 品質検証：`pnpm.cmd lint`（警告 0）/ `pnpm.cmd typecheck` / `pnpm.cmd contracts:verify` / Vitest（32 ファイル・275 テスト全通過）/ pytest（157 passed, 8 skipped）/ `pnpm.cmd build` を全通過させる
-- [x] 実ブラウザー検証：Headless Chrome + 実 Pyodide で `/map/` の 3D 工場稼働 → 初回出荷 → ステップ 3 → ステップ 4 起動・開閉・再起動（URL 不変・コンソールエラー 0 件）を確認する
-- [x] Codex 実装レビュー：`node scripts/codex-review.mjs --mode implementation` を実行し `ai-team/REVIEW.md` へ記録・範囲内の `aria-controls` 修正を反映する
-- [x] `ai-team/HISTORY.md` を更新しプレイテスト準備を完了する
-
----
-
-## 次回トピック候補（Codex 実装レビューで検出）
-
-- **候補 `TOPIC-002`（優先度：Medium）**: 2 ライン並列稼働時の注文実行コード帰属と `lastGoodCode` 整合性修正（`useManufacturingLine.ts` / `FactoryApp.tsx`）、および `docs/benchmark-specification.md` のクライアント側「非公開ケース」信頼境界の明記。
+- [x] `apps/web/src/factory/contracts/productionContracts.ts`: 契約定義（C1〜C4）、受注可否判定、締切・同時出荷判定、実測診断、v0.1 サマリー集計の純粋ドメインモジュールを作成
+- [x] `apps/web/src/factory/runtime/factoryProgress.ts` / `useFactoryProgress.ts`: `contractBonus`・`completedContracts` の後方互換永続化、`completeContract` の原子的更新、復元検証（合計一致・重複排除・達成条件/必須項目・旧 v1 互換）を実装
+- [x] `apps/web/src/factory/runtime/useManufacturingLine.ts` / `useFactoryRuntime.ts`: `startContract`（Worker 停止・`runId` 切替・仕分け/拡張統合・`tick = 0` 開始・エラー時キャッシュ無効化）、挑戦中の設備購入凍結、締切判定、独立 `pendingSaveContract` による保存失敗回復、通常リセット/進行初期化との整合を実装
+- [x] `apps/web/src/game/world-map/ContractMissionPanel.tsx` / `WorldMap.tsx` / `worldMap.css`: 契約ミッション HUD、開始/再挑戦時フォーカス制御、失敗時の実測診断＋ワンクリック `warehouse.py` 起動・再挑戦、独立再保存バナー、v0.1 クリアサマリーを実装
+- [x] `apps/web/src/features/benchmark/WarehouseBenchmarkPanel.tsx` / `scoringPanel.css`: `compact={true}` ドロワー表示を簡略化（現下書き一致の全合格削減率、非公開ケース `detail` 非露出、詳細スコア/比較の `<details>` 格納）
+- [x] テスト追加：`productionContracts.test.ts`（5 seed バランス + 境界 + 診断）、`factoryProgress.test.ts`（原子的保存・厳格復元・重複防止）、`contractFlow.test.tsx`（ラン切替・独立再保存回復・資金十分時の設備凍結・実 `referenceBinaryCode` 伝播・簡略 UI の結合テスト）
+- [x] 設計書更新：`docs/product-design.md` / `docs/testing-and-harness.md`
+- [x] 全検証：`lint` / `typecheck` / `contracts:verify` / `vitest` / `pytest` / `build` / Headless Chrome + 実 Pyodide プレイテスト
+- [x] Codex 実装レビュー（`scripts/codex-review.mjs --mode implementation`）→ 指摘対応 → 再検証 → Conventional Commits で `feat/brain-forge-v0.1` へコミット・プッシュ
