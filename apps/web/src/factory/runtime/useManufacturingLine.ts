@@ -11,11 +11,20 @@ import {
   applyExpansion,
   buyExpansion,
   buyLineExpansion,
+  completeContract,
   creditShipments,
   emptyFactoryProgress,
   getFactoryProgress,
 } from './factoryProgress'
 import type { LineCount } from './factoryProgress'
+import {
+  evaluateContractTick,
+  getContractAvailability,
+  getContractById,
+  measureContractWindow,
+} from '../contracts/productionContracts'
+import type { ActiveContractState, CompletedContractRecord, ProductionContractId } from '../contracts/productionContracts'
+import { hashCodeRevision } from '../../features/benchmark/scoringSuite'
 import {
   advanceCompletedLines,
   allInstalledLinesCompleted,
@@ -127,6 +136,21 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
   const [lastGoodCode, setLastGoodCode] = useState(initialCode)
   const lastGoodCodeRef = useRef(initialCode)
   const [deliveredBatch, setDeliveredBatch] = useState<readonly DeliveredOrderReceipt[]>([])
+  const [contractState, setContractState] = useState<ActiveContractState>({ status: 'idle' })
+  const contractRef = useRef<ActiveContractState>(contractState)
+  const [pendingSaveContract, setPendingSaveContract] = useState<CompletedContractRecord | null>(null)
+  const pendingSaveContractRef = useRef<CompletedContractRecord | null>(null)
+  const lastVerifiedSorting = useRef<Readonly<{ code: string; capacity: number; weights: readonly number[] }> | null>(null)
+
+  function updateContract(next: ActiveContractState) {
+    contractRef.current = next
+    setContractState(next)
+  }
+
+  function updatePendingSaveContract(next: CompletedContractRecord | null) {
+    pendingSaveContractRef.current = next
+    setPendingSaveContract(next)
+  }
 
   const line = model ? toLegacyManufacturingState(model) : stoppedLine
   const metrics = model ? getFactoryMetrics(model) : createIdleMetrics(growth.lines)
@@ -232,6 +256,37 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
     }
     if (result.assignedOrderIds.length > 0) applyQueuedCode()
     commit(result.state)
+    if (contractRef.current.status === 'active') {
+      const evaluated = evaluateContractTick(contractRef.current, result.state)
+      if (evaluated.outcome === 'active') {
+        updateContract(evaluated.next)
+      } else if (evaluated.outcome === 'failed') {
+        updateContract(evaluated.next)
+      } else {
+        const alreadyDone = getFactoryProgress(account.read()).completedContracts.some(
+          item => item.contractId === evaluated.record.contractId,
+        )
+        if (alreadyDone) {
+          updateContract({
+            status: 'completed',
+            contractId: evaluated.record.contractId,
+            record: evaluated.record,
+            newlyCompleted: false,
+            saveError: false,
+          })
+        } else {
+          const saved = account.update(progress => completeContract(progress, evaluated.record), true)
+          if (!saved) updatePendingSaveContract(evaluated.record)
+          updateContract({
+            status: 'completed',
+            contractId: evaluated.record.contractId,
+            record: evaluated.record,
+            newlyCompleted: true,
+            saveError: !saved,
+          })
+        }
+      }
+    }
     if (result.completedWeighing) {
       const { requestId, lineId, orderId, measurement } = result.completedWeighing
       const pending = replies.current.get(requestId)
@@ -274,6 +329,12 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
         if (runner.busy) continue
         const code = applyQueuedCode()
         startedOrders.current[lineId] = { orderId: order.orderId, code }
+        if (contractRef.current.status === 'active') {
+          const hash = hashCodeRevision(code)
+          if (!contractRef.current.codeHashes.includes(hash)) {
+            updateContract({ ...contractRef.current, codeHashes: [...contractRef.current.codeHashes, hash] })
+          }
+        }
         runner.start(code)
       } else if (runner.report.status === 'finished' || runner.report.status === 'failed') {
         const executedCode = startedRun.code
@@ -337,10 +398,46 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
     run?.abort()
   }, [])
 
-  async function startPreparation() {
+  function launchFreshRun(weights: readonly number[], lines: LineCount, activeContractId?: ProductionContractId) {
+    pythonA.stop()
+    pythonB.stop()
+    pythonA.setMeasurementPaused(false)
+    pythonB.setMeasurementPaused(false)
+    pythonA.clearReport()
+    pythonB.clearReport()
+    replies.current.clear()
+    startedOrders.current = { A: null, B: null }
+    setDeliveredBatch([])
+    setLastShipment(null)
+    setUnlockedOrderId(null)
+    const activeCode = applyQueuedCode()
+    account.update(progress => ({ ...progress, run: progress.run + 1, creditedInRun: 0 }))
+    runId.current = account.read().run
+    const next = createFactorySimulation({
+      seed,
+      sizeOrWeights: weights,
+      installedLines: lines,
+      supplyTicks: stoppedLine.supplyTicks,
+      running: true,
+    })
+    if (activeContractId) {
+      updateContract({
+        status: 'active',
+        contractId: activeContractId,
+        capacity: weights.length,
+        installedLines: lines,
+        codeHashes: [hashCodeRevision(activeCode)],
+        snapshot: measureContractWindow(next),
+      })
+    }
+    commit(next)
+    return next
+  }
+
+  async function startPreparation(pendingContractId?: ProductionContractId) {
     const state = current.current
     const { pending, capacity, lines } = getFactoryProgress(account.read())
-    if (preparationRun.current || (state && (!allInstalledLinesCompleted(state) || !pending))) return
+    if (preparationRun.current || (!pendingContractId && state && (!allInstalledLinesCompleted(state) || !pending))) return
     function reject(detail: string) {
       setPreparation({ status: 'error', detail })
       if (state?.running) commit({ ...state, running: false })
@@ -364,9 +461,19 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
       reject('拡張を保存できませんでした。ブラウザーの保存設定を確認して再試行してください。')
       return
     }
+    lastVerifiedSorting.current = { code: sortingCode, capacity: size, weights: result.output }
     pythonA.setMeasurementPaused(false)
     pythonB.setMeasurementPaused(false)
     setPreparation({ status: 'ready' })
+    if (pendingContractId) {
+      const latestProgress = getFactoryProgress(account.read())
+      const next = launchFreshRun(result.output, latestProgress.lines, pendingContractId)
+      if (pending) {
+        const orderA = getLineOrder(next, 'A')
+        if (orderA) setUnlockedOrderId(orderA.orderId)
+      }
+      return
+    }
     let next: FactorySimulationState
     if (state) {
       applyQueuedCode()
@@ -388,6 +495,64 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
       if (orderA) setUnlockedOrderId(orderA.orderId)
     }
     commit(next)
+  }
+
+  function startContract(contractId: ProductionContractId): boolean {
+    const progress = getFactoryProgress(account.read())
+    const spec = getContractById(contractId)
+    const availability = getContractAvailability(spec, {
+      capacity: progress.capacity,
+      pendingCapacity: progress.pending?.capacity,
+      completed: progress.completedContracts,
+      preparing: Boolean(preparationRun.current),
+    })
+    if (!availability.canStart) return false
+    const cached = lastVerifiedSorting.current
+    if (
+      current.current !== null
+      && preparation.status !== 'error'
+      && !progress.pending
+      && cached
+      && cached.code === sortingCode
+      && cached.capacity === progress.capacity
+    ) {
+      setPreparation({ status: 'ready' })
+      launchFreshRun(cached.weights, progress.lines, contractId)
+      return true
+    }
+    updateContract({ status: 'idle' })
+    void startPreparation(contractId)
+    return true
+  }
+
+  function dismissContract() {
+    updateContract({ status: 'idle' })
+  }
+
+  function retrySaveContract(): boolean {
+    const pendingRecord = pendingSaveContractRef.current
+      ?? (contractRef.current.status === 'completed' && contractRef.current.saveError
+        ? contractRef.current.record
+        : null)
+    if (!pendingRecord) return true
+    const alreadyDone = getFactoryProgress(account.read()).completedContracts.some(
+      item => item.contractId === pendingRecord.contractId,
+    )
+    if (alreadyDone) {
+      updatePendingSaveContract(null)
+      if (contractRef.current.status === 'completed' && contractRef.current.record.contractId === pendingRecord.contractId) {
+        updateContract({ ...contractRef.current, saveError: false })
+      }
+      return true
+    }
+    const saved = account.update(progress => completeContract(progress, pendingRecord), true)
+    if (saved) {
+      updatePendingSaveContract(null)
+      if (contractRef.current.status === 'completed' && contractRef.current.record.contractId === pendingRecord.contractId) {
+        updateContract({ ...contractRef.current, saveError: false })
+      }
+    }
+    return saved
   }
 
   function cancelPreparation() {
@@ -429,7 +594,9 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
     applyQueuedCode()
     replies.current.clear()
     startedOrders.current = { A: null, B: null }
+    lastVerifiedSorting.current = null
     setDeliveredBatch([])
+    updateContract({ status: 'idle' })
     runId.current = 0
     setLastShipment(null)
     setUnlockedOrderId(null)
@@ -496,15 +663,24 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
     lineBInstalledAt,
     releaseFailedLine,
     revertToLastGoodCode,
+    contract: {
+      state: contractState,
+      completed: growth.completedContracts,
+      pendingSave: pendingSaveContract,
+      start: startContract,
+      dismiss: dismissContract,
+      retrySave: retrySaveContract,
+    },
     growth: {
       ...growth,
       saved: account.saved,
+      contractLocked: contractState.status === 'active',
       purchase(capacity: number) {
-        if (preparationRun.current) return false
+        if (preparationRun.current || contractRef.current.status === 'active') return false
         return account.update(progress => buyExpansion(progress, capacity), true)
       },
       purchaseLineB() {
-        if (preparationRun.current) return false
+        if (preparationRun.current || contractRef.current.status === 'active') return false
         const bought = account.update(progress => buyLineExpansion(progress), true)
         if (!bought) return false
         const state = current.current
@@ -517,6 +693,7 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
       },
       reset() {
         if (!account.update(progress => ({ ...emptyFactoryProgress, run: progress.run + 1 }), true)) return false
+        updatePendingSaveContract(null)
         resetLine()
         return true
       },
@@ -532,7 +709,7 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
     toggle: preparation.status === 'preparing' ? () => {
       cancelPreparation()
       if (current.current?.running) toggleRunning()
-    } : !model || preparation.status === 'error' ? startPreparation : toggleRunning,
+    } : !model || preparation.status === 'error' ? () => { void startPreparation() } : toggleRunning,
     reset: resetLine,
   }
 }

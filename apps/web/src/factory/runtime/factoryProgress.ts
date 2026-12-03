@@ -1,4 +1,6 @@
 import { orderTiers } from '../manufacturing/orderTiers'
+import { getContractById, isProductionContractId } from '../contracts/productionContracts'
+import type { CompletedContractRecord } from '../contracts/productionContracts'
 
 export const initialCapacity = orderTiers[0].capacity
 export const initialLineCount = 1
@@ -19,11 +21,20 @@ export type FactoryProgress = {
   lines: LineCount
   run: number
   creditedInRun: number
+  contractBonus?: number
+  completedContracts?: readonly CompletedContractRecord[]
 }
 type Shipment = Readonly<{ shipped: number; revenueDelta: number }>
 
 export const emptyFactoryProgress: FactoryProgress = {
-  revenue: 0, shipped: 0, expansions: [], lines: initialLineCount, run: 0, creditedInRun: 0,
+  revenue: 0,
+  shipped: 0,
+  expansions: [],
+  lines: initialLineCount,
+  run: 0,
+  creditedInRun: 0,
+  contractBonus: 0,
+  completedContracts: [],
 }
 
 export function getFactoryProgress(progress: FactoryProgress) {
@@ -32,12 +43,49 @@ export function getFactoryProgress(progress: FactoryProgress) {
   const warehouseInvested = progress.expansions.reduce((total, expansion) => total + expansion.price, 0)
   const lineInvested = progress.lines > initialLineCount ? lineBPrice : 0
   const invested = warehouseInvested + lineInvested
+  const contractBonus = progress.contractBonus ?? 0
+  const completedContracts = progress.completedContracts ?? []
   return {
-    balance: progress.revenue - invested, revenue: progress.revenue, shipped: progress.shipped, invested,
+    balance: progress.revenue + contractBonus - invested,
+    revenue: progress.revenue,
+    contractBonus,
+    completedContracts,
+    shipped: progress.shipped,
+    invested,
     capacity: progress.expansions.filter(expansion => expansion.applied).at(-1)?.capacity ?? initialCapacity,
     lines: progress.lines,
     nextLine: progress.lines < maxLineCount ? { lineId: 'B' as const, count: 2 as const, price: lineBPrice } : undefined,
-    history: progress.expansions, pending, next: warehouseExpansions.at(progress.expansions.length),
+    history: progress.expansions,
+    pending,
+    next: warehouseExpansions.at(progress.expansions.length),
+  }
+}
+
+export function completeContract(progress: FactoryProgress, record: CompletedContractRecord): FactoryProgress {
+  if (!isProductionContractId(record.contractId)) return progress
+  const spec = getContractById(record.contractId)
+  if (
+    record.bonus !== spec.bonus
+    || !Number.isSafeInteger(record.completedTick)
+    || record.completedTick < 1
+    || record.completedTick > spec.deadlineTicks
+    || !Number.isSafeInteger(record.shipped)
+    || record.shipped < spec.targetShipments
+    || !Number.isSafeInteger(record.capacity)
+    || record.capacity < spec.requiredCapacity
+    || (record.installedLines !== 1 && record.installedLines !== maxLineCount)
+    || !Number.isSafeInteger(record.totalPower)
+    || record.totalPower < 0
+  ) {
+    return progress
+  }
+  const existing = progress.completedContracts ?? []
+  if (existing.some(item => item.contractId === record.contractId)) return progress
+  const currentBonus = progress.contractBonus ?? 0
+  return {
+    ...progress,
+    contractBonus: currentBonus + spec.bonus,
+    completedContracts: [...existing, record],
   }
 }
 

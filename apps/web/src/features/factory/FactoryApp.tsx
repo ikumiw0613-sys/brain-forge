@@ -107,6 +107,18 @@ export function FactoryApp() {
             started={started} preparation={runtime.line.preparation} onToggleRunning={runtime.line.toggle}
             elapsedTicks={line.tick} completed={line.completed} order={search?.order} partsDispatched={partsDispatched}
             goals={goals}
+            contract={{
+              state: runtime.line.contract.state,
+              completed: runtime.line.contract.completed,
+              pendingSave: runtime.line.contract.pendingSave,
+              capacity: runtime.line.growth.capacity,
+              pendingCapacity: runtime.line.growth.pending?.capacity,
+              lines: runtime.line.growth.lines,
+              preparing: runtime.line.preparation.status === 'preparing',
+              onStart: runtime.line.contract.start,
+              onDismiss: runtime.line.contract.dismiss,
+              onRetrySave: runtime.line.contract.retrySave,
+            }}
             editor={warehouseEditor}
             sortingEditor={<SortingEditor code={sortingDraft} onChange={setSortingDraft} />}
             growthData={runtime.line}

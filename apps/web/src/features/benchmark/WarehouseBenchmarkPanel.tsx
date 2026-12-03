@@ -33,6 +33,13 @@ function formatReduction(pct: number | null): { text: string; sign: 'positive' |
   return { text: `+${formatNum(Math.abs(pct), 1)}% 増加`, sign: 'negative' }
 }
 
+function hiddenCaseGeneralizedReason(verdict: ScoringVerdict): string {
+  if (verdict === 'TLE') return '非公開テストケースで実行時間または計量回数の上限を超過しました。'
+  if (verdict === 'RE') return '非公開テストケースの実行中にエラーが発生しました。'
+  if (verdict === 'INVALID') return '非公開テストケースで出力仕様（0〜n の整数）または探索根拠を満たしませんでした。'
+  return '非公開テストケースで期待された位置と一致しませんでした。'
+}
+
 function ComparisonRow({ comparison }: { comparison: EvaluationComparison }) {
   const scoreSign = comparison.scoreDelta > 0 ? 'positive' : comparison.scoreDelta < 0 ? 'negative' : 'neutral'
   const weighFmt = formatReduction(comparison.avgWeighReductionPct)
@@ -143,6 +150,20 @@ export function WarehouseBenchmarkPanel({
     else evaluation.applyDraft()
   }
 
+  const currentMatchedRecord: EvaluationRecord | null =
+    evaluated && evaluated.codeHash === draftHash
+      ? evaluated
+      : scoring.verifiedByHash[draftHash] ?? null
+  const firstFailedCase = currentMatchedRecord && !currentMatchedRecord.summary.allPassed
+    ? currentMatchedRecord.cases.find(item => item.verdict !== 'AC') ?? null
+    : null
+  const currentBaselineComparison = currentMatchedRecord && currentMatchedRecord.summary.allPassed
+    ? compareEvaluations(currentMatchedRecord, baseline, '初期コード')
+    : null
+  const currentWeighReduction = currentBaselineComparison
+    ? formatReduction(currentBaselineComparison.avgWeighReductionPct)
+    : null
+
   const canRevertLastGood = Boolean(factoryError && evaluation.lastGoodCode !== program.active)
 
   return (
@@ -218,7 +239,61 @@ export function WarehouseBenchmarkPanel({
         </div>
       )}
 
-      <dl className="scoring-code-states" aria-label="コード管理状態">
+      {compact && (
+        <div className="scoring-compact-overview" aria-live="polite">
+          <div className="scoring-compact-status-row">
+            <span className="scoring-state-pill" data-tone={draftBadge.tone}>{draftBadge.label}</span>
+            {queuedHash && <span className="scoring-compact-meta">次注文へ予約中</span>}
+            {best && onLoadCode && best.code !== draft && (
+              <button
+                type="button"
+                className="scoring-btn scoring-btn-small"
+                onClick={() => onLoadCode(best.code)}
+              >
+                ベストを読込
+              </button>
+            )}
+          </div>
+          {currentMatchedRecord ? (
+            currentMatchedRecord.summary.allPassed ? (
+              <p className="scoring-compact-pass">
+                全 {currentMatchedRecord.summary.totalCases} ケース合格 · 平均計量{' '}
+                <strong>{formatNum(currentMatchedRecord.summary.avgWeighings, 2)} 回</strong>
+                {currentWeighReduction && (
+                  <>（初期コード比 <strong data-sign={currentWeighReduction.sign}>{currentWeighReduction.text}</strong>）</>
+                )}
+              </p>
+            ) : (
+              <div className="scoring-compact-fail" role="status">
+                <p>
+                  合格 {currentMatchedRecord.summary.passedCases} / {currentMatchedRecord.summary.totalCases} ケース（全ケース合格で工場に適用できます）
+                </p>
+                {firstFailedCase && (
+                  <p className="scoring-compact-counterexample">
+                    最初の失敗：<strong>{firstFailedCase.caseId}</strong>（{firstFailedCase.hidden ? '非公開ケース' : `${firstFailedCase.size} 箱`} ·{' '}
+                    <span className="scoring-verdict-badge" data-verdict={firstFailedCase.verdict}>{firstFailedCase.verdict}</span>）
+                    {' — '}
+                    {firstFailedCase.hidden
+                      ? hiddenCaseGeneralizedReason(firstFailedCase.verdict)
+                      : (firstFailedCase.detail ?? '探索結果が条件を満たしませんでした。')}
+                  </p>
+                )}
+              </div>
+            )
+          ) : (
+            <p className="scoring-compact-pending">
+              現在の編集内容は未評価です。「ベンチマーク評価」で動作を確認すると工場に適用できます。
+            </p>
+          )}
+        </div>
+      )}
+
+      <details className="scoring-details scoring-advanced-details" open={!compact}>
+        <summary>
+          {compact ? '詳細なベンチマーク結果（補助：スコア・比較・全ケース）' : 'コード管理・詳細スコア結果'}
+        </summary>
+        <div className="scoring-details-body">
+          <dl className="scoring-code-states" aria-label="コード管理状態">
         <div>
           <dt>編集中</dt>
           <dd>
@@ -437,7 +512,11 @@ export function WarehouseBenchmarkPanel({
                         <span className="scoring-verdict-badge" data-verdict={entry.verdict}>
                           {entry.verdict}
                         </span>
-                        {entry.detail && <div className="scoring-case-detail">{entry.detail}</div>}
+                        {entry.verdict !== 'AC' && (
+                          <div className="scoring-case-detail">
+                            {entry.hidden ? hiddenCaseGeneralizedReason(entry.verdict) : entry.detail}
+                          </div>
+                        )}
                       </td>
                       <td>{entry.weighings} 回</td>
                       <td>{entry.ticks} T</td>
@@ -464,6 +543,8 @@ export function WarehouseBenchmarkPanel({
           </p>
         </div>
       )}
+        </div>
+      </details>
 
       <details className="scoring-details">
         <summary>問題仕様・利用API・段階的ヒント</summary>

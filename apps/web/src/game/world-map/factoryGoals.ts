@@ -38,7 +38,7 @@ export function useFactoryGoals({ started, orderId, measurements, linearMeasurem
     if (batch.length === 0) return
     setProgress(current => batch.reduce((acc, receipt) => {
       if (!acc.first) return { ...acc, first: receipt }
-      if (acc.first.orderId === receipt.orderId || acc.first.program === receipt.program) return acc
+      if (acc.first.program === receipt.program) return acc
       return acc.revised ? acc : { ...acc, revised: receipt }
     }, current))
   }, [started, orderId, measurements, linearMeasurements, program, deliveries])

@@ -23,6 +23,8 @@ import type { WarehouseGrowthData } from '../warehouse/WarehouseGrowth'
 import { FactoryOrderStatus } from '../warehouse/FactoryOrderStatus'
 import type { FactoryOrderStatusData } from '../warehouse/FactoryOrderStatus'
 import { MapEventLog, MapPythonActions, MapPythonEditor } from './MapOperations'
+import { ContractMissionPanel } from './ContractMissionPanel'
+import type { ContractPanelData } from './ContractMissionPanel'
 import type { MapDelivery, MapEditorData } from './MapOperations'
 import { FactoryObjectives } from './FactoryObjectives'
 import type { FactoryGoalProgress } from './factoryGoals'
@@ -100,6 +102,7 @@ type MapActivity = {
   sortingEditor?: ReactNode
   workspace?: WorkspaceLayout
   growthData?: WarehouseGrowthData & FactoryOrderStatusData
+  contract?: Omit<ContractPanelData, 'onOpenEditor' | 'onOpenGrowth'>
 }
 
 function lineStatusDescriptor(line: FactoryLineMetric, running: boolean, started: boolean) {
@@ -128,16 +131,23 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
   speed = 1, onChangeSpeed, onReset,
   running = false, started = false, preparation, onToggleRunning, machineStatus,
   progress = 0, delivery = null, shipment = null, revenue = 0, revenueRate = 0, windowTicks = 0, elapsedTicks,
-  completed, partsDispatched, goals, order, editor, sortingEditor, workspace, growthData }: MapActivity) {
+  completed, partsDispatched, goals, order, editor, sortingEditor, workspace, growthData, contract }: MapActivity) {
   const narrow = useSyncExternalStore(subscribeToViewport, isNarrowViewport)
   const layout = narrow ? narrowSite : wideSite
   const grid = useId()
   const [orderDetailsOpen, setOrderDetailsOpen] = useState(false)
   const [openWindowRequest, setOpenWindowRequest] = useState<Readonly<{ id: WindowId; nonce: number }> | null>(null)
+  const growthDetailsRef = useRef<HTMLDetailsElement>(null)
   const webglSupported = useMemo(() => isWebGLAvailable(), [])
   const [viewMode, setViewMode] = useState<'3d' | '2d'>(() => (webglSupported && metrics ? '3d' : '2d'))
   const show3D = viewMode === '3d' && webglSupported && Boolean(metrics)
   const openPythonEditor = () => setOpenWindowRequest(current => ({ id: 'python', nonce: (current?.nonce ?? 0) + 1 }))
+  const openGrowthPanel = () => {
+    const details = growthDetailsRef.current
+    if (!details) return
+    details.open = true
+    details.querySelector('summary')?.focus()
+  }
   const preparing = preparation?.status === 'preparing'
   const sortingError = preparation?.status === 'error'
   const searchFailed = editor?.report.status === 'failed' || (editor?.report.status === 'finished' && !editor.report.verified)
@@ -490,7 +500,7 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
             )}
 
             {growthData && (
-              <details className="map-growth">
+              <details className="map-growth" ref={growthDetailsRef}>
                 <summary title="設備・倉庫拡張パネルを開閉">
                   拡張 · {growthData.growth.capacity} 部品 · {growthData.growth.lines} ライン · 所持金 {growthData.growth.balance.toLocaleString('ja-JP')} Cr
                   {growthData.growth.pending ? ' · 適用待ち' : growthData.growth.history.length || growthData.growth.lines > 1 ? ' · 拡張済み' : ''}
@@ -518,25 +528,36 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
             </Suspense>
           ) : svgMap}
 
-          {/* Floating top-left compact mission objective pill (collapsible, zero canvas shrink) */}
-          {goals && (
-            <div className="map-hud-objectives" onPointerDown={event => event.stopPropagation()}>
-              <FactoryObjectives
-                started={started}
-                completed={completed ?? 0}
-                progress={goals}
-                paused={started && !running}
-                changedProgram={changedProgram}
-                preparing={preparing}
-                readyToApply={Boolean(
-                  editor?.evaluation
-                  && !editor.evaluation.scoring.running
-                  && editor.evaluation.applyEligibility.reason === 'evaluated-pass',
-                )}
-                onReview={goals.review}
-                onOpenWarehouseEditor={editor && workspace ? openPythonEditor : undefined}
-                warehouseHref={`${import.meta.env.BASE_URL}${routes.warehouse}`}
-              />
+          {/* Floating top-left mission HUD: production contracts + first-time guide */}
+          {(contract || goals) && (
+            <div className="map-hud-objectives" onPointerDown={event => event.stopPropagation()} onWheel={event => event.stopPropagation()}>
+              {contract && (
+                <ContractMissionPanel
+                  data={{
+                    ...contract,
+                    onOpenEditor: editor && workspace ? openPythonEditor : undefined,
+                    onOpenGrowth: growthData ? openGrowthPanel : undefined,
+                  }}
+                />
+              )}
+              {goals && (
+                <FactoryObjectives
+                  started={started}
+                  completed={completed ?? 0}
+                  progress={goals}
+                  paused={started && !running}
+                  changedProgram={changedProgram}
+                  preparing={preparing}
+                  readyToApply={Boolean(
+                    editor?.evaluation
+                    && !editor.evaluation.scoring.running
+                    && editor.evaluation.applyEligibility.reason === 'evaluated-pass',
+                  )}
+                  onReview={goals.review}
+                  onOpenWarehouseEditor={editor && workspace ? openPythonEditor : undefined}
+                  warehouseHref={`${import.meta.env.BASE_URL}${routes.warehouse}`}
+                />
+              )}
             </div>
           )}
 
