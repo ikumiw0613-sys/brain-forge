@@ -22,6 +22,7 @@ export function Workspace({
   startMinimized = false,
   drawerMode = false,
   openWindowRequest = null,
+  stageTone = 'normal',
 }: {
   layout: WorkspaceLayout
   panels: Partial<Record<WindowId, ReactNode>>
@@ -31,6 +32,7 @@ export function Workspace({
   startMinimized?: boolean
   drawerMode?: boolean
   openWindowRequest?: Readonly<{ id: WindowId; nonce: number }> | null
+  stageTone?: 'quiet' | 'sorting' | 'python' | 'normal'
 }) {
   const ids = windowIds.filter(id => id in panels)
   const selectedTab = tabs[scope]
@@ -144,6 +146,7 @@ export function Workspace({
       className="workspace-windows"
       data-desktop={desktop}
       data-drawer-mode={drawerMode || undefined}
+      data-stage-tone={stageTone}
       aria-label="工場の操作ウィンドウ"
     >
       <div ref={toolbar} className="workspace-toolbar" role="group" aria-label="ウィンドウを表示">

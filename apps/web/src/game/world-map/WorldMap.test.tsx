@@ -3,6 +3,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { WorldMap } from './WorldMap'
+import { emptyFactoryProgress } from '../../factory/runtime/factoryProgress'
 import { MapEventLog } from './MapOperations'
 import { narrowSite, wideSite } from './siteLayout'
 import { useWindowLayout } from '../workspace/windowLayout'
@@ -177,14 +178,21 @@ it('opens and reopens the warehouse.py drawer from Step 6 goal button, switches 
     revised: null,
     sample64: null,
     sample256: null,
+    firstContract: { accepted: false, shipped: 0, target: 3, reward: 400 },
+    appliedIn64: false,
     review() {},
   }
   const expandedGrowth: NonNullable<ComponentProps<typeof WorldMap>['growthData']> = {
     growth: {
+      progress: emptyFactoryProgress,
       balance: 200,
       revenue: 1_700,
       contractBonus: 0,
       milestones: {},
+      firstContractDone: true,
+      replenishCount: 1,
+      sortingUnlocked: true,
+      hasSaveData: true,
       shipped: 10,
       invested: 1_500,
       capacity: 64,
@@ -196,6 +204,7 @@ it('opens and reopens the warehouse.py drawer from Step 6 goal button, switches 
       saved: true,
       purchase: () => false,
       purchaseLineB: () => false,
+      completeFirstContract: () => false,
       recordMilestone: () => false,
       retrySave: () => true,
       reset: () => false,
@@ -298,14 +307,21 @@ it('manages keyboard focus when opening and cancelling inline purchase and reset
     revised: null,
     sample64: null,
     sample256: null,
+    firstContract: { accepted: false, shipped: 0, target: 3, reward: 400 },
+    appliedIn64: false,
     review() {},
   }
   const readyToBuy64: NonNullable<ComponentProps<typeof WorldMap>['growthData']> = {
     growth: {
+      progress: emptyFactoryProgress,
       balance: 1_200,
       revenue: 1_700,
       contractBonus: 0,
       milestones: {},
+      firstContractDone: true,
+      replenishCount: 1,
+      sortingUnlocked: false,
+      hasSaveData: true,
       shipped: 12,
       invested: 500,
       capacity: 16,
@@ -317,6 +333,7 @@ it('manages keyboard focus when opening and cancelling inline purchase and reset
       saved: true,
       purchase: () => false,
       purchaseLineB: () => false,
+      completeFirstContract: () => false,
       recordMilestone: () => false,
       retrySave: () => true,
       reset: () => false,
@@ -352,6 +369,168 @@ it('manages keyboard focus when opening and cancelling inline purchase and reset
     const cancelResetBtn = Array.from(resetConfirmBox.querySelectorAll('button')).find(b => b.textContent?.trim() === 'キャンセル')!
     await act(async () => cancelResetBtn.click())
     expect(document.activeElement).toBe(container.querySelector('.factory-goal-reset-link'))
+  } finally {
+    await act(async () => root.unmount())
+    container.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('opens ClearCelebrationModal once on first clear, stays closed on cleared reload, supports manual reopen and Escape focus restore', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const container = document.createElement('div')
+  document.body.append(container)
+  let root = createRoot(container)
+  const milestone64 = { capacity: 64, orders: 3, avgMeasurements: 6, linearAvgMeasurements: 34, reductionPct: 82.4 }
+  const goalsProp: NonNullable<ComponentProps<typeof WorldMap>['goals']> = {
+    first: { orderId: 'ORD-001', capacity: 64, measurements: 6, linearMeasurements: 34, program: 'bin' },
+    reviewed: true,
+    revised: null,
+    sample64: null,
+    sample256: null,
+    firstContract: { accepted: false, shipped: 0, target: 3, reward: 400 },
+    appliedIn64: true,
+    review() {},
+  }
+  const makeGrowth = (cleared: boolean): NonNullable<ComponentProps<typeof WorldMap>['growthData']> => ({
+    growth: {
+      progress: emptyFactoryProgress,
+      balance: 1_540,
+      revenue: 2_540,
+      contractBonus: 400,
+      milestones: cleared ? { improved64: milestone64 } : {},
+      firstContractDone: true,
+      replenishCount: 2,
+      sortingUnlocked: true,
+      hasSaveData: true,
+      shipped: 12,
+      invested: 1_000,
+      capacity: 64,
+      lines: 1,
+      nextLine: { lineId: 'B', count: 2, price: 500 },
+      history: [{ capacity: 64, price: 1_000, applied: true }],
+      pending: undefined,
+      next: { capacity: 256, price: 3_000 },
+      saved: true,
+      purchase: () => false,
+      purchaseLineB: () => false,
+      completeFirstContract: () => false,
+      recordMilestone: () => false,
+      retrySave: () => true,
+      reset: () => false,
+    },
+    preparation: { status: 'ready' },
+    started: true,
+    lastDelivery: null,
+    orderTerms: { label: '高額注文', reward: 180 },
+    rankUnlocked: false,
+    lastShipment: null,
+  })
+  try {
+    await act(async () => root.render(<WorldMap started running completed={12} goals={goalsProp} growthData={makeGrowth(false)} />))
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+
+    await act(async () => root.render(<WorldMap started running completed={12} goals={goalsProp} growthData={makeGrowth(true)} />))
+    const dialog = container.querySelector('[role="dialog"]')!
+    expect(dialog).not.toBeNull()
+    expect(dialog.textContent).toContain('単一ライン理論サイクル目安（待機除く・製造20Tick加算）')
+    expect(dialog.textContent).toContain('-82%')
+
+    await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) })
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    await act(async () => root.render(<WorldMap started={false} completed={0} goals={goalsProp} growthData={makeGrowth(true)} />))
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+    const reopenBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.trim() === '比較結果を見る')!
+    reopenBtn.focus()
+    await act(async () => reopenBtn.click())
+    expect(container.querySelector('[role="dialog"]')).not.toBeNull()
+    await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) })
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.activeElement).toBe(reopenBtn)
+  } finally {
+    await act(async () => root.unmount())
+    container.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('opens ClearCelebrationModal once on first clear, stays closed on cleared reload, supports manual reopen and Escape focus restore', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const container = document.createElement('div')
+  document.body.append(container)
+  let root = createRoot(container)
+  const milestone64 = { capacity: 64, orders: 3, avgMeasurements: 6, linearAvgMeasurements: 34, reductionPct: 82.4 }
+  const goalsProp: NonNullable<ComponentProps<typeof WorldMap>['goals']> = {
+    first: { orderId: 'ORD-001', capacity: 64, measurements: 6, linearMeasurements: 34, program: 'bin' },
+    reviewed: true,
+    revised: null,
+    sample64: null,
+    sample256: null,
+    firstContract: { accepted: false, shipped: 0, target: 3, reward: 400 },
+    appliedIn64: true,
+    review() {},
+  }
+  const makeGrowth = (cleared: boolean): NonNullable<ComponentProps<typeof WorldMap>['growthData']> => ({
+    growth: {
+      progress: emptyFactoryProgress,
+      balance: 1_540,
+      revenue: 2_540,
+      contractBonus: 400,
+      milestones: cleared ? { improved64: milestone64 } : {},
+      firstContractDone: true,
+      replenishCount: 2,
+      sortingUnlocked: true,
+      hasSaveData: true,
+      shipped: 12,
+      invested: 1_000,
+      capacity: 64,
+      lines: 1,
+      nextLine: { lineId: 'B', count: 2, price: 500 },
+      history: [{ capacity: 64, price: 1_000, applied: true }],
+      pending: undefined,
+      next: { capacity: 256, price: 3_000 },
+      saved: true,
+      purchase: () => false,
+      purchaseLineB: () => false,
+      completeFirstContract: () => false,
+      recordMilestone: () => false,
+      retrySave: () => true,
+      reset: () => false,
+    },
+    preparation: { status: 'ready' },
+    started: true,
+    lastDelivery: null,
+    orderTerms: { label: '高額注文', reward: 180 },
+    rankUnlocked: false,
+    lastShipment: null,
+  })
+  try {
+    await act(async () => root.render(<WorldMap started running completed={12} goals={goalsProp} growthData={makeGrowth(false)} />))
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+
+    await act(async () => root.render(<WorldMap started running completed={12} goals={goalsProp} growthData={makeGrowth(true)} />))
+    const dialog = container.querySelector('[role="dialog"]')!
+    expect(dialog).not.toBeNull()
+    expect(dialog.textContent).toContain('単一ライン理論サイクル目安（待機除く・製造20Tick加算）')
+    expect(dialog.textContent).toContain('-82%')
+
+    await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) })
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    await act(async () => root.render(<WorldMap started={false} completed={0} goals={goalsProp} growthData={makeGrowth(true)} />))
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+    const reopenBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.trim() === '比較結果を見る')!
+    reopenBtn.focus()
+    await act(async () => reopenBtn.click())
+    expect(container.querySelector('[role="dialog"]')).not.toBeNull()
+    await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) })
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.activeElement).toBe(reopenBtn)
   } finally {
     await act(async () => root.unmount())
     container.remove()

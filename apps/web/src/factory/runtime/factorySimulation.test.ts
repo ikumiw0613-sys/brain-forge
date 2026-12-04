@@ -4,12 +4,16 @@ import { lowerBound, ticksPerWeigh } from '../warehouse/engine'
 import {
   advanceCompletedLines,
   allInstalledLinesCompleted,
+  availableLotStock,
   createFactorySimulation,
   deliverOrderPart,
   failLineOrder,
   getFactoryMetrics,
   getLineOrder,
+  hasClockWork,
   installLineB,
+  lotSizeForCapacity,
+  replenishWarehouseLot,
   requestWeigh,
   retryLineOrder,
   skipFailedOrder,
@@ -204,5 +208,58 @@ describe('multi-line factory simulation with shared weighing scale', () => {
     const metrics = getFactoryMetrics(expanded)
     expect(metrics.installedLines).toBe(2)
     expect(metrics.shipped).toBe(2)
+  })
+
+  it('tracks warehouse lot depletion (6 -> 0), prevents 2 lines from double-claiming the last part, completes in-flight manufacturing, and refills cleanly via replenishWarehouseLot', () => {
+    expect(lotSizeForCapacity(16)).toBe(6)
+    expect(lotSizeForCapacity(64)).toBe(8)
+    expect(lotSizeForCapacity(256)).toBe(12)
+
+    let state = createFactorySimulation({ seed: 42, sizeOrWeights: 16, installedLines: 2, running: true, enforceLotDepletion: true })
+    expect(state.stockLotSize).toBe(6)
+    expect(state.stockRemaining).toBe(6)
+    expect(availableLotStock(state)).toBe(4) // 6 remaining minus 2 active searching orders (A and B)
+
+    // Consume 4 parts (2 on A, 2 on B) -> 2 remaining, then 1 more on A -> 1 remaining
+    for (let round = 0; round < 2; round += 1) {
+      state = solveOrderByBinarySearch(state, 'A')
+      state = solveOrderByBinarySearch(state, 'B')
+      for (let t = 0; t < 20; t += 1) state = tickFactorySimulation(state).state
+      state = advanceCompletedLines(state).state
+    }
+    expect(state.stockRemaining).toBe(2)
+    expect(getLineOrder(state, 'A')?.status).toBe('SEARCHING')
+    expect(getLineOrder(state, 'B')?.status).toBe('SEARCHING')
+    // Both lines hold the final 2 parts -> availableLotStock is 0 so no 3rd phantom order can start
+    expect(availableLotStock(state)).toBe(0)
+
+    // Deliver A (stock 2 -> 1) and finish A's manufacturing while B is still searching the last 1 part:
+    // A must NOT be assigned a new order because B already holds the last 1 part!
+    state = solveOrderByBinarySearch(state, 'A')
+    expect(state.stockRemaining).toBe(1)
+    for (let t = 0; t < 20; t += 1) state = tickFactorySimulation(state).state
+    expect(state.lines.A.status).toBe('COMPLETED')
+    expect(state.completed).toBe(5)
+    // Advancing completed lines must NOT give A a new order while B still claims the last 1 part!
+    const guarded = advanceCompletedLines(state)
+    expect(guarded.assignedOrderIds).toEqual([])
+    expect(guarded.state.lines.A.status).toBe('COMPLETED')
+
+    // Deliver B (stock 1 -> 0 -> stockDepleted = true), B finishes manufacturing & ships!
+    state = solveOrderByBinarySearch(state, 'B')
+    expect(state.stockRemaining).toBe(0)
+    expect(state.stockDepleted).toBe(true)
+    for (let t = 0; t < 20; t += 1) state = tickFactorySimulation(state).state
+    expect(state.completed).toBe(6)
+    expect(state.lines.B.status).toBe('COMPLETED')
+    expect(hasClockWork(state)).toBe('idle')
+
+    // Replenish with freshly sorted 16-part lot -> refills to 6/6, clears depleted, assigns both lines immediately!
+    const freshSorted = Array.from({ length: 16 }, (_, index) => 10 + index * 5)
+    const refilled = replenishWarehouseLot(state, freshSorted)
+    expect(refilled.state.stockRemaining).toBe(6)
+    expect(refilled.state.stockDepleted).toBe(false)
+    expect(refilled.assignedOrderIds).toHaveLength(2)
+    expect(refilled.state.weights).toEqual(freshSorted)
   })
 })

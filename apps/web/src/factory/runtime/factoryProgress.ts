@@ -4,6 +4,8 @@ export const initialCapacity = orderTiers[0].capacity
 export const initialLineCount = 1
 export const maxLineCount = 2
 export const lineBPrice = 500
+export const firstContractTarget = 3
+export const firstContractReward = 400
 
 export const warehouseExpansions = [
   { capacity: orderTiers[1].capacity, price: 1_000 },
@@ -33,9 +35,12 @@ export type FactoryProgress = {
   lines: LineCount
   run: number
   creditedInRun: number
-  /** Legacy carried-over bonus from earlier contract builds so existing saves never lose funded balance. */
+  /** Bonus credits from contract rewards (kept separate from shipment revenue). */
   contractBonus?: number
   milestones?: FactoryMilestones
+  firstContractDone?: boolean
+  replenishCount?: number
+  sortingUnlocked?: boolean
 }
 type Shipment = Readonly<{ shipped: number; revenueDelta: number }>
 
@@ -48,6 +53,21 @@ export const emptyFactoryProgress: FactoryProgress = {
   creditedInRun: 0,
   contractBonus: 0,
   milestones: {},
+  firstContractDone: false,
+  replenishCount: 0,
+  sortingUnlocked: false,
+}
+
+export function hasFactorySaveData(progress: FactoryProgress): boolean {
+  return progress.shipped > 0
+    || progress.revenue > 0
+    || (progress.contractBonus ?? 0) > 0
+    || progress.expansions.length > 0
+    || progress.lines > initialLineCount
+    || Boolean(progress.milestones?.improved64 || progress.milestones?.improved256)
+    || Boolean(progress.firstContractDone)
+    || (progress.replenishCount ?? 0) > 0
+    || Boolean(progress.sortingUnlocked)
 }
 
 export function getFactoryProgress(progress: FactoryProgress) {
@@ -63,6 +83,10 @@ export function getFactoryProgress(progress: FactoryProgress) {
     revenue: progress.revenue,
     contractBonus,
     milestones,
+    firstContractDone: Boolean(progress.firstContractDone),
+    replenishCount: progress.replenishCount ?? 0,
+    sortingUnlocked: Boolean(progress.sortingUnlocked),
+    hasSaveData: hasFactorySaveData(progress),
     shipped: progress.shipped,
     invested,
     capacity: progress.expansions.filter(expansion => expansion.applied).at(-1)?.capacity ?? initialCapacity,
@@ -71,6 +95,23 @@ export function getFactoryProgress(progress: FactoryProgress) {
     history: progress.expansions,
     pending,
     next: warehouseExpansions.at(progress.expansions.length),
+  }
+}
+
+export function completeFirstContract(progress: FactoryProgress): FactoryProgress {
+  if (progress.firstContractDone) return progress
+  return {
+    ...progress,
+    firstContractDone: true,
+    contractBonus: (progress.contractBonus ?? 0) + firstContractReward,
+  }
+}
+
+export function recordReplenishment(progress: FactoryProgress, capacity: number): FactoryProgress {
+  return {
+    ...progress,
+    replenishCount: (progress.replenishCount ?? 0) + 1,
+    sortingUnlocked: Boolean(progress.sortingUnlocked) || capacity >= warehouseExpansions[0].capacity,
   }
 }
 

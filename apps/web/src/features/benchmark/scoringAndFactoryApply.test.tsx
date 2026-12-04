@@ -314,7 +314,7 @@ it('hides optimized binary reference from BenchmarkScreen UI, renders ScalingCha
   expect(MockWorker.instances[beforeStart].run?.code).toBe(referenceBinaryCode)
 }, 20_000)
 
-it('guides through Step 6 via warehouse.py button, syncs readyToApply hint across evaluation states, and persists improved64 milestone after 3 efficient 64-part orders', async () => {
+it('guides through Stage 6 via warehouse.py button, syncs readyToApply hint across evaluation states, persists improved64 milestone, and opens ClearCelebrationModal after 3 efficient 64-part orders', async () => {
   localStorage.setItem(factoryProgressKey, JSON.stringify({
     revenue: 2_000,
     shipped: 12,
@@ -322,6 +322,7 @@ it('guides through Step 6 via warehouse.py button, syncs readyToApply hint acros
     lines: 2,
     run: 1,
     creditedInRun: 0,
+    sortingUnlocked: true,
   }))
   await act(async () => root.render(<FactoryApp />))
   const goalTitle = () => container.querySelector('#factory-goal-title')?.textContent
@@ -347,18 +348,14 @@ it('guides through Step 6 via warehouse.py button, syncs readyToApply hint acros
     await act(async () => vi.advanceTimersByTime(500 * 20))
   }
 
-  // Start factory directly from Goal Card button!
+  // Start factory directly from Goal Card button -> lands directly on Stage 6 (5/7) on 64p sorting-unlocked save!
   await clickEl(container.querySelector('.factory-goal-action')!)
   const [worker1, worker2] = MockWorker.instances
   await completeFactoryOrder(worker1)
-  expect(goalTitle()).toBe('倉庫探索の計量コストを確認する')
-
-  // Review measurement count -> skips already-completed Line B & 64p expansion, landing directly on Step 6!
-  await clickEl(container.querySelector('.factory-goal-action')!)
-  expect(goalTitle()).toBe('Python で探索を改善し詰まりを解消する')
+  expect(goalTitle()).toBe('探索コード（warehouse.py）を改善して適用する')
   expect(container.querySelector('.factory-goal-count')?.textContent?.trim()).toBe('5/7')
 
-  // Click Step 6 'warehouse.py を開く' -> opens drawer in place without changing URL
+  // Click Stage 6 'warehouse.py を開く' -> opens drawer in place without changing URL
   const hrefBefore = window.location.href
   const openBtn = container.querySelector<HTMLButtonElement>('.factory-goal-action')!
   expect(openBtn.textContent).toBe('warehouse.py を開く')
@@ -369,44 +366,46 @@ it('guides through Step 6 via warehouse.py button, syncs readyToApply hint acros
 
   // Edit to binary search -> still normal hint before evaluation
   await writeEditor(referenceBinaryCode)
-  expect(goalHint()).not.toContain('全ケースに合格しました')
+  expect(goalHint()).not.toContain('全 24 ケースに合格しました')
 
   // Start benchmark evaluation -> while running, ready hint is NOT shown and apply button is disabled
   const snapshot = new Set(MockWorker.instances)
   const panel = container.querySelector('#workspace-python')!
   await clickEl(panel.querySelector('.scoring-run-btn')!)
-  expect(goalHint()).not.toContain('全ケースに合格しました')
+  expect(goalHint()).not.toContain('全 24 ケースに合格しました')
   expect(panel.querySelector<HTMLButtonElement>('.scoring-apply-btn')!.disabled).toBe(true)
 
-  // Complete all 24 cases -> Step 6 stays active, ready hint & compact pass reduction summary appear!
+  // Complete all 24 cases -> Stage 6 stays active until apply, ready hint & compact pass reduction summary appear!
   expect(await driveBenchmarkWorkers(snapshot, 'binary')).toBe(totalSuiteCases)
-  expect(goalTitle()).toBe('Python で探索を改善し詰まりを解消する')
-  expect(goalHint()).toContain('この下書きは全ケースに合格しました。「工場に適用」で次の注文から反映しましょう。')
+  expect(goalTitle()).toBe('探索コード（warehouse.py）を改善して適用する')
+  expect(goalHint()).toContain('全 24 ケースに合格しました')
   expect(panel.querySelector('.scoring-compact-pass')?.textContent).toContain('初期コード比')
 
   // Edit after evaluation -> ready hint AND reduction summary disappear immediately
   await writeEditor(`${referenceBinaryCode}# edit\n`)
-  expect(goalHint()).not.toContain('全ケースに合格しました')
+  expect(goalHint()).not.toContain('全 24 ケースに合格しました')
   expect(panel.querySelector('.scoring-compact-pass')).toBeNull()
 
   // Reload best -> ready hint returns, then re-evaluate mid-flight hides ready hint & disables apply
   const loadBestBtn = Array.from(panel.querySelectorAll('button')).find(b => b.textContent === 'ベストを読込')!
   await clickEl(loadBestBtn)
-  expect(goalHint()).toContain('全ケースに合格しました')
+  expect(goalHint()).toContain('全 24 ケースに合格しました')
   await clickEl(panel.querySelector('.scoring-run-btn')!)
-  expect(goalHint()).not.toContain('全ケースに合格しました')
+  expect(goalHint()).not.toContain('全 24 ケースに合格しました')
   expect(panel.querySelector<HTMLButtonElement>('.scoring-apply-btn')!.disabled).toBe(true)
   await clickEl(panel.querySelector('.scoring-btn-warn')!)
-  expect(goalHint()).toContain('全ケースに合格しました')
+  expect(goalHint()).toContain('全 24 ケースに合格しました')
 
-  // Apply -> queues code while in-flight worker2 continues on initial code
+  // Apply -> advances to Stage 7 (6/7), queuing code while in-flight worker2 continues on initial code
   await clickEl(panel.querySelector('.scoring-apply-btn')!)
+  expect(container.querySelector('.factory-goal-count')?.textContent?.trim()).toBe('6/7')
+  expect(goalTitle()).toBe('同条件で改善効果を実感する')
   await completeFactoryOrder(worker2)
 
-  // Drive revised 64-part orders until 3 efficient deliveries satisfy Step 6 -> advances to Step 7 (6/7) & persists!
+  // Drive revised 64-part orders until 3 efficient deliveries satisfy Stage 7 -> clears 7/7, persists improved64 & opens ClearCelebrationModal!
   const driven = new Set<MockWorker>(MockWorker.instances)
   for (let round = 0; round < 6; round++) {
-    if (container.querySelector('.factory-goal-count')?.textContent?.trim() === '6/7') break
+    if (container.querySelector('.factory-goal-count')?.textContent?.trim() === '7/7') break
     await act(async () => vi.advanceTimersByTime(500))
     const nextWorkers = MockWorker.instances.filter(w => !driven.has(w) && w.run?.code === referenceBinaryCode)
     for (const w of nextWorkers) {
@@ -414,8 +413,8 @@ it('guides through Step 6 via warehouse.py button, syncs readyToApply hint acros
       await completeFactoryOrder(w)
     }
   }
-  expect(container.querySelector('.factory-goal-count')?.textContent?.trim()).toBe('6/7')
-  expect(goalTitle()).toBe('256 部品倉庫で高速自動化を達成する')
+  expect(container.querySelector('.factory-goal-count')?.textContent?.trim()).toBe('7/7')
+  expect(container.querySelector('[role="dialog"]')?.textContent).toContain('同条件での改善効果を実証しました')
   const saved = JSON.parse(localStorage.getItem(factoryProgressKey)!)
   expect(saved.milestones?.improved64).toBeDefined()
   expect(saved.milestones.improved64.reductionPct).toBeGreaterThanOrEqual(50)
@@ -489,6 +488,7 @@ it('completes v0.1 on a 256-part save with disjoint cohorts, honest 256-part sum
     lines: 2,
     run: 3,
     creditedInRun: 0,
+    sortingUnlocked: true,
   }))
   await act(async () => root.render(<FactoryApp />))
 
@@ -526,12 +526,11 @@ it('completes v0.1 on a 256-part save with disjoint cohorts, honest 256-part sum
     await act(async () => vi.advanceTimersByTime(500 * 20))
   }
 
-  // Start factory & finish initial 2-line orders in parallel so neither line hits idle/load timeout
+  // Start factory & finish initial 2-line orders in parallel -> lands on Stage 6 (5/7)
   await clickEl(container.querySelector('.factory-goal-action')!)
   const initialWorkers = [...MockWorker.instances]
   const driven = new Set<MockWorker>(initialWorkers)
   await driveWorkersInterleaved(initialWorkers)
-  await clickEl(container.querySelector('.factory-goal-action')!) // Step 3: 計量結果を確認
   expect(container.querySelector('.factory-goal-count')?.textContent?.trim()).toBe('5/7')
 
   await clickEl(container.querySelector('.factory-goal-action')!) // Open warehouse.py drawer
@@ -540,8 +539,9 @@ it('completes v0.1 on a 256-part save with disjoint cohorts, honest 256-part sum
   await clickEl(container.querySelector('#workspace-python .scoring-run-btn')!)
   expect(await driveBenchmarkWorkers(beforeBench, 'binary')).toBe(totalSuiteCases)
   await clickEl(container.querySelector('#workspace-python .scoring-apply-btn')!)
+  expect(container.querySelector('.factory-goal-count')?.textContent?.trim()).toBe('6/7')
 
-  // Mark all benchmark workers as driven, then drive live factory orders through Step 6 (improved64)
+  // Mark all benchmark workers as driven, then drive live factory orders through Stage 7 (improved64)
   for (const w of MockWorker.instances) {
     if (!beforeBench.has(w)) driven.add(w)
   }
@@ -549,16 +549,20 @@ it('completes v0.1 on a 256-part save with disjoint cohorts, honest 256-part sum
     MockWorker.instances.filter(w => !driven.has(w) && w.run && w.terminate.mock.calls.length === 0)
 
   for (let round = 0; round < 6; round++) {
-    if (container.querySelector('.factory-goal-count')?.textContent?.trim() === '6/7') break
+    if (container.querySelector('.factory-goal-count')?.textContent?.trim() === '7/7') break
     await act(async () => vi.advanceTimersByTime(500))
     const batch = collectPendingLiveWorkers()
     if (batch.length === 0) continue
     for (const w of batch) driven.add(w)
     await driveWorkersInterleaved(batch)
   }
-  expect(container.querySelector('.factory-goal-count')?.textContent?.trim()).toBe('6/7')
+  expect(container.querySelector('.factory-goal-count')?.textContent?.trim()).toBe('7/7')
+  // ClearCelebrationModal opens automatically once on first clear
+  expect(container.querySelector('[role="dialog"]')).not.toBeNull()
+  await clickEl(container.querySelector('[role="dialog"] .bf-title-primary')!)
+  expect(container.querySelector('[role="dialog"]')).toBeNull()
 
-  // Simulate localStorage write failure while completing Step 7 (disjoint 256-part orders)
+  // Simulate localStorage write failure while completing disjoint 256-part endgame milestone (improved256)
   const originalSetItem = Storage.prototype.setItem
   let blockSave = true
   const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
@@ -567,19 +571,18 @@ it('completes v0.1 on a 256-part save with disjoint cohorts, honest 256-part sum
   })
   try {
     for (let round = 0; round < 8; round++) {
-      if (container.querySelector('.factory-goal-count')?.textContent?.trim() === '7/7') break
+      if (container.querySelector('.factory-v01-summary')?.textContent?.includes('256 部品チャレンジ')) break
       await act(async () => vi.advanceTimersByTime(500))
       const batch = collectPendingLiveWorkers()
       if (batch.length === 0) continue
       for (const w of batch) driven.add(w)
       await driveWorkersInterleaved(batch)
     }
-    expect(container.querySelector('.factory-goal-count')?.textContent?.trim()).toBe('7/7')
 
     // Honest 256-part labels (never mislabels 256-part measurements as 64 parts!)
     const summaryText = container.querySelector('.factory-v01-summary')?.textContent ?? ''
-    expect(summaryText).toContain('初回効率化（256 部品実測）')
-    expect(summaryText).toContain('大規模自動化（256 部品実測）')
+    expect(summaryText).toContain('同条件比較（256 部品実測）')
+    expect(summaryText).toContain('256 部品チャレンジ（256 部品実測）')
     expect(summaryText).not.toContain('64 部品')
 
     // Unsaved milestone alert & retry button appear while storage fails
@@ -596,7 +599,7 @@ it('completes v0.1 on a 256-part save with disjoint cohorts, honest 256-part sum
     expect(persisted.milestones?.improved64?.capacity).toBe(256)
     expect(persisted.milestones?.improved256?.capacity).toBe(256)
 
-    // Continuous operation after v0.1 completion (A3): factory keeps producing and crediting revenue
+    // Continuous operation after clear (A3): factory keeps producing and crediting revenue
     const revenueAfterClear = persisted.revenue as number
     await act(async () => vi.advanceTimersByTime(500))
     const postClearBatch = collectPendingLiveWorkers()
@@ -609,13 +612,87 @@ it('completes v0.1 on a 256-part save with disjoint cohorts, honest 256-part sum
     setItemSpy.mockRestore()
   }
 
-  // Reload (remount FactoryApp): immediately shows 7/7 v0.1 summary, NO legacy reset prompt on Goal Card!
+  // Reload (remount FactoryApp): immediately shows 7/7 summary WITHOUT auto-opening modal, and manual button opens it!
   await act(async () => root.unmount())
   root = createRoot(container)
   await act(async () => root.render(<FactoryApp />))
   expect(container.querySelector('.factory-goal-count')?.textContent?.trim()).toBe('7/7')
-  expect(container.querySelector('.factory-v01-summary')?.textContent).toContain('初回効率化（256 部品実測）')
-  expect(container.querySelector('.factory-v01-summary')?.textContent).toContain('大規模自動化（256 部品実測）')
+  expect(container.querySelector('[role="dialog"]')).toBeNull()
+  expect(container.querySelector('.factory-v01-summary')?.textContent).toContain('同条件比較（256 部品実測）')
   expect(container.querySelector('.factory-goal-reset-link')).toBeNull()
   expect(container.querySelector('.factory-goal-action')?.textContent).toContain('工場を起動して続ける')
+  const openReportBtn = Array.from(container.querySelectorAll('.factory-goal-clear-actions button')).find(b => b.textContent?.trim() === '比較結果を見る')!
+  await clickEl(openReportBtn)
+  expect(container.querySelector('[role="dialog"]')).not.toBeNull()
 }, 40_000)
+
+it('plays through new 16-part factory -> first contract (+400 Cr) -> lot depletion & replenish -> 64-part expansion -> sorting unlock', async () => {
+  await act(async () => root.render(<FactoryApp />))
+  const goalTitle = () => container.querySelector('#factory-goal-title')?.textContent
+  const goalCount = () => container.querySelector('.factory-goal-count')?.textContent?.trim()
+
+  const finishLatestOrder = async () => {
+    const worker = [...MockWorker.instances].reverse().find(w => w.run && w.terminate.mock.calls.length === 0)!
+    const { runId, n, target } = worker.run!
+    await worker.emit({ type: 'ready', runId })
+    let lo = 0
+    let hi = n
+    let reqId = 0
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2)
+      reqId += 1
+      await worker.emit({ type: 'weigh', runId, requestId: reqId, index: mid })
+      await act(async () => vi.advanceTimersByTime(500))
+      const reply = worker.commands.find(cmd => cmd.type === 'weighed' && cmd.requestId === reqId)
+      if (!reply || reply.type !== 'weighed') throw new Error('Expected weighed reply')
+      if (reply.weight >= target) hi = mid
+      else lo = mid + 1
+    }
+    await worker.emit({ type: 'finished', runId, index: lo })
+    await act(async () => vi.advanceTimersByTime(500 * 20))
+  }
+
+  // Stage 1: new factory startup
+  expect(goalCount()).toBe('0/7')
+  expect(goalTitle()).toBe('工場を起動する')
+  await clickEl(container.querySelector('.factory-goal-action')!)
+  expect(goalCount()).toBe('1/7')
+  expect(goalTitle()).toBe('初回契約を達成する')
+
+  // Stage 2: accept first contract & ship 3 products -> +400 Cr bonus + 300 Cr revenue = 700 Cr, stock 3/6
+  await clickEl(container.querySelector('.factory-goal-action')!)
+  for (let i = 0; i < 3; i += 1) {
+    await finishLatestOrder()
+    await act(async () => vi.advanceTimersByTime(500))
+  }
+  expect(goalCount()).toBe('2/7')
+  expect(goalTitle()).toBe('在庫を消費して部品ロットを補充する')
+  const afterContract = JSON.parse(localStorage.getItem(factoryProgressKey)!)
+  expect(afterContract).toMatchObject({ revenue: 300, contractBonus: 400, firstContractDone: true })
+
+  // Stage 3: consume remaining 3 parts (3 -> 0/6 depleted) -> balance hits 1,000 Cr -> replenish lot!
+  for (let i = 0; i < 3; i += 1) {
+    await finishLatestOrder()
+    await act(async () => vi.advanceTimersByTime(500))
+  }
+  expect(container.querySelector('.map-live-status')?.textContent).toBe('補充待ち')
+  await clickEl(container.querySelector('.factory-goal-action')!) // 部品ロットを補充する
+  expect(goalCount()).toBe('3/7')
+  expect(goalTitle()).toBe('倉庫を 64 部品へ拡張する')
+
+  // Stage 4: buy 64-part expansion (1,000 Cr) via inline confirm -> finish active order -> 64p applied!
+  await clickEl(container.querySelector('.factory-goal-action')!)
+  const confirmBuyBtn = Array.from(container.querySelectorAll('.factory-goal-confirm button')).find(b => b.textContent?.trim() === '購入する')!
+  await clickEl(confirmBuyBtn)
+  await finishLatestOrder()
+  await act(async () => vi.advanceTimersByTime(500))
+  expect(goalCount()).toBe('4/7')
+  expect(goalTitle()).toBe('仕分け施設（sorting.py）を解放・稼働する')
+
+  // Stage 5: run 64-part sorting replenishment -> unlocks sortingUnlocked & advances to Stage 6!
+  await clickEl(container.querySelector('.factory-goal-action')!)
+  expect(goalCount()).toBe('5/7')
+  expect(goalTitle()).toBe('探索コード（warehouse.py）を改善して適用する')
+  const afterSorting = JSON.parse(localStorage.getItem(factoryProgressKey)!)
+  expect(afterSorting).toMatchObject({ firstContractDone: true, replenishCount: 2, sortingUnlocked: true })
+}, 30_000)

@@ -101,12 +101,22 @@ type FactoryTickTotals = Readonly<{
   scaleBusyTicks: number
 }>
 
+export function lotSizeForCapacity(capacity: number): number {
+  if (capacity >= 256) return 12
+  if (capacity >= 64) return 8
+  return 6
+}
+
 export type FactorySimulationState = Readonly<{
   tick: number
   running: boolean
   seed: number
   supplyTicks: SupplyTicks
   weights: readonly number[]
+  enforceLotDepletion: boolean
+  stockLotSize: number
+  stockRemaining: number
+  stockDepleted: boolean
   fixedReward: number | undefined
   installedLines: LineCount
   lines: Readonly<Record<LineId, ManufacturingLineState>>
@@ -240,6 +250,7 @@ export function createFactorySimulation({
   supplyTicks = 16,
   fixedReward,
   running = false,
+  enforceLotDepletion = false,
 }: {
   seed: number
   sizeOrWeights?: number | readonly number[]
@@ -247,6 +258,7 @@ export function createFactorySimulation({
   supplyTicks?: SupplyTicks
   fixedReward?: number
   running?: boolean
+  enforceLotDepletion?: boolean
 }): FactorySimulationState {
   const generate = typeof sizeOrWeights === 'number'
   const rawWeights = generate ? generateDeterministicWeights(seed, sizeOrWeights) : sizeOrWeights
@@ -269,12 +281,17 @@ export function createFactorySimulation({
     lines[lineId] = { ...lines[lineId], currentOrderId: order.orderId }
   }
 
+  const stockLotSize = lotSizeForCapacity(weights.length)
   return {
     tick: 0,
     running,
     seed,
     supplyTicks,
     weights,
+    enforceLotDepletion,
+    stockLotSize,
+    stockRemaining: stockLotSize,
+    stockDepleted: false,
     fixedReward,
     installedLines,
     lines,
@@ -417,8 +434,15 @@ export function deliverOrderPart(
     status: 'RECEIVED',
     lastDelivery: delivery,
   }
+  const nextStockRemaining = state.enforceLotDepletion
+    ? Math.max(0, state.stockRemaining - 1)
+    : state.stockRemaining > 1
+      ? state.stockRemaining - 1
+      : state.stockLotSize
   return {
     ...state,
+    stockRemaining: nextStockRemaining,
+    stockDepleted: state.enforceLotDepletion && nextStockRemaining === 0,
     lines: { ...state.lines, [lineId]: updatedLine },
     orders: { ...state.orders, [orderId]: updatedOrder },
     deliveredOrders: state.deliveredOrders + 1,
@@ -479,9 +503,28 @@ export function skipFailedOrder(state: FactorySimulationState, lineId: LineId): 
   }
 }
 
+export function countSearchingOrders(
+  lines: Readonly<Record<LineId, ManufacturingLineState>>,
+  orders: Readonly<Record<string, FactoryOrder>>,
+): number {
+  let count = 0
+  for (const id of lineIds) {
+    const line = lines[id]
+    if (!line.installed || !line.currentOrderId) continue
+    const order = orders[line.currentOrderId]
+    if (order && (order.status === 'SEARCHING' || order.status === 'FAILED')) count += 1
+  }
+  return count
+}
+
+export function availableLotStock(state: FactorySimulationState): number {
+  if (!state.enforceLotDepletion) return state.stockLotSize
+  return Math.max(0, state.stockRemaining - countSearchingOrders(state.lines, state.orders))
+}
+
 export function installLineB(state: FactorySimulationState, holdNewOrders = false): FactorySimulationState {
   if (state.installedLines >= 2 && state.lines.B.installed) return state
-  if (holdNewOrders) {
+  if (holdNewOrders || availableLotStock(state) <= 0) {
     return {
       ...state,
       installedLines: 2,
@@ -524,18 +567,23 @@ export function advanceCompletedLines(
   sortedReplacement?: readonly number[],
 ): { state: FactorySimulationState; assignedOrderIds: readonly string[] } {
   const weights = sortedReplacement ? createWarehouse(sortedReplacement, { allowDuplicates: true }) : state.weights
+  const stockLotSize = sortedReplacement ? lotSizeForCapacity(weights.length) : state.stockLotSize
+  const stockRemaining = sortedReplacement ? stockLotSize : state.stockRemaining
   const nextLines: Record<LineId, ManufacturingLineState> = { ...state.lines }
   const nextOrders: Record<string, FactoryOrder> = { ...state.orders }
   let nextOrderNumber = state.nextOrderNumber
   let lastOrderThreshold = state.lastOrderThreshold
   const assignedOrderIds: string[] = []
+  let reserved = countSearchingOrders(nextLines, nextOrders)
 
   for (const lineId of lineIds) {
     const line = nextLines[lineId]
     if (!line.installed) continue
     if (line.status !== 'COMPLETED' && line.currentOrderId !== null) continue
+    if (state.enforceLotDepletion && stockRemaining - reserved <= 0) continue
     const order = createOrderForLine(weights, state.seed, nextOrderNumber, lineId, state.fixedReward, lastOrderThreshold)
     nextOrderNumber += 1
+    reserved += 1
     lastOrderThreshold = { number: order.number, id: order.orderId, requiredWeight: order.requiredWeight }
     nextOrders[order.orderId] = order
     nextLines[lineId] = {
@@ -548,7 +596,8 @@ export function advanceCompletedLines(
     assignedOrderIds.push(order.orderId)
   }
 
-  if (assignedOrderIds.length === 0 && weights === state.weights) {
+  const stockDepleted = state.enforceLotDepletion && stockRemaining === 0
+  if (assignedOrderIds.length === 0 && weights === state.weights && stockDepleted === state.stockDepleted) {
     return { state, assignedOrderIds }
   }
 
@@ -557,6 +606,9 @@ export function advanceCompletedLines(
     state: {
       ...state,
       weights,
+      stockLotSize,
+      stockRemaining,
+      stockDepleted,
       lines: nextLines,
       orders: syncPendingToOrders(pruned, state.scale.active),
       nextOrderNumber,
@@ -564,6 +616,30 @@ export function advanceCompletedLines(
     },
     assignedOrderIds,
   }
+}
+
+/**
+ * Refill the warehouse lot after sorting verification succeeds.
+ * If no line is actively searching, switch immediately to the freshly sorted lot weights;
+ * otherwise keep in-flight search weights intact while refilling remaining lot capacity.
+ */
+export function replenishWarehouseLot(
+  state: FactorySimulationState,
+  sortedReplacement: readonly number[],
+): { state: FactorySimulationState; assignedOrderIds: readonly string[] } {
+  const validated = createWarehouse(sortedReplacement, { allowDuplicates: true })
+  const hasActiveSearch = countSearchingOrders(state.lines, state.orders) > 0
+  if (!hasActiveSearch) {
+    return advanceCompletedLines(state, validated)
+  }
+  const stockLotSize = lotSizeForCapacity(state.weights.length)
+  const refilled: FactorySimulationState = {
+    ...state,
+    stockLotSize,
+    stockRemaining: stockLotSize,
+    stockDepleted: false,
+  }
+  return advanceCompletedLines(refilled)
 }
 
 export function hasClockWork(state: FactorySimulationState, holdNewOrders = false): 'idle' | 'request' | 'weigh' | 'production' {
@@ -575,7 +651,8 @@ export function hasClockWork(state: FactorySimulationState, holdNewOrders = fals
   const weighing = state.scale.active !== null || state.scale.queue.length > 0
   const completed = hasAnyCompletedLine(state)
   if (!producing && !weighing) {
-    if (completed && (!holdNewOrders || allInstalledLinesCompleted(state))) return 'request'
+    if (completed && holdNewOrders && allInstalledLinesCompleted(state)) return 'request'
+    if (completed && !holdNewOrders && availableLotStock(state) > 0) return 'request'
     return 'idle'
   }
   return producing ? 'production' : 'weigh'

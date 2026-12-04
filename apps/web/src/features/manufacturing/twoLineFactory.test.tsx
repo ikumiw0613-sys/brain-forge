@@ -295,7 +295,7 @@ it('starts with 1 line, unlocks Line B with 500 Cr, runs both lines in parallel 
 
 it('attributes deliveries and lastGoodCode to each order executed code during 2-line code revision overlap', async () => {
   localStorage.setItem(factoryProgressKey, JSON.stringify({
-    revenue: 2_000, shipped: 12, expansions: [{ capacity: 64, price: 1_000, applied: true }], lines: 2, run: 1, creditedInRun: 0,
+    revenue: 2_000, shipped: 12, expansions: [{ capacity: 64, price: 1_000, applied: true }], lines: 2, run: 1, creditedInRun: 0, sortingUnlocked: true,
   }))
   const root = createRoot(container)
   const completeSingleWorker = async (worker: TwoLineTestWorker, extraWeighs = 0) => {
@@ -337,8 +337,7 @@ it('attributes deliveries and lastGoodCode to each order executed code during 2-
     // while keeping elapsed time below pythonLimits.idleMs (10s).
     await completeSingleWorker(workerB1, 10)
     await advance(500 * 20)
-    // Review Step 3 -> enters Step 6 (5/7) on the 64-part 2-line factory!
-    await clickButton('計量結果を確認')
+    // On a 64-part factory with sorting unlocked, we are on Stage 6 (5/7) ready to improve warehouse.py!
     expect(container.querySelector('.factory-goal-count')?.textContent?.trim()).toBe('5/7')
 
     // Evaluate and apply a revised code while Line A (ORD-001, old code) is STILL searching.
@@ -381,8 +380,8 @@ it('attributes deliveries and lastGoodCode to each order executed code during 2-
     const workerB3 = TwoLineTestWorker.instances[beforeB3]
     expect(workerB3.run.code).toBe(revisedCode)
     await completeSingleWorker(workerB3)
-    expect(container.querySelector('.factory-goal-count')?.textContent?.trim()).toBe('5/7')
-    expect(container.querySelector('.factory-goal-hint')?.textContent).toContain('進捗 1/3 件')
+    expect(container.querySelector('.factory-goal-count')?.textContent?.trim()).toBe('6/7')
+    expect(container.querySelector('.factory-goal-hint')?.textContent).toContain('1/3 注文')
   } finally {
     await act(async () => root.unmount())
   }
@@ -390,7 +389,7 @@ it('attributes deliveries and lastGoodCode to each order executed code during 2-
 
 it('preserves revised-code efficiency cohort attribution when Line A (revised) and Line B (old) finish in the same resume batch', async () => {
   localStorage.setItem(factoryProgressKey, JSON.stringify({
-    revenue: 2_000, shipped: 12, expansions: [{ capacity: 64, price: 1_000, applied: true }], lines: 2, run: 1, creditedInRun: 0,
+    revenue: 2_000, shipped: 12, expansions: [{ capacity: 64, price: 1_000, applied: true }], lines: 2, run: 1, creditedInRun: 0, sortingUnlocked: true,
   }))
   const root = createRoot(container)
   const searchToAnswer = async (worker: TwoLineTestWorker, extraWeighs = 0) => {
@@ -427,7 +426,6 @@ it('preserves revised-code efficiency cohort attribution when Line A (revised) a
     const ansA1 = await searchToAnswer(workerA1, 10)
     await workerA1.emit({ type: 'finished', runId: workerA1.run.runId, index: ansA1 })
     await advance(500 * 20)
-    await clickButton('計量結果を確認')
     expect(container.querySelector('.factory-goal-count')?.textContent?.trim()).toBe('5/7')
 
     // Evaluate and apply revised code while Line B (ORD-002, old code) is still active.
@@ -456,12 +454,11 @@ it('preserves revised-code efficiency cohort attribution when Line A (revised) a
     await workerB1.emit({ type: 'finished', runId: workerB1.run.runId, index: ansB1 })
 
     // Resuming processes Line A (revised) and Line B (old) in one batch:
-    // Line A's revised cohort (1/3, ~6 weighs) must be preserved and NOT overwritten by Line B's old cohort (2/3, ~31 weighs)!
+    // Line A's revised cohort (1/3, ~6 weighs) must be preserved and NOT overwritten by Line B's old cohort!
     await clickButton('再開')
     const hintText = container.querySelector('.factory-goal-hint')?.textContent ?? ''
-    expect(hintText).toContain('64 部品')
-    expect(hintText).toContain('進捗 1/3 件')
-    const avgMatch = hintText.match(/平均\s+([0-9.]+)\s+回\/注文/)
+    expect(hintText).toContain('1/3 注文')
+    const avgMatch = hintText.match(/平均\s+([0-9.]+)\s+回/)
     expect(avgMatch).not.toBeNull()
     expect(Number(avgMatch![1])).toBeLessThanOrEqual(8)
   } finally {

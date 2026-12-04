@@ -1,3 +1,5 @@
+import { productionTicks } from '../manufacturing/engine'
+import { powerPerWeigh, ticksPerWeigh } from '../warehouse/engine'
 import type { EfficiencyMilestone, FactoryMilestones, LineCount } from './factoryProgress'
 
 export type SearchReceipt = Readonly<{
@@ -52,6 +54,10 @@ export const emptyEfficiencyTrackerState: EfficiencyTrackerState = {
   cohorts256: [],
 }
 
+export function isMainCampaignCleared(milestones: FactoryMilestones): boolean {
+  return Boolean(milestones.improved64)
+}
+
 export function isV01Completed(
   milestones: FactoryMilestones,
   lines: LineCount,
@@ -61,6 +67,48 @@ export function isV01Completed(
     && capacity >= STEP7_MIN_CAPACITY
     && Boolean(milestones.improved64)
     && Boolean(milestones.improved256)
+}
+
+export type ComparisonReport = Readonly<{
+  capacity: number
+  orders: number
+  beforeAvgWeighs: number
+  afterAvgWeighs: number
+  reductionPct: number
+  beforeSearchTicks: number
+  afterSearchTicks: number
+  beforeSearchPower: number
+  afterSearchPower: number
+  /** Single-line theoretical cycle excluding shared-scale queue waiting: search + productionTicks (20). */
+  beforeTheoreticalCycleTicks: number
+  afterTheoreticalCycleTicks: number
+  theoreticalSpeedup: number
+}>
+
+export function computeComparisonReport(milestone: EfficiencyMilestone): ComparisonReport {
+  const beforeSearchTicks = Number((milestone.linearAvgMeasurements * ticksPerWeigh).toFixed(1))
+  const afterSearchTicks = Number((milestone.avgMeasurements * ticksPerWeigh).toFixed(1))
+  const beforeSearchPower = Math.round(milestone.linearAvgMeasurements * powerPerWeigh)
+  const afterSearchPower = Math.round(milestone.avgMeasurements * powerPerWeigh)
+  const beforeTheoreticalCycleTicks = Number((beforeSearchTicks + productionTicks).toFixed(1))
+  const afterTheoreticalCycleTicks = Number((afterSearchTicks + productionTicks).toFixed(1))
+  const theoreticalSpeedup = afterTheoreticalCycleTicks > 0
+    ? Number((beforeTheoreticalCycleTicks / afterTheoreticalCycleTicks).toFixed(2))
+    : 1
+  return {
+    capacity: milestone.capacity,
+    orders: milestone.orders,
+    beforeAvgWeighs: milestone.linearAvgMeasurements,
+    afterAvgWeighs: milestone.avgMeasurements,
+    reductionPct: milestone.reductionPct,
+    beforeSearchTicks,
+    afterSearchTicks,
+    beforeSearchPower,
+    afterSearchPower,
+    beforeTheoreticalCycleTicks,
+    afterTheoreticalCycleTicks,
+    theoreticalSpeedup,
+  }
 }
 
 export function summarizeEfficiencySamples(samples: readonly SearchReceipt[]): EfficiencyProgress | null {

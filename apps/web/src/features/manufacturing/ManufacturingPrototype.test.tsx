@@ -234,7 +234,7 @@ it('starts from the map and holds late measurements, delivery and production acr
     await toggle()
     expect(control().textContent).toBe('一時停止')
     expect(status()).toBe('running')
-    expect(goal()).toBe('初回の生産と部品出荷を確認する')
+    expect(goal()).toBe('初回契約を達成する')
     expect(order()?.textContent).toContain('ORD-001')
     expect(order()?.getAttribute('data-new-order')).toBe('true')
     const worker = TestWorker.instances[0]
@@ -323,10 +323,10 @@ it('starts from the map and holds late measurements, delivery and production acr
     expect(metric('累計売上')).toBe('100 Cr')
     expect(gain()).toBe('+100 Cr')
     expect(container.querySelector('.map-facility-shipment')?.textContent).toContain('出荷済み 1 個')
-    expect(goal()).toBe('倉庫探索の計量コストを確認する')
-    expect(container.querySelector('.factory-goal-hint')?.textContent).toContain(`${count + 1} 回`)
+    expect(goal()).toBe('初回契約を達成する')
+    expect(container.querySelector('.factory-goal-hint')?.textContent).toContain('+400 Cr')
     await act(async () => container.querySelector<HTMLButtonElement>('.factory-goal-action')!.click())
-    expect(goal()).toBe('製造ライン B を増設する')
+    expect(container.querySelector('.factory-goal-hint')?.textContent).toContain('0/3 個')
     expect(document.activeElement?.id).toBe('factory-goal-title')
     const countBeforeOrd2 = TestWorker.instances.length
     await advance(500)
@@ -345,8 +345,8 @@ it('starts from the map and holds late measurements, delivery and production acr
     expect(gain()).toBe('+100 Cr')
     expect(metric('累計売上')).toBe('200 Cr')
     expect(container.querySelector('.map-facility-shipment')?.textContent).toContain('出荷済み 2 個')
-    expect(container.querySelector('.factory-goal-steps summary')?.textContent).toBe('全ステップ 3/7')
-    expect(container.querySelector('.factory-goal-hint')?.textContent).toContain('あと 300 Cr')
+    expect(container.querySelector('.factory-goal-steps summary')?.textContent).toBe('全ステップ 1/7')
+    expect(container.querySelector('.factory-goal-hint')?.textContent).toContain('1/3 個')
   } finally {
     await act(async () => root.unmount())
   }

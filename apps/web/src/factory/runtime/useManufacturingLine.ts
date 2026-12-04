@@ -11,10 +11,12 @@ import {
   applyExpansion,
   buyExpansion,
   buyLineExpansion,
+  completeFirstContract,
   creditShipments,
   emptyFactoryProgress,
   getFactoryProgress,
   recordEfficiencyMilestone,
+  recordReplenishment,
 } from './factoryProgress'
 import type { EfficiencyMilestone, FactoryMilestones, LineCount } from './factoryProgress'
 import {
@@ -30,6 +32,8 @@ import {
   hasClockWork,
   installLineB,
   lineIds,
+  lotSizeForCapacity,
+  replenishWarehouseLot,
   requestWeigh,
   retryLineOrder,
   skipFailedOrder,
@@ -122,6 +126,8 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
   const runId = useRef(0)
   const [preparation, setPreparation] = useState<WarehousePreparation>({ status: 'idle' })
   const preparationRun = useRef<AbortController | null>(null)
+  const lastPrepKind = useRef<'startup' | 'expansion' | 'replenish'>('startup')
+  const replenishSeq = useRef(0)
   const replies = useRef<Map<number, PendingReply>>(new Map())
   const startedOrders = useRef<Record<LineId, Readonly<{ orderId: string; code: string }> | null>>({ A: null, B: null })
   const [program, setProgram] = useState({ active: initialCode, queued: null as string | null })
@@ -353,6 +359,7 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
       return
     }
     const size = pending?.capacity ?? capacity
+    lastPrepKind.current = pending ? 'expansion' : 'startup'
     const run = new AbortController()
     preparationRun.current = run
     setPreparation({ status: 'preparing' })
@@ -384,6 +391,7 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
         installedLines: lines,
         supplyTicks: stoppedLine.supplyTicks,
         running: true,
+        enforceLotDepletion: true,
       })
     }
     if (pending) {
@@ -391,6 +399,48 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
       if (orderA) setUnlockedOrderId(orderA.orderId)
     }
     commit(next)
+  }
+
+  async function replenish(): Promise<boolean> {
+    const state = current.current
+    const { pending, capacity } = getFactoryProgress(account.read())
+    if (!state || pending || preparationRun.current) return false
+    function reject(detail: string) {
+      setPreparation({ status: 'error', detail })
+    }
+    if (!sortingCode.trim()) {
+      reject('sorting.py に関数 sort_parts(a) を定義してください。')
+      return false
+    }
+    lastPrepKind.current = 'replenish'
+    const run = new AbortController()
+    preparationRun.current = run
+    setPreparation({ status: 'preparing' })
+    const lotSeed = seed + replenishSeq.current + 101
+    const result = await runSortingInput(generateUnsortedSupplyWeights(lotSeed, capacity), sortingCode, run.signal)
+    if (preparationRun.current !== run) return false
+    preparationRun.current = null
+    if (result.status !== 'passed') {
+      reject(result.detail)
+      return false
+    }
+    replenishSeq.current += 1
+    account.update(progress => recordReplenishment(progress, capacity), false)
+    setPreparation({ status: 'ready' })
+    const latest = current.current
+    if (!latest) return true
+    const refilled = replenishWarehouseLot(latest, result.output)
+    commit(refilled.state)
+    return true
+  }
+
+  function pause() {
+    if (preparationRun.current) cancelPreparation()
+    const state = current.current
+    if (!state || !state.running) return
+    commit({ ...state, running: false })
+    pythonA.setMeasurementPaused(true)
+    pythonB.setMeasurementPaused(true)
   }
 
   function cancelPreparation() {
@@ -478,12 +528,19 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
 
   const primaryOrder = model ? getLineOrder(model, 'A') : null
   const orderTerms = primaryOrder ? { label: primaryOrder.tierLabel, reward: primaryOrder.reward } : null
+  const defaultLotSize = lotSizeForCapacity(growth.capacity)
+  const inventory = {
+    lotSize: model?.stockLotSize ?? defaultLotSize,
+    remaining: model?.stockRemaining ?? defaultLotSize,
+    depleted: model?.stockDepleted ?? false,
+  } as const
 
   return {
     line,
     search,
     simulation: model,
     metrics,
+    inventory,
     warehouseSize,
     preparation,
     started: model !== null,
@@ -499,8 +556,11 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
     lineBInstalledAt,
     releaseFailedLine,
     revertToLastGoodCode,
+    replenish,
+    pause,
     growth: {
       ...growth,
+      progress: account.progress,
       saved: account.saved,
       purchase(capacity: number) {
         if (preparationRun.current) return false
@@ -517,6 +577,9 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
           commit(installLineB(state, pending))
         }
         return true
+      },
+      completeFirstContract() {
+        return account.update(progress => completeFirstContract(progress), false)
       },
       recordMilestone(key: keyof FactoryMilestones, milestone: EfficiencyMilestone) {
         return account.update(progress => recordEfficiencyMilestone(progress, key, milestone), false)
@@ -542,7 +605,10 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
     toggle: preparation.status === 'preparing' ? () => {
       cancelPreparation()
       if (current.current?.running) toggleRunning()
-    } : !model || preparation.status === 'error' ? () => { void startPreparation() } : toggleRunning,
+    } : preparation.status === 'error' ? () => {
+      if (lastPrepKind.current === 'replenish' && current.current) void replenish()
+      else void startPreparation()
+    } : !model ? () => { void startPreparation() } : toggleRunning,
     reset: resetLine,
   }
 }

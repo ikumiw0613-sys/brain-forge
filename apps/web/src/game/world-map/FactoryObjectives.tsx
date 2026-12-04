@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { FactoryMilestones, LineCount } from '../../factory/runtime/factoryProgress'
+import { computeComparisonReport } from '../../factory/runtime/efficiencyGoals'
 import { factoryGoals } from './factoryGoals'
 import type { FactoryGoalProgress, GoalContext } from './factoryGoals'
 
@@ -16,15 +17,23 @@ export function FactoryObjectives({
   balance = 0,
   scaleUtilization = 0,
   milestones = {},
+  firstContractDone = false,
+  replenishCount = 0,
+  sortingUnlocked = false,
+  stockRemaining = 6,
+  stockLotSize = 6,
+  stockDepleted = false,
   readyToApply = false,
   progressSaved = true,
   onStartFactory,
-  onReview,
-  onPurchaseLineB,
+  onAcceptFirstContract,
+  onReplenish,
   onPurchaseExpansion,
   onResetProgress,
   onRetrySave,
   onOpenWarehouseEditor,
+  onOpenSortingEditor,
+  onOpenClearSummary,
   warehouseHref,
 }: {
   started: boolean
@@ -39,15 +48,23 @@ export function FactoryObjectives({
   balance?: number
   scaleUtilization?: number
   milestones?: FactoryMilestones
+  firstContractDone?: boolean
+  replenishCount?: number
+  sortingUnlocked?: boolean
+  stockRemaining?: number
+  stockLotSize?: number
+  stockDepleted?: boolean
   readyToApply?: boolean
   progressSaved?: boolean
   onStartFactory?: () => void
-  onReview: () => void
-  onPurchaseLineB?: () => boolean
+  onAcceptFirstContract?: () => void
+  onReplenish?: () => void
   onPurchaseExpansion?: (capacity: number) => boolean
   onResetProgress?: () => boolean
   onRetrySave?: () => boolean
   onOpenWarehouseEditor?: () => void
+  onOpenSortingEditor?: () => void
+  onOpenClearSummary?: () => void
   warehouseHref: string
 }) {
   const context: GoalContext = {
@@ -63,6 +80,12 @@ export function FactoryObjectives({
     balance,
     scaleUtilization,
     milestones,
+    firstContractDone,
+    replenishCount,
+    sortingUnlocked,
+    stockRemaining,
+    stockLotSize,
+    stockDepleted,
     readyToApply,
   }
   const title = useRef<HTMLHeadingElement>(null)
@@ -72,14 +95,16 @@ export function FactoryObjectives({
   const pendingFocusRestore = useRef<'action' | 'reset' | null>(null)
   const confirmId = useId()
   const [collapsed, setCollapsed] = useState(false)
-  const [confirmKind, setConfirmKind] = useState<'line-b' | 'cap-64' | 'cap-256' | 'reset-progress' | null>(null)
+  const [confirmKind, setConfirmKind] = useState<'cap-64' | 'reset-progress' | null>(null)
   const [saveNotice, setSaveNotice] = useState<string | null>(null)
 
   const nextIndex = factoryGoals.findIndex(goal => !goal.achieved(context))
   const current = factoryGoals[nextIndex]
   const doneCount = nextIndex === -1 ? factoryGoals.length : nextIndex
   const action = !preparing && current ? current.action(context) : undefined
+  const meter = !preparing && current?.meter ? current.meter(context) : null
   const isLegacyExpanded = (lines > 1 || capacity > 16) && Boolean(current) && Boolean(onResetProgress)
+  const mainReport = milestones.improved64 ? computeComparisonReport(milestones.improved64) : null
 
   useEffect(() => {
     if (confirmKind !== null) {
@@ -94,14 +119,14 @@ export function FactoryObjectives({
   }, [confirmKind])
 
   const hint = preparing
-    ? '初期仕分けを行っています。完了すると工場が自動で稼働を開始します。'
+    ? '仕分け施設で部品ロットを整列搬入しています。完了すると自動で稼働します。'
     : current
       ? current.hint(context)
-      : milestones.improved256
-        ? `${milestones.improved256.capacity} 部品倉庫で平均 ${milestones.improved256.avgMeasurements.toFixed(1)} 回/注文（線形基準 ${milestones.improved256.linearAvgMeasurements.toFixed(1)} 回 · ${milestones.improved256.reductionPct.toFixed(0)}% 削減）を達成しました！`
-        : 'すべての目標を達成しました！'
+      : mainReport
+        ? `${mainReport.capacity} 部品で平均 ${mainReport.afterAvgWeighs.toFixed(1)} 回/注文（線形基準 ${mainReport.beforeAvgWeighs.toFixed(1)} 回 · ${mainReport.reductionPct.toFixed(0)}% 削減）を実証しました！このまま 256 部品倉庫や 2 ライン並列にも挑戦できます。`
+        : '本編のすべてのステップを達成しました！'
 
-  function openConfirmation(kind: 'line-b' | 'cap-64' | 'cap-256' | 'reset-progress') {
+  function openConfirmation(kind: 'cap-64' | 'reset-progress') {
     setSaveNotice(null)
     setConfirmKind(kind)
   }
@@ -112,12 +137,10 @@ export function FactoryObjectives({
     setSaveNotice(null)
   }
 
-  function runConfirmedPurchase() {
+  function runConfirmedAction() {
     setSaveNotice(null)
     let ok = false
-    if (confirmKind === 'line-b' && onPurchaseLineB) ok = onPurchaseLineB()
-    else if (confirmKind === 'cap-64' && onPurchaseExpansion) ok = onPurchaseExpansion(64)
-    else if (confirmKind === 'cap-256' && onPurchaseExpansion) ok = onPurchaseExpansion(256)
+    if (confirmKind === 'cap-64' && onPurchaseExpansion) ok = onPurchaseExpansion(64)
     else if (confirmKind === 'reset-progress' && onResetProgress) ok = onResetProgress()
     if (ok) {
       pendingFocusRestore.current = null
@@ -135,28 +158,38 @@ export function FactoryObjectives({
       data-complete={!current}
       data-collapsed={collapsed}
       data-goal-id={current?.id ?? 'complete'}
+      data-depleted={stockDepleted}
     >
-      <span className="factory-goal-symbol" aria-hidden="true">{current ? '◎' : '✓'}</span>
+      <span className="factory-goal-symbol" aria-hidden="true">{current ? '◎' : '★'}</span>
       <div className="factory-goal-copy" aria-live="polite">
         <p className="factory-goal-label">
-          {current ? '現在の目標' : 'Brain Forge v0.1 達成'}
+          <span className="factory-goal-stage">{current ? current.stageLabel : 'CLEAR'}</span>
+          {' · '}
+          {current ? '現在の目標' : '本編クリア'}
           <span className="factory-goal-count"> {doneCount}/{factoryGoals.length}</span>
         </p>
         <h2 id="factory-goal-title" ref={title} tabIndex={-1}>
-          {current?.title ?? '高速自動化ラインを完成'}
+          {current?.title ?? '同条件での改善効果を実証！'}
         </h2>
         {!collapsed && <p className="factory-goal-hint">{hint}</p>}
 
-        {!collapsed && !current && (milestones.improved64 || milestones.improved256) && (
-          <div className="factory-v01-summary" role="region" aria-label="Brain Forge v0.1 達成サマリー">
-            {milestones.improved64 && (
-              <p>
-                <strong>初回効率化（{milestones.improved64.capacity} 部品実測）</strong>：平均 {milestones.improved64.avgMeasurements.toFixed(1)} 回（線形基準 {milestones.improved64.linearAvgMeasurements.toFixed(1)} 回 · <strong>{milestones.improved64.reductionPct.toFixed(0)}% 削減</strong>）
-              </p>
-            )}
+        {!collapsed && meter && (
+          <div className="factory-goal-meter" data-ready={Boolean(meter.ready)}>
+            <div className="factory-goal-meter-head">
+              <span>{meter.label}</span>
+            </div>
+            <progress max={meter.max} value={meter.value} aria-label={meter.label} />
+          </div>
+        )}
+
+        {!collapsed && !current && mainReport && (
+          <div className="factory-v01-summary" role="region" aria-label="同条件比較サマリー">
+            <p>
+              <strong>同条件比較（{mainReport.capacity} 部品実測）</strong>：平均 {mainReport.afterAvgWeighs.toFixed(1)} 回（線形基準 {mainReport.beforeAvgWeighs.toFixed(1)} 回 · <strong>-{mainReport.reductionPct.toFixed(0)}% 削減</strong>）
+            </p>
             {milestones.improved256 && (
               <p>
-                <strong>大規模自動化（{milestones.improved256.capacity} 部品実測）</strong>：平均 {milestones.improved256.avgMeasurements.toFixed(1)} 回（線形基準 {milestones.improved256.linearAvgMeasurements.toFixed(1)} 回 · <strong>{milestones.improved256.reductionPct.toFixed(0)}% 削減</strong>）
+                <strong>256 部品チャレンジ（{milestones.improved256.capacity} 部品実測）</strong>：平均 {milestones.improved256.avgMeasurements.toFixed(1)} 回（線形基準 {milestones.improved256.linearAvgMeasurements.toFixed(1)} 回 · <strong>-{milestones.improved256.reductionPct.toFixed(0)}% 削減</strong>）
               </p>
             )}
           </div>
@@ -187,16 +220,12 @@ export function FactoryObjectives({
             aria-label="操作の確認"
           >
             <p>
-              {confirmKind === 'line-b'
-                ? '500 Cr で製造ライン B を増設しますか？'
-                : confirmKind === 'cap-64'
-                  ? '1,000 Cr で倉庫を 64 部品へ拡張しますか？'
-                  : confirmKind === 'cap-256'
-                    ? '3,000 Cr で倉庫を 256 部品へ拡張しますか？'
-                    : '設備・資金・目標進行を 16 部品・1 ラインへ戻します（書いた Python コードは残ります）。'}
+              {confirmKind === 'cap-64'
+                ? '1,000 Cr で倉庫を 64 部品へ拡張しますか？'
+                : '設備・資金・目標進行を 16 部品・1 ラインへ戻します（書いた Python コードは残ります）。'}
             </p>
             <div className="factory-goal-confirm-actions">
-              <button type="button" className="factory-goal-action" onClick={runConfirmedPurchase}>
+              <button type="button" className="factory-goal-action" onClick={runConfirmedAction}>
                 {confirmKind === 'reset-progress' ? '最初に戻す' : '購入する'}
               </button>
               <button type="button" className="factory-goal-secondary" onClick={cancelConfirmation}>
@@ -208,14 +237,29 @@ export function FactoryObjectives({
         )}
       </div>
 
-      {!collapsed && !confirmKind && !current && !started && !preparing && onStartFactory && (
-        <button className="factory-goal-action" type="button" onClick={onStartFactory}>
-          {sortingError ? '仕分けを再試行' : '工場を起動して続ける'}
-        </button>
+      {!collapsed && !confirmKind && !current && (
+        <div className="factory-goal-clear-actions">
+          {!started && !preparing && onStartFactory && (
+            <button className="factory-goal-action" type="button" onClick={onStartFactory}>
+              {sortingError ? '仕分けを再試行' : '工場を起動して続ける'}
+            </button>
+          )}
+          {started && stockDepleted && !preparing && !pendingCapacity && onReplenish && (
+            <button className="factory-goal-action" type="button" onClick={onReplenish}>
+              部品ロットを補充する
+            </button>
+          )}
+          {onOpenClearSummary && (
+            <button className="factory-goal-secondary" type="button" onClick={onOpenClearSummary}>
+              比較結果を見る
+            </button>
+          )}
+        </div>
       )}
+
       {!collapsed && !confirmKind && action === 'start' && onStartFactory && (
         <button className="factory-goal-action" type="button" onClick={onStartFactory}>
-          {sortingError ? '仕分けを再試行' : '工場を起動'}
+          {sortingError ? '仕分けを再試行' : '工場を起動する'}
         </button>
       )}
       {!collapsed && !confirmKind && action === 'resume' && onStartFactory && (
@@ -223,28 +267,21 @@ export function FactoryObjectives({
           再開
         </button>
       )}
-      {!collapsed && !confirmKind && action === 'review' && (
+      {!collapsed && !confirmKind && action === 'accept-contract' && onAcceptFirstContract && (
         <button
           className="factory-goal-action"
           type="button"
           onClick={() => {
             title.current?.focus()
-            onReview()
+            onAcceptFirstContract()
           }}
         >
-          計量結果を確認
+          初回契約を受注（+400 Cr）
         </button>
       )}
-      {!collapsed && !confirmKind && action === 'buy-line-b' && onPurchaseLineB && (
-        <button
-          ref={actionButtonRef}
-          className="factory-goal-action"
-          type="button"
-          aria-expanded={false}
-          aria-controls={confirmId}
-          onClick={() => openConfirmation('line-b')}
-        >
-          ライン B を増設（500 Cr）
+      {!collapsed && !confirmKind && action === 'replenish' && onReplenish && (
+        <button className="factory-goal-action" type="button" onClick={onReplenish}>
+          部品ロットを補充する
         </button>
       )}
       {!collapsed && !confirmKind && action === 'buy-64' && onPurchaseExpansion && (
@@ -259,17 +296,24 @@ export function FactoryObjectives({
           64 部品へ拡張（1,000 Cr）
         </button>
       )}
-      {!collapsed && !confirmKind && action === 'buy-256' && onPurchaseExpansion && (
-        <button
-          ref={actionButtonRef}
-          className="factory-goal-action"
-          type="button"
-          aria-expanded={false}
-          aria-controls={confirmId}
-          onClick={() => openConfirmation('cap-256')}
-        >
-          256 部品へ拡張（3,000 Cr）
-        </button>
+      {!collapsed && !confirmKind && action === 'open-sorting' && (
+        <div className="factory-goal-clear-actions">
+          {onReplenish && (
+            <button className="factory-goal-action" type="button" onClick={onReplenish}>
+              64 部品ロットを仕分け搬入
+            </button>
+          )}
+          {onOpenSortingEditor && (
+            <button
+              className="factory-goal-secondary"
+              type="button"
+              aria-controls="workspace-sorting"
+              onClick={onOpenSortingEditor}
+            >
+              sorting.py を開く
+            </button>
+          )}
+        </div>
       )}
       {!collapsed && !confirmKind && action === 'warehouse' && (
         onOpenWarehouseEditor ? (

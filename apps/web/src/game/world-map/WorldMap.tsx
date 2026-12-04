@@ -25,7 +25,10 @@ import type { FactoryOrderStatusData } from '../warehouse/FactoryOrderStatus'
 import { MapEventLog, MapPythonActions, MapPythonEditor } from './MapOperations'
 import type { MapDelivery, MapEditorData } from './MapOperations'
 import { FactoryObjectives } from './FactoryObjectives'
+import { ClearCelebrationModal } from './ClearCelebrationModal'
+import { factoryGoals, isMainCampaignCleared } from './factoryGoals'
 import type { FactoryGoalProgress } from './factoryGoals'
+import { playGameSfx } from '../audio/gameAudio'
 import { narrowSite, wideSite } from './siteLayout'
 import './worldMap.css'
 
@@ -65,8 +68,8 @@ const shipmentFeedbackTicks = 4
 const narrowQuery = '(max-width: 720px)'
 function subscribeToViewport(update: () => void) {
   const media = window.matchMedia?.(narrowQuery)
-  media?.addEventListener('change', update)
-  return () => media?.removeEventListener('change', update)
+  media?.addEventListener?.('change', update)
+  return () => media?.removeEventListener?.('change', update)
 }
 function isNarrowViewport() { return window.matchMedia?.(narrowQuery).matches ?? false }
 
@@ -94,12 +97,17 @@ type MapActivity = {
   elapsedTicks?: number
   completed?: number
   partsDispatched?: number
-  goals?: FactoryGoalProgress & { review: () => void }
+  goals?: FactoryGoalProgress & { review: () => void; acceptFirstContract?: () => void }
   order?: { readonly id: string; readonly requiredWeight: number }
   editor?: MapEditorData
   sortingEditor?: ReactNode
   workspace?: WorkspaceLayout
   growthData?: WarehouseGrowthData & FactoryOrderStatusData
+  inventory?: Readonly<{ lotSize: number; remaining: number; depleted: boolean }>
+  onReplenish?: () => void
+  onOpenTitle?: () => void
+  audioMuted?: boolean
+  onToggleAudio?: () => void
 }
 
 function lineStatusDescriptor(line: FactoryLineMetric, running: boolean, started: boolean) {
@@ -128,7 +136,8 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
   speed = 1, onChangeSpeed, onReset,
   running = false, started = false, preparation, onToggleRunning, machineStatus,
   progress = 0, delivery = null, shipment = null, revenue = 0, revenueRate = 0, windowTicks = 0, elapsedTicks,
-  completed, partsDispatched, goals, order, editor, sortingEditor, workspace, growthData }: MapActivity) {
+  completed, partsDispatched, goals, order, editor, sortingEditor, workspace, growthData,
+  inventory, onReplenish, onOpenTitle, audioMuted = false, onToggleAudio }: MapActivity) {
   const narrow = useSyncExternalStore(subscribeToViewport, isNarrowViewport)
   const layout = narrow ? narrowSite : wideSite
   const grid = useId()
@@ -138,6 +147,7 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
   const [viewMode, setViewMode] = useState<'3d' | '2d'>(() => (webglSupported && metrics ? '3d' : '2d'))
   const show3D = viewMode === '3d' && webglSupported && Boolean(metrics)
   const openPythonEditor = () => setOpenWindowRequest(current => ({ id: 'python', nonce: (current?.nonce ?? 0) + 1 }))
+  const openSortingEditor = () => setOpenWindowRequest(current => ({ id: 'sorting', nonce: (current?.nonce ?? 0) + 1 }))
   const preparing = preparation?.status === 'preparing'
   const sortingError = preparation?.status === 'error'
   const searchFailed = editor?.report.status === 'failed' || (editor?.report.status === 'finished' && !editor.report.verified)
@@ -205,13 +215,15 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
   const shipmentGain = recentShipment && recentShipment.revenueDelta > 0
     ? `+${recentShipment.revenueDelta.toLocaleString('ja-JP')} Cr` : undefined
 
-  // Auto-fading latest event toast pill for non-intrusive status visibility over the 3D scene
+  // Auto-fading latest event toast pill & floating +Cr popup + Web Audio shipment chime
   const [toastText, setToastText] = useState<string | null>(null)
+  const [creditPopup, setCreditPopup] = useState<Readonly<{ key: string; text: string }> | null>(null)
   const lastShipmentKey = useRef<string | null>(null)
   useEffect(() => {
     if (!shipment) {
       lastShipmentKey.current = null
       setToastText(null)
+      setCreditPopup(null)
       return
     }
     const key = `${shipment.tick}:${shipment.orderId}:${shipment.shipped}`
@@ -220,9 +232,96 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
     const lineTag = shipment.lineId ? ` [ライン${shipment.lineId}]` : ''
     const gainTag = shipment.revenueDelta > 0 ? ` +${shipment.revenueDelta.toLocaleString('ja-JP')} Cr` : ''
     setToastText(`✓ 出荷完了 ${shipment.orderId}${lineTag}${gainTag}`)
-    const timer = window.setTimeout(() => setToastText(null), 3200)
+    if (shipment.revenueDelta > 0) {
+      playGameSfx('shipment', audioMuted)
+      if (typeof document === 'undefined' || !document.hidden) {
+        setCreditPopup({ key, text: `+${shipment.revenueDelta.toLocaleString('ja-JP')} Cr` })
+      }
+    }
+    const timer = window.setTimeout(() => {
+      setToastText(null)
+      setCreditPopup(null)
+    }, 3200)
     return () => window.clearTimeout(timer)
-  }, [shipment])
+  }, [shipment, audioMuted])
+
+  // Stage progression derivation (purely from factoryGoals) for stage banners, workspace tone, and clear celebration modal
+  const currentGoalIndex = useMemo(() => {
+    if (!goals) return -1
+    return factoryGoals.findIndex(goal => !goal.achieved({
+      started,
+      completed: completed ?? 0,
+      progress: goals,
+      paused: started && !running,
+      preparing,
+      sortingError,
+      capacity: growthData?.growth.capacity ?? 16,
+      pendingCapacity: growthData?.growth.pending?.capacity,
+      lines: growthData?.growth.lines ?? 1,
+      balance: growthData ? growthData.growth.balance : revenue,
+      scaleUtilization: metrics?.scaleUtilization ?? 0,
+      milestones: growthData?.growth.milestones ?? {},
+      firstContractDone: growthData?.growth.firstContractDone ?? false,
+      replenishCount: growthData?.growth.replenishCount ?? 0,
+      sortingUnlocked: growthData?.growth.sortingUnlocked ?? false,
+      stockRemaining: inventory?.remaining ?? 6,
+      stockLotSize: inventory?.lotSize ?? 6,
+      stockDepleted: inventory?.depleted ?? false,
+      readyToApply: Boolean(
+        editor?.evaluation
+        && !editor.evaluation.scoring.running
+        && editor.evaluation.applyEligibility.reason === 'evaluated-pass',
+      ),
+    }))
+  }, [
+    goals, started, completed, running, preparing, sortingError,
+    growthData, revenue, metrics?.scaleUtilization, inventory, editor?.evaluation,
+  ])
+
+  const workspaceStageTone: 'quiet' | 'sorting' | 'python' | 'normal' = !goals || currentGoalIndex === -1
+    ? 'normal'
+    : currentGoalIndex <= 3
+      ? 'quiet'
+      : currentGoalIndex === 4
+        ? 'sorting'
+        : 'python'
+
+  const mainCleared = isMainCampaignCleared(growthData?.growth.milestones ?? {})
+  const [clearModalOpen, setClearModalOpen] = useState(false)
+  const wasMainCleared = useRef(mainCleared)
+  useEffect(() => {
+    if (!wasMainCleared.current && mainCleared) {
+      setClearModalOpen(true)
+      playGameSfx('clear', audioMuted)
+    }
+    wasMainCleared.current = mainCleared
+  }, [mainCleared, audioMuted])
+
+  const effectiveStageRank = currentGoalIndex === -1 ? factoryGoals.length : currentGoalIndex
+  const prevStageRank = useRef(effectiveStageRank)
+  const [stageBanner, setStageBanner] = useState<string | null>(null)
+  useEffect(() => {
+    if (!started) {
+      prevStageRank.current = effectiveStageRank
+      setStageBanner(null)
+      return
+    }
+    if (effectiveStageRank > prevStageRank.current) {
+      const prevGoal = factoryGoals[prevStageRank.current]
+      const nextGoal = factoryGoals[effectiveStageRank]
+      if (prevGoal && nextGoal) {
+        setStageBanner(`${prevGoal.stageLabel} CLEAR → ${nextGoal.stageLabel}: ${nextGoal.title}`)
+        playGameSfx('stage', audioMuted)
+      }
+    }
+    prevStageRank.current = effectiveStageRank
+  }, [started, effectiveStageRank, audioMuted])
+
+  useEffect(() => {
+    if (!stageBanner) return
+    const timer = window.setTimeout(() => setStageBanner(null), 3500)
+    return () => window.clearTimeout(timer)
+  }, [stageBanner])
 
   const facilityActivities: Record<FacilityKind, FacilityActivity> = {
     warehouse: { ...warehouseState, details: warehouseDetails },
@@ -454,6 +553,15 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
                 <dt>設備</dt>
                 <dd>{(growthData?.growth.capacity ?? 16)} <small>部品</small> · {installedLines}<small>/2L</small></dd>
               </div>
+              {inventory && (
+                <div data-depleted={inventory.depleted}>
+                  <dt>在庫</dt>
+                  <dd>
+                    {inventory.remaining}<small>/{inventory.lotSize}</small>
+                    {inventory.depleted && <span className="map-bottleneck-tag">空</span>}
+                  </dd>
+                </div>
+              )}
               {metrics && (
                 <div data-bottleneck={metrics.scaleUtilization >= 75}>
                   <dt>計量負荷</dt>
@@ -470,8 +578,20 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
             <div className="map-header-status">
               {elapsedTicks !== undefined && <span>{elapsedTicks.toLocaleString('ja-JP')} Tick</span>}
               <span className="map-live-status" role="status" data-state={runState}>
-                {preparing || sortingError ? sortingActivity : running ? '稼働中' : searchFailed ? '探索エラー' : started ? '一時停止中' : '停止中'}
+                {preparing || sortingError ? sortingActivity : inventory?.depleted && started ? '補充待ち' : running ? '稼働中' : searchFailed ? '探索エラー' : started ? '一時停止中' : '停止中'}
               </span>
+              {onToggleAudio && (
+                <button
+                  type="button"
+                  className="map-audio-toggle"
+                  aria-pressed={!audioMuted}
+                  aria-label={audioMuted ? '効果音をオンにする' : '効果音をミュートする'}
+                  title={audioMuted ? '効果音 OFF' : '効果音 ON'}
+                  onClick={onToggleAudio}
+                >
+                  {audioMuted ? '🔇' : '🔊'}
+                </button>
+              )}
             </div>
 
             <details className="map-growth">
@@ -480,6 +600,15 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
                 {growthData?.growth.pending ? ' · 適用待ち' : ''}
               </summary>
               <div className="map-growth-popover" onWheel={event => event.stopPropagation()}>
+                {onOpenTitle && (
+                  <button
+                    type="button"
+                    className="map-menu-title-btn"
+                    onClick={onOpenTitle}
+                  >
+                    タイトル画面へ戻る
+                  </button>
+                )}
                 <nav className="map-nav map-menu-nav" aria-label="工場内ナビゲーション">
                   {navigation.map(({ label, route, icon }) => (
                     <a key={route} href={`${import.meta.env.BASE_URL}${route}`} aria-current={route === routes.map ? 'page' : undefined}>
@@ -549,6 +678,12 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
                 balance={growthData ? growthData.growth.balance : revenue}
                 scaleUtilization={metrics?.scaleUtilization ?? 0}
                 milestones={growthData?.growth.milestones ?? {}}
+                firstContractDone={growthData?.growth.firstContractDone ?? false}
+                replenishCount={growthData?.growth.replenishCount ?? 0}
+                sortingUnlocked={growthData?.growth.sortingUnlocked ?? false}
+                stockRemaining={inventory?.remaining ?? 6}
+                stockLotSize={inventory?.lotSize ?? 6}
+                stockDepleted={inventory?.depleted ?? false}
                 readyToApply={Boolean(
                   editor?.evaluation
                   && !editor.evaluation.scoring.running
@@ -556,20 +691,39 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
                 )}
                 progressSaved={growthData?.growth.saved ?? true}
                 onStartFactory={onToggleRunning}
-                onReview={goals.review}
-                onPurchaseLineB={growthData?.growth.purchaseLineB}
-                onPurchaseExpansion={growthData?.growth.purchase}
+                onAcceptFirstContract={goals.acceptFirstContract}
+                onReplenish={onReplenish ? () => {
+                  playGameSfx('replenish', audioMuted)
+                  onReplenish()
+                } : undefined}
+                onPurchaseExpansion={growthData ? (cap: number) => {
+                  const ok = growthData.growth.purchase(cap)
+                  if (ok) playGameSfx('upgrade', audioMuted)
+                  return ok
+                } : undefined}
                 onResetProgress={growthData?.growth.reset}
                 onRetrySave={growthData?.growth.retrySave}
                 onOpenWarehouseEditor={editor && workspace ? openPythonEditor : undefined}
+                onOpenSortingEditor={sortingEditor && workspace ? openSortingEditor : undefined}
+                onOpenClearSummary={mainCleared ? () => setClearModalOpen(true) : undefined}
                 warehouseHref={`${import.meta.env.BASE_URL}${routes.warehouse}`}
               />
             </div>
           )}
 
           {/* Floating top-center transient notifications & alerts */}
-          {(lineBJustInstalled || sortingError || (!running && searchFailed) || toastText || preparation?.status === 'ready') && (
+          {(stageBanner || creditPopup || lineBJustInstalled || sortingError || (!running && searchFailed) || toastText || preparation?.status === 'ready') && (
             <div className="map-hud-alerts">
+              {stageBanner && (
+                <p className="map-stage-banner" role="status" aria-live="polite">
+                  <span aria-hidden="true">★</span> {stageBanner}
+                </p>
+              )}
+              {creditPopup && !sortingError && !searchFailed && (
+                <p key={creditPopup.key} className="map-credit-popup" aria-hidden="true">
+                  {creditPopup.text}
+                </p>
+              )}
               {lineBJustInstalled && (
                 <p className="map-line-b-banner" role="status">
                   <span aria-hidden="true">✓</span> 製造ラインBを増設しました（2ライン並列製造・共有計量機で稼働）
@@ -661,6 +815,7 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
               defaultTab={sortingEditor ? 'sorting' : 'python'}
               startMinimized
               drawerMode
+              stageTone={workspaceStageTone}
               openWindowRequest={openWindowRequest}
               titleActions={{ python: <MapPythonActions {...editor} /> }}
               panels={{
@@ -672,6 +827,20 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
               }}
             />
           ) : performance}
+
+          {growthData && (
+            <ClearCelebrationModal
+              open={clearModalOpen}
+              milestones={growthData.growth.milestones}
+              shipped={growthData.growth.shipped}
+              balance={growthData.growth.balance}
+              onContinue={() => setClearModalOpen(false)}
+              onReturnToTitle={onOpenTitle ? () => {
+                setClearModalOpen(false)
+                onOpenTitle()
+              } : undefined}
+            />
+          )}
         </div>
 
         {/* 2.5D blueprint legend (only shown in 2.5D mode so 3D viewport keeps full height) */}

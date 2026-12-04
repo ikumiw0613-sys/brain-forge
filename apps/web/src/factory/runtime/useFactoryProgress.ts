@@ -69,20 +69,29 @@ export function restoreFactoryProgress(value: unknown): FactoryProgress {
     creditedInRun,
     contractBonus: rawContractBonus,
     milestones: rawMilestones,
+    firstContractDone: rawFirstContractDone,
+    replenishCount: rawReplenishCount,
+    sortingUnlocked: rawSortingUnlocked,
   } = value as Partial<FactoryProgress>
   const lines = parseLines(rawLines)
   const milestones = parseMilestones(rawMilestones)
   const contractBonus = rawContractBonus === undefined ? 0 : rawContractBonus
+  const firstContractDone = rawFirstContractDone === undefined ? false : rawFirstContractDone
+  const replenishCount = rawReplenishCount === undefined ? 0 : rawReplenishCount
+  const sortingUnlocked = rawSortingUnlocked === undefined ? false : rawSortingUnlocked
   if (
     lines === null
     || milestones === null
+    || typeof firstContractDone !== 'boolean'
+    || typeof sortingUnlocked !== 'boolean'
+    || !isCounter(replenishCount)
     || !isCounter(contractBonus)
     || !isCounter(revenue)
     || !isCounter(shipped)
     || !isCounter(run)
     || !isCounter(creditedInRun)
     || creditedInRun > shipped
-    || (run === 0 && (shipped !== 0 || revenue !== 0 || contractBonus !== 0))
+    || (run === 0 && (shipped !== 0 || revenue !== 0 || contractBonus !== 0 || firstContractDone || replenishCount !== 0 || sortingUnlocked))
     || !Array.isArray(expansions)
     || expansions.length > warehouseExpansions.length
   ) {
@@ -100,6 +109,9 @@ export function restoreFactoryProgress(value: unknown): FactoryProgress {
     creditedInRun,
     contractBonus,
     milestones,
+    firstContractDone,
+    replenishCount,
+    sortingUnlocked,
   }
   return getFactoryProgress(progress).balance >= 0 ? progress : emptyFactoryProgress
 }

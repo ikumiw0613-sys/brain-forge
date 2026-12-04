@@ -12,14 +12,17 @@ import {
 import type { LineId } from '../../factory/runtime/factorySimulation'
 import {
   advanceEfficiencyTracker,
+  computeComparisonReport,
   emptyEfficiencyTrackerState,
   evaluateEfficiencyGoal,
+  isMainCampaignCleared,
   isV01Completed,
   selectCohortSamples,
   summarizeEfficiencySamples,
 } from '../../factory/runtime/efficiencyGoals'
 import type { SearchReceipt } from '../../factory/runtime/efficiencyGoals'
-import { factoryGoals } from './factoryGoals'
+import { emptyFactoryProgress } from '../../factory/runtime/factoryProgress'
+import { deriveSavedStageSummary, factoryGoals } from './factoryGoals'
 
 const testSeeds = [42, 123, 456, 789, 2026] as const
 
@@ -214,7 +217,15 @@ describe('factoryGoals efficiency criteria (anti-idling & multi-algorithm fairne
     const reloadContext = {
       started: false,
       completed: 0,
-      progress: { first: null, reviewed: false, revised: null, sample64: null, sample256: null },
+      progress: {
+        first: null,
+        reviewed: false,
+        revised: null,
+        sample64: null,
+        sample256: null,
+        firstContract: { accepted: false, shipped: 0, target: 3, reward: 400 },
+        appliedIn64: false,
+      },
       paused: false,
       preparing: false,
       sortingError: false,
@@ -223,7 +234,43 @@ describe('factoryGoals efficiency criteria (anti-idling & multi-algorithm fairne
       balance: 5_000,
       scaleUtilization: 0,
       milestones: completedMilestones,
+      firstContractDone: false,
+      replenishCount: 0,
+      sortingUnlocked: false,
+      stockRemaining: 12,
+      stockLotSize: 12,
+      stockDepleted: false,
     }
     expect(factoryGoals.every(goal => goal.achieved(reloadContext))).toBe(true)
+    expect(isMainCampaignCleared(completedMilestones)).toBe(true)
+
+    const report = computeComparisonReport({
+      capacity: 64,
+      orders: 3,
+      avgMeasurements: 6,
+      linearAvgMeasurements: 34,
+      reductionPct: 82.4,
+    })
+    expect(report).toMatchObject({
+      beforeAvgWeighs: 34,
+      afterAvgWeighs: 6,
+      beforeSearchTicks: 34,
+      afterSearchTicks: 6,
+      beforeSearchPower: 340,
+      afterSearchPower: 60,
+      beforeTheoreticalCycleTicks: 54,
+      afterTheoreticalCycleTicks: 26,
+      theoreticalSpeedup: 2.08,
+    })
+
+    expect(deriveSavedStageSummary(emptyFactoryProgress).stageText).toContain('STAGE 1/7')
+    expect(deriveSavedStageSummary({ ...emptyFactoryProgress, firstContractDone: true }).stageText).toContain('STAGE 3/7')
+    expect(deriveSavedStageSummary({ ...emptyFactoryProgress, replenishCount: 1 }).stageText).toContain('STAGE 4/7')
+    expect(deriveSavedStageSummary({
+      ...emptyFactoryProgress,
+      expansions: [{ capacity: 64, price: 1_000, applied: true }],
+    }).stageText).toContain('STAGE 5/7')
+    expect(deriveSavedStageSummary({ ...emptyFactoryProgress, sortingUnlocked: true }).stageText).toContain('STAGE 6/7')
+    expect(deriveSavedStageSummary({ ...emptyFactoryProgress, milestones: { improved64: firstThree.newlyRecorded[0].milestone } }).cleared).toBe(true)
   })
 })
