@@ -197,3 +197,46 @@ Round 1（`TOPIC-001`）のうち、**ステップ4の操作案内を直し、�
   5. `FactoryObjectives.tsx` に `confirmRef` フォーカス移動とキャンセル時の起点ボタン復帰を実装。
   6. 効率判定ドメインロジックを `apps/web/src/factory/runtime/efficiencyGoals.ts` へ移設し、`game/world-map/factoryGoals.ts` は UI 表示・React フックに責務分離。
 - **補足（再レビュー試行）**: 修正後の全テスト（Vitest 33 ファイル・284 テスト / pytest 157 passed / lint / typecheck / contracts:verify / build）通過後に Codex CLI 再レビューを実行したが、Codex 側の利用上限（1:59 AM まで）到達により中断。全 6 件の指摘は実装・テストで解消済みであることを記録。
+
+---
+
+## TOPIC-005 設計議論（Brain Forge のゲーム体験化：タイトル画面・4 チャプター・手触り演出・クリア画面）
+
+### Round 1（Codex CLI `--mode proposal --round 1 --sandbox read-only`）
+
+- **判定**: **要修正**
+- **主な指摘（原文要約）**:
+  1. **`/` 入口変更時の互換性仕様の明確化**: `/?from=factory`、`/?mode=calibration`、通常 `/`、`/map/`、`/map/?screen=title` の各表示・戻り先・ブラウザー戻るの挙動と既存テスト（`GameLayout.test.tsx`, `CalibrationFlow.test.tsx`, `FactoryApp.test.tsx` 等）との関係を明記する。
+  2. **タイトル表示中と復帰時の工場稼働状態**: タイトル背景で工場を「稼働させる」のか「停止プレビュー」にするのか、「タイトル画面へ戻る」でアンマウントするか重ねるか（稼働中なら一時停止するか）を明確化する。
+  3. **新規セーブ判定の厳格化**: `shipped / expansions / lines` だけでなく `revenue / contractBonus / milestones` を含め、`useFactoryProgress` の永続化正本に基づく判定関数を定義し、「はじめからやり直す」は既存 `growth.reset()`（保存失敗時に画面・メモリーだけリセットしない・両下書き＆レイアウト保持）をそのまま再利用する。
+  4. **章遷移と進捗バー・クリア画面表示値の厳密定義**: 章は既存 7 目標から純粋関数で導出し、セッション内単調増加時のみバナーを発火して再読込・途中再開で誤発火させない。購入済み・適用待ちのバー表示、およびクリア画面の累計出荷・所持金が「現在値表示」であること（保存スキーマ無変更）を明記する。
+  5. **設計原則との整合（PRINCIPLES §1.3 / §1.8）**: CH.3 でボタンだけを強く点滅させて指示作業化せず、混雑率・計量ログの観察から自然に `warehouse.py` へ至る控えめな強調に留める。性能ランク称号（S/A/B 等）はベンチマーク目的化を招くため廃止し、達成を祝う純粋なクリアバッジのみにする。
+- **Antigravity の対応（Round 2 改訂方針）**:
+  - 指摘 1〜5 をすべて採用し、`ai-team/PROPOSAL.md`（Round 2）へ具体的な遷移表・純粋関数仕様・保存失敗/再読込/バックグラウンドタブ時のエッジケース仕様を明文化して再レビューを実施する。
+
+---
+
+### Round 2（ユーザー指定 7 段階フロー案に対する Codex CLI `--mode proposal --round 2 --sandbox read-only`）
+
+- **判定**: **要修正**
+- **主な指摘（原文要約）**:
+  1. **Stage 4（64 部品拡張）と Stage 5（仕分け解放）の順序矛盾**: 現行 `useManufacturingLine.ts` は 64 部品拡張適用前に `sorting.py` を実行するため、Stage 5 で初めて仕分けを解放する説明と衝突する。拡張時の仕分けと拡張後の仕分け補充の役割・解放タイミングを整理すること。
+  2. **在庫消費・補充（`stockRemaining / stockLotSize`）の責務と状態遷移**: `factorySimulation.ts`・`useManufacturingLine.ts`・出荷・仕分け結果・注文再開の接続を明記し、未整列ロットが探索前に必ず整列される仕組みを保証すること。
+  3. **既存 7 目標（ライン B・256 部品）との置換範囲**: 置換か追加か、エンドゲームとしての残し方を明記すること。
+  4. **旧セーブ補完の厳格化**: `shipped >= 3` を初回契約完了とみなさないこと（通常出荷と契約出荷を混同しない）。新フィールドの復元検証と二重報酬防止を定義すること。
+  5. **クリア画面の比較項目と永続化一致＋工場影響の可視化**: 再読込後も完全一致する永続値から計算できる項目に絞り、平均回数だけでなく探索時間・消費電力・工場生産サイクル（スループット）への因果を示すこと。
+  6. **Stage 6 の解法非強制**: 「初期コードからの差分」を形式強制せず、ベンチマーク合格→適用は観察と仮説のステップとし、実力検証は Stage 7 の同条件実注文比較が担うこと。
+- **Antigravity の対応（Round 3 最終改訂）**:
+  - 上記 6 点をすべて解消し、`ai-team/PROPOSAL.md`（Round 3）へ明記して最終確認レビュー（Round 3）を実施する。
+
+---
+
+### Round 3（最終設計確認：Codex CLI `--mode proposal --round 3 --sandbox read-only`）
+
+- **判定**: 要修正（残存論点 4 点の厳密化が必要）
+- **Codex からの最終精緻化ポイントと確定判断**:
+  1. **在庫予約と 2 ライン最後の 1 個の競合**: `stockRemaining`（物理残数：`deliverOrderPart` で 1 減算）とは別に、新規注文割当時に `availableStock = stockRemaining - activeSearchingCount > 0` を判定し、最後の 1 個を 2 ラインが同時に掴む競合を構造的に防止。保留中拡張（`pending`）がある間は手動補充を無効化して拡張適用を優先する。
+  2. **初回契約台帳の原子的冪等更新**: `completeFirstContract(progress)` を純粋冪等関数（`!firstContractDone` のときのみ `firstContractDone: true` + `contractBonus += 400`）として `factoryProgress.ts` に実装し、通常売上 `revenue` と分離・二重加算不可を単体テストで保証。
+  3. **Stage 6（適用）と Stage 7（実注文効率達成）の明確な状態分離**: Stage 6 は 64 部品以上でのベンチマーク合格コード適用（線形でも Stage 7 へ進める）、Stage 7 は適用後の実注文コホートによる `improved64` 達成（ベンチマーク合格のみでは不可）。
+  4. **比較画面の理論値ラベル明記**: 永続済み `milestones.improved64` から再計算する計量回数・探索 Tick・探索電力は「実測（同一注文）」、製造 20 Tick 加算サイクルは「単一ライン理論目安（待機除く）」と明記して過大表現を排除。
+- **結論**: 最大 3 ラウンドの設計議論を完了し、上記 4 点をすべて採用した最終仕様を `ai-team/DECISION.md` に確定する。

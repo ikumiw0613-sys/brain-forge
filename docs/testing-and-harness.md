@@ -24,7 +24,7 @@
 
 | レイヤー | フレームワーク | 現状 | 実行コマンド |
 | --- | --- | --- | --- |
-| フロントエンド（単体・結合） | **Vitest** (`jsdom`) | **導入済み**（33ファイル・284テスト） | `pnpm test:web` |
+| フロントエンド（単体・結合） | **Vitest** (`jsdom`) | **導入済み**（34ファイル・293テスト） | `pnpm test:web` |
 | バックエンド（単体・API・DB/RLS） | **pytest** (`TestClient`, `psycopg`, `httpx2.MockTransport`) | **導入済み**（7ファイル・157テスト） | `pnpm test:api` |
 | E2E（ブラウザー通し検証） | **Playwright** | **未導入**（第13〜14回で導入予定） | 導入後に `pnpm test:e2e` を定義 |
 

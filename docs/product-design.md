@@ -62,17 +62,18 @@ flowchart LR
 
 | 領域・画面 | ルート / モジュール | 状態 | 概要 |
 | --- | --- | --- | --- |
-| ST-001「鉱石の検品ライン」 | `/` (`apps/web/src/features/game`, `apps/api`) | **実装済み** | 16箱・昇順・品質70以上の境界特定（5回以内、`lo === hi` 確定判定）、FastAPI サーバー判定、Supabase 匿名認証・PostgreSQL 永続化 |
+| タイトル画面 & ルート統合 | `/`・`/map/?screen=title` (`apps/web/src/App.tsx`, `game/title/TitleScreen.tsx`) | **実装済み** | ルート `/` で 3D/2.5D 工場停止プレビューを背景にしたタイトル画面を表示（新規：「新しい工場をはじめる」、既存：「つづきからプレイ」＋セーブ要約＋「はじめからやり直す」［Python 下書き・配置保持］、効果音 ON/OFF、`ST-001` 手動チュートリアル導線 `/?mode=calibration`）。`/map/` 直接アクセスおよび `/?from=factory` 校正動線と完全互換 |
+| ST-001「鉱石の検品ライン」 | `/?mode=calibration`・`/?from=factory` (`apps/web/src/features/game`, `apps/api`) | **実装済み** | 16箱・昇順・品質70以上の境界特定（5回以内、`lo === hi` 確定判定）、FastAPI サーバー判定、Supabase 匿名認証・PostgreSQL 永続化 |
 | コンベア搬送・校正プロトタイプ | `/prototypes/conveyor/` | **実装済み** | 2 Tick 毎供給、FIFO 保存、速度切替（0.5/1/2倍）、ST-001 校正パネル連携 |
 | 重量探索プロトタイプ | `/prototypes/weight-search/` | **実装済み** | 倉庫棚の重量探索、ロボット動作演出、手動と Python の比較 |
 | 製造ラインプロトタイプ | `/prototypes/manufacturing/` | **実装済み** | `WAITING`/`RECEIVED`/`PROCESSING`/`COMPLETED` 状態遷移、稼働率・待機率・売上レート表示 |
-| 工場拠点マップ & ワークスペース（3D / 2.5D） | `/map/` (`apps/web/src/game/world-map`, `features/factory3d`, `workspace`) | **実装済み** | Three.js / React Three Fiber による昼間工業3D工場マップ（2.5D設計図切替対応、カメラ操作、簡略設備インスペクター）、3指標スリムHUD＋統合メニュー、**1本化された7段階目標ガイド（`FactoryObjectives`：起動→初回出荷→計量確認→ラインB増設→64部品拡張→64部品探索改善[同一注文線形比50%以上削減・平均12回以下]→256部品高速自動化[50%以上削減・平均16回以下]→v0.1達成サマリー）**、既存拡張セーブ向け「進行だけ最初に戻す（コード保持）」導線、2ボタン簡略ツールバー（`warehouse.py` + `詳細ツール`） |
+| 工場拠点マップ & ワークスペース（3D / 2.5D） | `/map/` (`apps/web/src/game/world-map`, `features/factory3d`, `workspace`) | **実装済み** | Three.js / React Three Fiber による昼間工業3D工場マップ（2.5D設計図切替対応、カメラ操作、簡略設備インスペクター）、視認性の高い大型フォントのゲーム HUD（所持金・設備・在庫・計量負荷・効果音トグル・統合メニュー）、**7段階ゲームループ（`FactoryObjectives`：工場起動→初回契約[3出荷+400 Cr]→在庫消費・補充[6→0]→64部品拡張[1,000 Cr]→仕分け解放[`sorting.py` 64部品ロット搬入]→探索コード改善[`warehouse.py` 合格適用]→同条件で効果実感[同一注文線形比50%以上削減・平均12回以下・3注文以上]→同条件比較クリア画面 `ClearCelebrationModal`）**、クリア後も 256 部品倉庫・製造ライン B（2ライン並列）を継続プレイ可能、軽量 Web Audio 効果音・ステージ切替バナー・出荷 `+Cr` ポップアップ |
 | 部品倉庫 & Python 制御 | `/map/?view=warehouse` (`apps/web/src/factory/python`) | **実装済み** | Pyodide Web Worker での `warehouse.py` 実行（`await weigh(index)`）、ベンチマーク合格（`WH-SCORE-v2` 全 24 ケース AC・コードハッシュ一致）を条件とした工場適用ゲート（3D 工場内ドロワーでは単一の「工場に適用」ボタンと簡略表示・詳細ベンチマークは折りたたみ補助表示）、注文境界でのコード適用予約、2 ライン並列時の注文別コード帰属、実行時エラー時の安全停止・直前正常コードへの復帰、下書き自動保存 |
-| 工場育成（資金・倉庫拡張・効率マイルストーン） | `/map/`・`?view=warehouse` (`factoryProgress.ts`, `factoryGoals.ts`) | **実装済み** | 売上入金、ラインB（500 Cr）および 64/256 部品拡張の目標カード内インライン確認購入・注文境界での仕分け検証と適用、64/256 部品効率マイルストーンと旧セーブ繰越残高の `localStorage` 永続化 |
+| 工場育成（資金・在庫ロット・倉庫拡張・効率マイルストーン） | `/map/`・`?view=warehouse` (`factoryProgress.ts`, `factorySimulation.ts`, `efficiencyGoals.ts`) | **実装済み** | 売上入金、初回契約報奨（`+400 Cr` 冪等加算）、ロット在庫消費（16p:6 / 64p:8 / 256p:12）・2ライン最後の1個競合防止・`sorting.py` 検証付き補充、ラインB（500 Cr）および 64/256 部品拡張、効率マイルストーンと未保存時再試行（`retrySave`）の `localStorage` 永続化 |
 | 探索アルゴリズム性能試験 & スコア採点 | `/map/` ドロワー・`/map/?view=benchmark` (`features/benchmark`) | **実装済み** | AHC 型相対コスト採点スイート（`WH-SCORE-v2`：最小/16/64/256/1024部品・境界/中央/非一致/重複/全重量同一/該当なし/非公開計 24 ケース、最大 24,000 点、規模別・分布別集計、初期/前回/適用中/比較用/自己ベスト比較）、規模別計量推移グラフ（`ScalingChart`）、2 コード同条件差分比較、複数 seed・重量分布別工場稼働試験・ヒストグラム（詳細仕様は [benchmark-specification.md](benchmark-specification.md)、開発者向け 80 ケース実測データは [benchmark-baseline-results.md](benchmark-baseline-results.md)） |
-| 仕分け施設（Pyodide 試験） | `/map/?view=sorting` (`features/sorting`) | **実装済み** | `sorting.py` の `sort_parts(a)` 検証、工場起動・拡張時の初期仕分け連携、Pyodide による速度試験 |
+| 仕分け施設（Pyodide 試験） | `/map/?view=sorting` (`features/sorting`) | **実装済み** | `sorting.py` の `sort_parts(a)` 検証、工場起動・拡張・在庫ロット補充時の仕分け連携、Pyodide による速度試験 |
 | 仕分けサーバー採点・性能測定（Judge0） | `/api/v1/dev/judge0/*`, `DevSortingJudge.tsx` | **実装途中** | 開発環境（loopback + Vite dev proxy）限定で正当性8ケース・性能12ケース測定を実装済み。本番公開向けの信頼境界分離・ユーザー認証・レート制限は未完 |
-| ST-001 と工場マップの統合導線・チュートリアル | — | **実装途中** | 工場マップ内5段階目標はあるが、`/`（ST-001）と `/map/` を一貫して繋ぐ初回チュートリアル導線は未統合（現状 `/` の戻り先は `/prototypes/conveyor/`） |
+| ST-001 と工場マップの統合導線・チュートリアル | `/` (`?mode=calibration`) | **実装済み** | タイトル画面から `ST-001` 手動チュートリアル（`/?mode=calibration`）へ遷移しタイトルへ戻れる導線を統合済み（既存 `/?from=factory` 校正動線も維持） |
 | 工場進行のサーバー永続化・アカウント連携 | — | **未実装** | 工場マップの資金・拡張・下書きは `localStorage` のみ（1タブ前提）。端末同期・サーバー保存は未実装 |
 | 新規アルゴリズム施設（探索・整列以外） | — | **未実装** | 仕様未確定 |
 | 操作履歴再生（FR-09） | — | **未実装** | 初期MVP設計書の P1 項目 |
