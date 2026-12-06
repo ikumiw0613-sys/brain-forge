@@ -1,0 +1,234 @@
+import { lazy, Suspense, useMemo, useState } from 'react'
+import { isWebGLAvailable } from '../../features/factory3d/adapters/webglSupport'
+import { FACILITY_CATALOG, SPEED_OPTIONS } from '../engine/config'
+import { computeMetrics } from '../engine/simulation'
+import type { RobotPythonRuntime, RobotRuntimeCallbacks } from '../python/robotPythonRuntime'
+import { RobotFactory2DFallback } from '../scene3d/RobotFactory2DFallback'
+import type { MapSelection, PlacementIntent } from '../scene3d/RobotFactory3D'
+import { CodeWorkspace } from './CodeWorkspace'
+import { SidePanels } from './SidePanels'
+import type { SideTab } from './SidePanels'
+import { useRobotFactory } from './useRobotFactory'
+import './robotFactory.css'
+
+const RobotFactory3D = lazy(() =>
+  import('../scene3d/RobotFactory3D').then(mod => ({ default: mod.RobotFactory3D })),
+)
+
+function formatClock(sec: number): string {
+  const m = Math.floor(sec / 60)
+  const s = Math.floor(sec % 60)
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+}
+
+export function RobotFactoryApp({
+  runtimeFactory,
+}: {
+  runtimeFactory?: (callbacks: RobotRuntimeCallbacks) => RobotPythonRuntime
+} = {}) {
+  const game = useRobotFactory(runtimeFactory)
+  const webgl = useMemo(() => isWebGLAvailable(), [])
+  const [selection, setSelection] = useState<MapSelection>({ kind: 'robot', id: 'robot_1' })
+  const [placement, setPlacement] = useState<PlacementIntent>({ mode: 'none' })
+  const [sideTab, setSideTab] = useState<SideTab>('robots')
+  const [editorOpen, setEditorOpen] = useState(true)
+  const [confirmReset, setConfirmReset] = useState(false)
+
+  const metrics = computeMetrics(game.state)
+  const latestEvent = game.state.events.at(-1) ?? null
+
+  const handlePlaceCell = (x: number, y: number) => {
+    if (placement.mode === 'build') {
+      const created = game.buyFacility(placement.type, x, y)
+      if (created) {
+        setPlacement({ mode: 'none' })
+        setSelection({ kind: 'facility', id: created.id })
+      }
+    } else if (placement.mode === 'move') {
+      const moved = game.relocateFacility(placement.facilityId, x, y)
+      if (moved) {
+        setPlacement({ mode: 'none' })
+      }
+    }
+  }
+
+  const handleSelect = (sel: MapSelection) => {
+    setSelection(sel)
+    if (sel?.kind === 'robot') {
+      setSideTab('robots')
+    }
+  }
+
+  const fallbackMap = (
+    <RobotFactory2DFallback
+      state={game.state}
+      selection={selection}
+      placement={placement}
+      onSelect={handleSelect}
+      onPlaceCell={handlePlaceCell}
+    />
+  )
+
+  return (
+    <div className="rf-app">
+      {/* Top Bar */}
+      <header className="rf-topbar">
+        <div className="rf-brand">
+          <span className="rf-brand-mark" aria-hidden="true">◈</span>
+          <h1>Brain Forge <span className="rf-badge">自律ロボット工場</span></h1>
+        </div>
+
+        <dl className="rf-top-kpis" aria-label="工場サマリー">
+          <div>
+            <dt>所持金</dt>
+            <dd data-testid="rf-money">{metrics.money.toLocaleString('ja-JP')} <small>Cr</small></dd>
+          </div>
+          <div>
+            <dt>累計売上</dt>
+            <dd data-testid="rf-revenue">{metrics.totalRevenue.toLocaleString('ja-JP')} <small>Cr</small></dd>
+          </div>
+          <div>
+            <dt>毎分売上</dt>
+            <dd>{metrics.revenuePerMin.toFixed(0)} <small>Cr/分</small></dd>
+          </div>
+          <div>
+            <dt>ロボット</dt>
+            <dd>{metrics.robotCount} <small>台</small></dd>
+          </div>
+          <div>
+            <dt>稼働時間</dt>
+            <dd>{formatClock(metrics.timeSec)}</dd>
+          </div>
+          <div>
+            <dt>Python</dt>
+            <dd className="rf-py-status" data-status={game.pythonStatus}>
+              {game.pythonStatus === 'ready' ? '準備完了' : game.pythonStatus === 'loading' ? '読込中...' : 'エラー'}
+            </dd>
+          </div>
+        </dl>
+
+        <div className="rf-top-controls">
+          <div className="rf-speed-bar" role="group" aria-label="ゲーム速度">
+            {SPEED_OPTIONS.map(sp => (
+              <button
+                key={sp}
+                type="button"
+                className="rf-speed-btn"
+                aria-pressed={game.speed === sp}
+                onClick={() => game.setSpeed(sp)}
+              >
+                {sp === 0 ? '⏸ 停止' : `${sp}×`}
+              </button>
+            ))}
+          </div>
+
+          <button type="button" className="rf-btn" onClick={() => setEditorOpen(open => !open)}>
+            {editorOpen ? 'エディターを隠す' : 'コードエディター'}
+          </button>
+          <button type="button" className="rf-btn" onClick={game.manualSave}>保存</button>
+
+          {!confirmReset ? (
+            <button type="button" className="rf-btn rf-btn-danger" onClick={() => setConfirmReset(true)}>
+              リセット
+            </button>
+          ) : (
+            <span className="rf-reset-group">
+              <button
+                type="button"
+                className="rf-btn rf-btn-danger"
+                onClick={() => {
+                  game.resetGame()
+                  setSelection({ kind: 'robot', id: 'robot_1' })
+                  setPlacement({ mode: 'none' })
+                  setConfirmReset(false)
+                }}
+              >
+                初期化を実行
+              </button>
+              <button type="button" className="rf-btn" onClick={() => setConfirmReset(false)}>取消</button>
+            </span>
+          )}
+
+          <a className="rf-legacy-link" href={`${import.meta.env.BASE_URL}map/`}>旧版 (v1)</a>
+        </div>
+      </header>
+
+      {/* Transient notification / placement prompt bar */}
+      {(game.actionError || game.notice || placement.mode !== 'none') && (
+        <div className="rf-status-strip" role="status">
+          {placement.mode !== 'none' && (
+            <span className="rf-strip-place">
+              {placement.mode === 'build'
+                ? `📍 配置モード: マップ上の空きマスをクリックして「${FACILITY_CATALOG[placement.type].label}」を建設`
+                : '📍 移動モード: マップ上の空きマスをクリックして設備を移動（無料）'}
+              <button type="button" className="rf-btn rf-btn-xs" onClick={() => setPlacement({ mode: 'none' })}>
+                終了
+              </button>
+            </span>
+          )}
+          {game.actionError && <span className="rf-strip-err">⚠ {game.actionError}</span>}
+          {game.notice && <span className="rf-strip-ok">✓ {game.notice}</span>}
+        </div>
+      )}
+
+      {/* Main Layout: Left (3D Map + Collapsible Code Editor) + Right Management Panel */}
+      <div className="rf-workspace">
+        <div className="rf-left-col">
+          <div className="rf-map-container">
+            {webgl ? (
+              <Suspense fallback={fallbackMap}>
+                <RobotFactory3D
+                  state={game.state}
+                  selection={selection}
+                  placement={placement}
+                  onSelect={handleSelect}
+                  onPlaceCell={handlePlaceCell}
+                />
+              </Suspense>
+            ) : (
+              fallbackMap
+            )}
+            {latestEvent && (
+              <div className="rf-event-pill" data-kind={latestEvent.kind} role="status">
+                [{formatClock(latestEvent.timeSec)}] {latestEvent.text}
+              </div>
+            )}
+          </div>
+
+          {editorOpen && (
+            <CodeWorkspace
+              state={game.state}
+              selectedRobotId={selection?.kind === 'robot' ? selection.id : null}
+              pythonStatus={game.pythonStatus}
+              pythonError={game.pythonError}
+              mainError={game.mainError}
+              onSaveFile={game.saveFile}
+              onCreateFile={game.createFile}
+              onDeleteFile={game.deleteFile}
+              onRunMain={game.runMain}
+              onStartAll={game.startAllAssigned}
+              onStopAll={game.stopAll}
+              onStartRobot={game.startRobot}
+            />
+          )}
+        </div>
+
+        <SidePanels
+          tab={sideTab}
+          onChangeTab={setSideTab}
+          state={game.state}
+          selection={selection}
+          placement={placement}
+          onSelect={handleSelect}
+          onSetPlacement={setPlacement}
+          onBuyRobot={game.buyRobot}
+          onBuyRecipe={game.buyRecipe}
+          onDemolishFacility={game.demolishFacility}
+          onStartRobot={game.startRobot}
+          onStopRobot={game.stopRobot}
+          onCaptureBaseline={game.captureBaseline}
+        />
+      </div>
+    </div>
+  )
+}

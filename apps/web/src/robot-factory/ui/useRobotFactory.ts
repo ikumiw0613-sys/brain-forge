@@ -1,0 +1,350 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { BuildableFacilityType, GameSpeed } from '../engine/config'
+import {
+  advanceFactory,
+  assignRobotProgram,
+  beginRobotAction,
+  buildPythonSnapshot,
+  createEfficiencySnapshot,
+  createInitialFactoryState,
+  moveFacility,
+  purchaseFacility,
+  purchaseRecipe,
+  purchaseRobot,
+  removeFacility,
+  stopRobotAction,
+} from '../engine/simulation'
+import type { FactoryState, ProgramAssignment } from '../engine/types'
+import { clearFactoryState, loadFactoryState, saveFactoryState } from '../engine/storage'
+import { RobotPythonRuntime } from '../python/robotPythonRuntime'
+import type { RobotPythonStatus, RobotRuntimeCallbacks } from '../python/robotPythonRuntime'
+
+const SIM_STEP_MS = 50
+
+export function useRobotFactory(runtimeFactory?: (callbacks: RobotRuntimeCallbacks) => RobotPythonRuntime) {
+  const initialRef = useRef<{ state: FactoryState; restored: boolean } | null>(null)
+  if (!initialRef.current) {
+    initialRef.current = loadFactoryState()
+  }
+
+  const [state, setState] = useState<FactoryState>(() => initialRef.current!.state)
+  const [speed, setSpeed] = useState<GameSpeed>(1)
+  const [pythonStatus, setPythonStatus] = useState<RobotPythonStatus>('loading')
+  const [pythonError, setPythonError] = useState<string | null>(null)
+  const [mainError, setMainError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+
+  const stateRef = useRef(state)
+  stateRef.current = state
+  const runtimeRef = useRef<RobotPythonRuntime | null>(null)
+  const lastAutosaveSecRef = useRef(state.timeSec)
+
+  const flashNotice = useCallback((msg: string) => {
+    setNotice(msg)
+    window.setTimeout(() => {
+      setNotice(curr => (curr === msg ? null : curr))
+    }, 2800)
+  }, [])
+
+  const commit = useCallback((next: FactoryState, persistNow = false) => {
+    stateRef.current = next
+    setState(next)
+    if (persistNow) {
+      saveFactoryState(next)
+      lastAutosaveSecRef.current = next.timeSec
+    }
+  }, [])
+
+  useEffect(() => {
+    const callbacks: RobotRuntimeCallbacks = {
+      onStatus(status, err) {
+        setPythonStatus(status)
+        setPythonError(err)
+      },
+      onActionRequest(robotId, callId, command) {
+        const res = beginRobotAction(stateRef.current, robotId, callId, command)
+        stateRef.current = res.state
+        setState(res.state)
+        if (res.immediateResult && runtimeRef.current) {
+          runtimeRef.current.completeAction(
+            robotId,
+            callId,
+            res.immediateResult,
+            buildPythonSnapshot(res.state),
+          )
+        }
+      },
+      onRobotAssigned(robotId, assignment) {
+        const next = assignRobotProgram(stateRef.current, robotId, assignment)
+        stateRef.current = next
+        setState(next)
+      },
+      onRobotLog(robotId, line) {
+        const current = stateRef.current
+        const idx = current.robots.findIndex(r => r.id === robotId)
+        if (idx === -1) return
+        const robots = [...current.robots]
+        const target = robots[idx]
+        const logs = [...target.lastLogs, line].slice(-12)
+        robots[idx] = { ...target, lastLogs: logs }
+        const next = { ...current, robots }
+        stateRef.current = next
+        setState(next)
+      },
+      onRobotError(robotId, message) {
+        const next = stopRobotAction(stateRef.current, robotId, message)
+        stateRef.current = next
+        setState(next)
+      },
+      onRobotFinished(robotId) {
+        const next = stopRobotAction(stateRef.current, robotId)
+        stateRef.current = next
+        setState(next)
+      },
+      onMainResult(ok, assignedCount, error) {
+        if (!ok) {
+          setMainError(error ?? 'main.py の実行に失敗しました。')
+        } else {
+          setMainError(null)
+          flashNotice(`main.py を実行しました（${assignedCount} 台に割当）`)
+        }
+      },
+    }
+    const runtime = runtimeFactory ? runtimeFactory(callbacks) : new RobotPythonRuntime(callbacks)
+    runtimeRef.current = runtime
+    return () => {
+      runtime.dispose()
+      runtimeRef.current = null
+    }
+  }, [runtimeFactory, flashNotice])
+
+  // Continuous 2D simulation clock driven by game-time seconds (paused when speed === 0)
+  useEffect(() => {
+    if (speed === 0) return
+    const timer = window.setInterval(() => {
+      const dtSec = (SIM_STEP_MS / 1000) * speed
+      const { state: next, completedCalls } = advanceFactory(stateRef.current, dtSec)
+      stateRef.current = next
+      setState(next)
+
+      if (completedCalls.length > 0 && runtimeRef.current) {
+        const snap = buildPythonSnapshot(next)
+        for (const call of completedCalls) {
+          runtimeRef.current.completeAction(call.robotId, call.callId, call.result, snap)
+        }
+      }
+
+      if (next.timeSec - lastAutosaveSecRef.current >= 12) {
+        saveFactoryState(next)
+        lastAutosaveSecRef.current = next.timeSec
+      }
+    }, SIM_STEP_MS)
+    return () => window.clearInterval(timer)
+  }, [speed])
+
+  const saveFile = useCallback((fileName: string, content: string) => {
+    const next: FactoryState = {
+      ...stateRef.current,
+      files: { ...stateRef.current.files, [fileName]: content },
+    }
+    commit(next, true)
+  }, [commit])
+
+  const createFile = useCallback((rawName: string): { ok: boolean; name?: string; error?: string } => {
+    const cleaned = rawName.trim().replace(/\.py$/i, '')
+    if (!/^[a-zA-Z][a-zA-Z0-9_]{0,24}$/.test(cleaned)) {
+      return { ok: false, error: 'ファイル名は英字で始まる英数字・アンダースコアにしてください（例: workers.py）' }
+    }
+    const fileName = `${cleaned}.py`
+    if (fileName in stateRef.current.files) {
+      return { ok: false, error: `${fileName} はすでに存在します。` }
+    }
+    const template = `# ${fileName}\n\ndef custom_worker(robot, factory):\n    mine = factory.mines[0]\n    depot = factory.deliveries[0]\n    while True:\n        robot.move_to(mine)\n        robot.mine(mine)\n        robot.move_to(depot)\n        robot.deliver(depot)\n`
+    const next: FactoryState = {
+      ...stateRef.current,
+      files: { ...stateRef.current.files, [fileName]: template },
+    }
+    commit(next, true)
+    flashNotice(`${fileName} を作成しました`)
+    return { ok: true, name: fileName }
+  }, [commit, flashNotice])
+
+  const deleteFile = useCallback((fileName: string): boolean => {
+    if (fileName === 'main.py' || !(fileName in stateRef.current.files)) return false
+    const files = { ...stateRef.current.files }
+    delete files[fileName]
+    commit({ ...stateRef.current, files }, true)
+    flashNotice(`${fileName} を削除しました`)
+    return true
+  }, [commit, flashNotice])
+
+  const runMain = useCallback((filesOverride?: Record<string, string>) => {
+    if (!runtimeRef.current) return
+    const files = filesOverride ?? stateRef.current.files
+    const current = filesOverride ? { ...stateRef.current, files } : stateRef.current
+    if (filesOverride) commit(current, true)
+    setMainError(null)
+    if (speed === 0) setSpeed(1)
+    runtimeRef.current.runMain('main.py', files, buildPythonSnapshot(current))
+  }, [commit, speed])
+
+  const startRobot = useCallback((robotId: string, assignment: ProgramAssignment, filesOverride?: Record<string, string>) => {
+    if (!runtimeRef.current) return
+    const files = filesOverride ?? stateRef.current.files
+    const next = assignRobotProgram(
+      filesOverride ? { ...stateRef.current, files } : stateRef.current,
+      robotId,
+      assignment,
+    )
+    commit(next, true)
+    if (speed === 0) setSpeed(1)
+    runtimeRef.current.startRobot(robotId, assignment, files, buildPythonSnapshot(next))
+  }, [commit, speed])
+
+  const startAllAssigned = useCallback((filesOverride?: Record<string, string>) => {
+    if (!runtimeRef.current) return
+    const files = filesOverride ?? stateRef.current.files
+    const current = filesOverride ? { ...stateRef.current, files } : stateRef.current
+    if (filesOverride) commit(current, true)
+    const map: Record<string, ProgramAssignment> = {}
+    for (const r of current.robots) {
+      if (r.assignment) map[r.id] = r.assignment
+    }
+    if (Object.keys(map).length === 0) {
+      setActionError('プログラムが割り当てられたロボットがありません。')
+      return
+    }
+    setActionError(null)
+    if (speed === 0) setSpeed(1)
+    runtimeRef.current.startAllAssigned(map, files, buildPythonSnapshot(current))
+    flashNotice(`${Object.keys(map).length} 台のロボットを起動しました`)
+  }, [commit, speed, flashNotice])
+
+  const stopRobot = useCallback((robotId: string) => {
+    runtimeRef.current?.stopRobot(robotId)
+    commit(stopRobotAction(stateRef.current, robotId), false)
+  }, [commit])
+
+  const stopAll = useCallback(() => {
+    runtimeRef.current?.stopAll(false)
+    let next = stateRef.current
+    for (const r of next.robots) {
+      next = stopRobotAction(next, r.id)
+    }
+    commit(next, false)
+    flashNotice('全ロボットのプログラムを停止しました')
+  }, [commit, flashNotice])
+
+  const buyRobot = useCallback(() => {
+    const res = purchaseRobot(stateRef.current)
+    if (res.error) {
+      setActionError(res.error)
+      return null
+    }
+    setActionError(null)
+    commit(res.state, true)
+    runtimeRef.current?.syncSnapshot(buildPythonSnapshot(res.state))
+    return res.robot
+  }, [commit])
+
+  const buyFacility = useCallback((type: BuildableFacilityType, x: number, y: number) => {
+    const res = purchaseFacility(stateRef.current, type, x, y)
+    if (res.error) {
+      setActionError(res.error)
+      return null
+    }
+    setActionError(null)
+    commit(res.state, true)
+    runtimeRef.current?.syncSnapshot(buildPythonSnapshot(res.state))
+    return res.facility
+  }, [commit])
+
+  const relocateFacility = useCallback((facilityId: string, x: number, y: number) => {
+    const res = moveFacility(stateRef.current, facilityId, x, y)
+    if (res.error) {
+      setActionError(res.error)
+      return false
+    }
+    setActionError(null)
+    commit(res.state, true)
+    runtimeRef.current?.syncSnapshot(buildPythonSnapshot(res.state))
+    return true
+  }, [commit])
+
+  const demolishFacility = useCallback((facilityId: string) => {
+    const res = removeFacility(stateRef.current, facilityId)
+    if (res.error) {
+      setActionError(res.error)
+      return false
+    }
+    setActionError(null)
+    commit(res.state, true)
+    runtimeRef.current?.syncSnapshot(buildPythonSnapshot(res.state))
+    return true
+  }, [commit])
+
+  const buyRecipe = useCallback((recipeId: string) => {
+    const res = purchaseRecipe(stateRef.current, recipeId)
+    if (res.error) {
+      setActionError(res.error)
+      return false
+    }
+    setActionError(null)
+    commit(res.state, true)
+    runtimeRef.current?.syncSnapshot(buildPythonSnapshot(res.state))
+    return true
+  }, [commit])
+
+  const captureBaseline = useCallback((label = '変更前ベースライン') => {
+    const snapshot = createEfficiencySnapshot(stateRef.current, label)
+    commit({ ...stateRef.current, comparisonBaseline: snapshot }, true)
+    flashNotice('現在の効率をベースラインとして記録しました')
+  }, [commit, flashNotice])
+
+  const manualSave = useCallback(() => {
+    const ok = saveFactoryState(stateRef.current)
+    flashNotice(ok ? '進行状況とPythonファイルを保存しました' : '保存に失敗しました')
+    return ok
+  }, [flashNotice])
+
+  const resetGame = useCallback(() => {
+    runtimeRef.current?.stopAll(true)
+    clearFactoryState()
+    const fresh = createInitialFactoryState()
+    setMainError(null)
+    setActionError(null)
+    setSpeed(1)
+    commit(fresh, false)
+    runtimeRef.current?.syncSnapshot(buildPythonSnapshot(fresh))
+    flashNotice('工場とプログラムを初期状態にリセットしました')
+  }, [commit, flashNotice])
+
+  return {
+    state,
+    speed,
+    setSpeed,
+    pythonStatus,
+    pythonError,
+    mainError,
+    notice,
+    actionError,
+    clearActionError: () => setActionError(null),
+    saveFile,
+    createFile,
+    deleteFile,
+    runMain,
+    startRobot,
+    startAllAssigned,
+    stopRobot,
+    stopAll,
+    buyRobot,
+    buyFacility,
+    relocateFacility,
+    demolishFacility,
+    buyRecipe,
+    captureBaseline,
+    manualSave,
+    resetGame,
+  }
+}
