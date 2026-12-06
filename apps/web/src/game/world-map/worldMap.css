@@ -132,6 +132,31 @@ body { margin: 0; min-width: 320px; }
 }
 .map-home-metrics small { color: #96b3c7; font-size: .86rem; }
 .map-home-metrics > div[data-bottleneck="true"] dd { color: #f6ba67; }
+.map-mining-state-text {
+  font-size: .92rem;
+  font-weight: 700;
+  color: #8ef2e0;
+}
+.map-home-metrics > div[data-mining-status="FULL"] .map-mining-state-text { color: #f6ba67; }
+.map-home-metrics > div[data-mining-status="IDLE"] .map-mining-state-text { color: #a7bed0; }
+.map-mining-transit-tag {
+  margin-inline-start: 6px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(34, 102, 134, 0.72);
+  color: #c5f3ff;
+  font-size: .78rem;
+  font-weight: 700;
+  vertical-align: middle;
+}
+.map-mining-recent {
+  margin: 6px 0 0;
+  color: #a9c4d8;
+  font: 600 .8rem Consolas, "Yu Gothic UI", monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .map-hud-right {
   display: flex;

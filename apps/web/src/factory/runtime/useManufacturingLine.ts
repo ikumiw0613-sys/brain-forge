@@ -41,6 +41,14 @@ import {
   toLegacyManufacturingState,
 } from './factorySimulation'
 import type { FactoryMetrics, FactorySimulationState, LineId } from './factorySimulation'
+import {
+  clearMiningInventory,
+  createMiningState,
+  loadMiningInventory,
+  saveMiningInventory,
+  syncMiningRunningStatus,
+} from './miningSystem'
+import type { MiningState, PersistedMiningInventory } from './miningSystem'
 import { useFactoryProgress } from './useFactoryProgress'
 
 export type WarehousePreparation = { status: 'idle' | 'preparing' | 'ready' } | { status: 'error'; detail: string }
@@ -135,6 +143,8 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
   const [lastGoodCode, setLastGoodCode] = useState(initialCode)
   const lastGoodCodeRef = useRef(initialCode)
   const [deliveredBatch, setDeliveredBatch] = useState<readonly DeliveredOrderReceipt[]>([])
+  const [persistedMining, setPersistedMining] = useState<PersistedMiningInventory | null>(() => loadMiningInventory())
+  const persistedMiningRef = useRef(persistedMining)
 
   const line = model ? toLegacyManufacturingState(model) : stoppedLine
   const metrics = model ? getFactoryMetrics(model) : createIdleMetrics(growth.lines)
@@ -162,8 +172,27 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
   }
 
   function commit(next: FactorySimulationState | null) {
+    const prev = current.current
     current.current = next
     setModel(next)
+    if (
+      next?.mining.enabled
+      && (
+        next.mining.totalStored !== prev?.mining.totalStored
+        || next.mining.totalConsumed !== prev?.mining.totalConsumed
+      )
+    ) {
+      saveMiningInventory(next.mining)
+      const snapshot: PersistedMiningInventory = {
+        warehouseItems: next.mining.warehouseItems,
+        nextSequence: next.mining.nextSequence,
+        totalMined: next.mining.totalMined,
+        totalStored: next.mining.totalStored,
+        totalConsumed: next.mining.totalConsumed,
+      }
+      persistedMiningRef.current = snapshot
+      setPersistedMining(snapshot)
+    }
   }
 
   function removeRepliesForLine(lineId: LineId) {
@@ -319,7 +348,7 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
     }
 
     if (shouldPause) {
-      state = { ...state, running: false }
+      state = { ...state, running: false, mining: syncMiningRunningStatus(state.mining, false) }
       pythonA.setMeasurementPaused(true)
       pythonB.setMeasurementPaused(true)
     }
@@ -352,7 +381,9 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
     if (preparationRun.current || (state && (!allInstalledLinesCompleted(state) || !pending))) return
     function reject(detail: string) {
       setPreparation({ status: 'error', detail })
-      if (state?.running) commit({ ...state, running: false })
+      if (state?.running) {
+        commit({ ...state, running: false, mining: syncMiningRunningStatus(state.mining, false) })
+      }
     }
     if (!sortingCode.trim()) {
       reject('sorting.py に関数 sort_parts(a) を定義してください。')
@@ -380,7 +411,10 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
     let next: FactorySimulationState
     if (state) {
       applyQueuedCode()
-      const advanced = advanceCompletedLines({ ...state, running: true }, result.output)
+      const advanced = advanceCompletedLines(
+        { ...state, running: true, mining: syncMiningRunningStatus(state.mining, true) },
+        result.output,
+      )
       next = advanced.state
     } else {
       account.update(progress => ({ ...progress, run: progress.run + 1, creditedInRun: 0 }))
@@ -392,6 +426,8 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
         supplyTicks: stoppedLine.supplyTicks,
         running: true,
         enforceLotDepletion: true,
+        miningEnabled: true,
+        initialMining: persistedMiningRef.current,
       })
     }
     if (pending) {
@@ -438,7 +474,7 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
     if (preparationRun.current) cancelPreparation()
     const state = current.current
     if (!state || !state.running) return
-    commit({ ...state, running: false })
+    commit({ ...state, running: false, mining: syncMiningRunningStatus(state.mining, false) })
     pythonA.setMeasurementPaused(true)
     pythonB.setMeasurementPaused(true)
   }
@@ -466,7 +502,7 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
         }
       }
     }
-    commit({ ...state, running })
+    commit({ ...state, running, mining: syncMiningRunningStatus(state.mining, running) })
     pythonA.setMeasurementPaused(!running)
     pythonB.setMeasurementPaused(!running)
   }
@@ -534,6 +570,14 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
     remaining: model?.stockRemaining ?? defaultLotSize,
     depleted: model?.stockDepleted ?? false,
   } as const
+  const mining: MiningState = model
+    ? model.mining
+    : createMiningState({
+        capacity: growth.capacity,
+        enabled: true,
+        running: false,
+        persisted: persistedMining,
+      })
 
   return {
     line,
@@ -541,6 +585,7 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
     simulation: model,
     metrics,
     inventory,
+    mining,
     warehouseSize,
     preparation,
     started: model !== null,
@@ -587,6 +632,9 @@ export function useManufacturingLine(speed: ConveyorSpeed, instant: boolean, see
       retrySave: account.retrySave,
       reset() {
         if (!account.update(progress => ({ ...emptyFactoryProgress, run: progress.run + 1 }), true)) return false
+        clearMiningInventory()
+        persistedMiningRef.current = null
+        setPersistedMining(null)
         updateProgram({ active: initialCode, queued: null })
         lastGoodCodeRef.current = initialCode
         setLastGoodCode(initialCode)

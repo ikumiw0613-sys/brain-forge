@@ -4,6 +4,8 @@ import { dashboardWindowTicks, productionTicks } from '../../factory/manufacturi
 import type { MachineStatus } from '../../factory/manufacturing/engine'
 import { lineBPrice } from '../../factory/runtime/factoryProgress'
 import type { ActiveWeighing, FactoryLineMetric, FactoryMetrics, FactorySimulationState, ScaleRequest } from '../../factory/runtime/factorySimulation'
+import { reservedMiningCount } from '../../factory/runtime/miningSystem'
+import type { MiningState } from '../../factory/runtime/miningSystem'
 import type { ProductShipment, WarehousePreparation } from '../../factory/runtime/useManufacturingLine'
 import { ticksPerWeigh } from '../../factory/warehouse/engine'
 import { conveyorSpeeds } from '../../features/game/conveyor'
@@ -104,6 +106,7 @@ type MapActivity = {
   workspace?: WorkspaceLayout
   growthData?: WarehouseGrowthData & FactoryOrderStatusData
   inventory?: Readonly<{ lotSize: number; remaining: number; depleted: boolean }>
+  mining?: MiningState
   onReplenish?: () => void
   onOpenTitle?: () => void
   audioMuted?: boolean
@@ -137,7 +140,7 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
   running = false, started = false, preparation, onToggleRunning, machineStatus,
   progress = 0, delivery = null, shipment = null, revenue = 0, revenueRate = 0, windowTicks = 0, elapsedTicks,
   completed, partsDispatched, goals, order, editor, sortingEditor, workspace, growthData,
-  inventory, onReplenish, onOpenTitle, audioMuted = false, onToggleAudio }: MapActivity) {
+  inventory, mining, onReplenish, onOpenTitle, audioMuted = false, onToggleAudio }: MapActivity) {
   const narrow = useSyncExternalStore(subscribeToViewport, isNarrowViewport)
   const layout = narrow ? narrowSite : wideSite
   const grid = useId()
@@ -333,6 +336,24 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
     logistics: { state: 'locked', label: '未解放' },
   }
 
+  const activeMining = mining ?? simulation?.mining
+  const miningEnabled = Boolean(activeMining?.enabled)
+  const miningStored = activeMining?.warehouseItems.length ?? 0
+  const miningInTransit = activeMining?.inTransit.length ?? 0
+  const miningCapacity = activeMining?.capacity ?? growthData?.growth.capacity ?? 16
+  const miningReserved = activeMining ? reservedMiningCount(activeMining) : 0
+  const miningFull = miningEnabled && miningReserved >= miningCapacity
+  const miningRunning = miningEnabled && started && running && activeMining?.status === 'MINING'
+  const miningDescriptor = !started
+    ? { icon: '○', label: '停止中', state: 'waiting' as const }
+    : !running
+      ? { icon: 'Ⅱ', label: '一時停止', state: 'paused' as const }
+      : miningFull
+        ? { icon: '■', label: '満杯停止', state: 'waiting' as const }
+        : miningRunning
+          ? { icon: '▶', label: '採掘中', state: 'active' as const }
+          : { icon: '○', label: '待機中', state: 'waiting' as const }
+
   // Collapsible Production Metrics panel (contains factory-wide KPIs + per-line & scale status cards)
   const performance = (
     <div className="map-info">
@@ -393,6 +414,39 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
             <span>1回 {ticksPerWeigh} Tick</span>
           </div>
         </div>
+        {miningEnabled && activeMining && (
+          <div
+            className="map-line-card map-mining-card"
+            data-mining-status={activeMining.status}
+            data-mining-full={miningFull}
+          >
+            <div className="map-line-card-head">
+              <strong>採掘機（MN-01）</strong>
+              <span className="map-line-badge" data-state={miningDescriptor.state}>
+                {miningDescriptor.icon} {miningDescriptor.label}
+              </span>
+            </div>
+            <div className="map-line-card-meta">
+              <span>倉庫在庫 {miningStored}/{miningCapacity} 個（入荷順）</span>
+              <span>搬送中 {miningInTransit} 個</span>
+            </div>
+            <progress
+              max={activeMining.intervalTicks}
+              value={activeMining.progressTicks}
+              aria-label="採掘機の採掘進捗"
+            />
+            <div className="map-line-card-stats">
+              <span>周期 {activeMining.progressTicks}/{activeMining.intervalTicks} Tick</span>
+              <span>予約 {miningReserved}/{miningCapacity}</span>
+              <span>累計 {activeMining.totalMined}個</span>
+            </div>
+            {activeMining.warehouseItems.length > 0 && (
+              <p className="map-mining-recent">
+                入荷順: {activeMining.warehouseItems.slice(-4).map(item => `${item.id}(${item.weight}kg)`).join(' → ')}
+              </p>
+            )}
+          </div>
+        )}
       </section>}
 
       {metrics && <div className="map-bottleneck" aria-label="ボトルネック分析">
@@ -466,9 +520,10 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
       lastShipment: shipment,
       lineBJustInstalled,
       searchFailed,
+      mining: activeMining ?? null,
       appliedCodeInfo,
     })
-  }, [show3D, simulation, metrics, preparation, started, running, speed, growthData?.growth.capacity, shipment, lineBJustInstalled, searchFailed, appliedCodeInfo])
+  }, [show3D, simulation, metrics, preparation, started, running, speed, growthData?.growth.capacity, shipment, lineBJustInstalled, searchFailed, activeMining, appliedCodeInfo])
 
   const svgMap = (
     <svg className="map-site" viewBox={`0 0 ${layout.width} ${layout.height}`} role="group" aria-label="工場施設">
@@ -546,23 +601,39 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
             </div>
           </div>
 
-          {partsDispatched !== undefined && (
+          {(partsDispatched !== undefined || miningEnabled) && (
             <dl className="map-home-metrics" aria-label="工場の実績">
-              <div><dt>{balanceLabel}</dt><dd>{displayBalance.toLocaleString('ja-JP')} <small>Cr</small></dd></div>
-              <div>
-                <dt>設備</dt>
-                <dd>{(growthData?.growth.capacity ?? 16)} <small>部品</small> · {installedLines}<small>/2L</small></dd>
-              </div>
-              {inventory && (
+              {partsDispatched !== undefined && (
+                <>
+                  <div><dt>{balanceLabel}</dt><dd>{displayBalance.toLocaleString('ja-JP')} <small>Cr</small></dd></div>
+                  <div>
+                    <dt>設備</dt>
+                    <dd>{(growthData?.growth.capacity ?? 16)} <small>部品</small> · {installedLines}<small>/2L</small></dd>
+                  </div>
+                </>
+              )}
+              {miningEnabled && activeMining && (
+                <div data-mining-hud="true" data-mining-status={activeMining.status} data-bottleneck={miningFull}>
+                  <dt>採掘</dt>
+                  <dd>
+                    <span className="map-mining-state-text">{miningDescriptor.label}</span>
+                    {' '}
+                    {miningStored}<small>/{miningCapacity}</small>
+                    {miningInTransit > 0 && <span className="map-mining-transit-tag">搬送 {miningInTransit}</span>}
+                    {miningFull && <span className="map-bottleneck-tag">満杯</span>}
+                  </dd>
+                </div>
+              )}
+              {partsDispatched !== undefined && inventory && (
                 <div data-depleted={inventory.depleted}>
-                  <dt>在庫</dt>
+                  <dt>出荷枠</dt>
                   <dd>
                     {inventory.remaining}<small>/{inventory.lotSize}</small>
                     {inventory.depleted && <span className="map-bottleneck-tag">空</span>}
                   </dd>
                 </div>
               )}
-              {metrics && (
+              {partsDispatched !== undefined && metrics && (
                 <div data-bottleneck={metrics.scaleUtilization >= 75}>
                   <dt>計量負荷</dt>
                   <dd>

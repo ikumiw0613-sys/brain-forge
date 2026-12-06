@@ -186,6 +186,7 @@ export function FactoryApp({ initialOverlay }: { initialOverlay?: 'title' | 'non
             sortingEditor={<SortingEditor code={sortingDraft} onChange={setSortingDraft} />}
             growthData={runtime.line}
             inventory={runtime.line.inventory}
+            mining={runtime.line.mining}
             onReplenish={() => { void runtime.line.replenish() }}
             onOpenTitle={handleReturnToTitle}
             audioMuted={audioMuted}

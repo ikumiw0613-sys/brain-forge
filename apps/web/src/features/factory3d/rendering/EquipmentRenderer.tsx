@@ -1,6 +1,7 @@
 import type { EquipmentId } from '../adapters/coordinateMapper'
 import type { Factory3DRenderSnapshot } from '../adapters/factoryRenderAdapter'
 import { ManufacturingLineModel } from '../models/ManufacturingLineModel'
+import { MinerModel } from '../models/MinerModel'
 import type { SharedMaterialSet } from '../models/sharedMaterials'
 import { ShippingGateModel } from '../models/ShippingGateModel'
 import { SortingStationModel } from '../models/SortingStationModel'
@@ -51,6 +52,17 @@ export function EquipmentRenderer({
               if (hoveredId === equipment.id) onHover(null)
             }}
           >
+            {equipment.id === 'miner' && (
+              <MinerModel
+                equipment={equipment}
+                running={snapshot.running}
+                speed={snapshot.speed}
+                resetFlag={isResetState}
+                materials={materials}
+                selected={selected}
+                hovered={hovered}
+              />
+            )}
             {equipment.id === 'sorting' && (
               <SortingStationModel
                 equipment={equipment}

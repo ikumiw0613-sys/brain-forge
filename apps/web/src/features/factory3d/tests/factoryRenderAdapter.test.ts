@@ -8,6 +8,7 @@ import {
   requestWeigh,
   tickFactorySimulation,
 } from '../../../factory/runtime/factorySimulation'
+import { tickMiningSystem } from '../../../factory/runtime/miningSystem'
 import { lowerBound } from '../../../factory/warehouse/engine'
 import { computeBeltAdvance, computeShippingGateOpenness } from '../adapters/animationMapper'
 import { buildFactory3DSnapshot } from '../adapters/factoryRenderAdapter'
@@ -35,9 +36,9 @@ describe('factory3d render adapter', () => {
       searchFailed: false,
     })
 
-    // 1. All 8 facilities mapped with exact IDs
+    // 1. All 9 facilities mapped with exact IDs (including MN-01 miner added in BF-MINING-01)
     expect(snapWeighing.equipments.map(e => e.id)).toEqual([
-      'sorting', 'warehouse', 'scale', 'factory-A', 'factory-B', 'shipping', 'analysis', 'logistics',
+      'miner', 'sorting', 'warehouse', 'scale', 'factory-A', 'factory-B', 'shipping', 'analysis', 'logistics',
     ])
     expect(snapWeighing.equipmentById['factory-A'].installed).toBe(true)
     expect(snapWeighing.equipmentById['factory-B'].installed).toBe(true)
@@ -220,5 +221,79 @@ describe('factory3d render adapter', () => {
     expect(with3D.scale.totalMeasurements).toBe(without3D.scale.totalMeasurements)
     expect(with3D.scale.totalPower).toBe(without3D.scale.totalPower)
     expect(with3D.lines).toEqual(without3D.lines)
+  })
+
+  it('reflects miner MN-01 status, miner-to-warehouse conveyor, and in-transit mined ore containers in the 3D snapshot', () => {
+    let sim = createFactorySimulation({
+      seed: 42,
+      sizeOrWeights: 16,
+      installedLines: 1,
+      running: true,
+      miningEnabled: true,
+    })
+
+    // Solve Line A via binary search and advance manufacturing ticks until ORE-0001 spawns on the conveyor
+    const orderA = getLineOrder(sim, 'A')!
+    let lo = 0
+    let hi = sim.weights.length
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2)
+      sim = requestWeigh(sim, 'A', orderA.orderId, mid)!.state
+      const tick = tickFactorySimulation(sim)
+      sim = tick.state
+      if (tick.completedWeighing!.measurement.qualifies) hi = mid
+      else lo = mid + 1
+    }
+    sim = deliverOrderPart(sim, 'A', orderA.orderId, lo)
+    for (let t = 0; t < 10 && sim.mining.inTransit.length === 0; t += 1) {
+      sim = tickFactorySimulation(sim).state
+    }
+    expect(sim.mining.inTransit).toHaveLength(1)
+
+    const snapInTransit = buildFactory3DSnapshot({
+      simulation: sim,
+      metrics: getFactoryMetrics(sim),
+      preparation: { status: 'ready' },
+      started: true,
+      running: true,
+      speed: 1,
+      warehouseCapacity: 16,
+      lastShipment: null,
+      lineBJustInstalled: false,
+      searchFailed: false,
+    })
+
+    expect(snapInTransit.equipmentById.miner.unitCode).toBe('MN-01')
+    expect(snapInTransit.equipmentById.miner.state).toBe('active')
+    expect(snapInTransit.equipmentById.miner.statusLabel).toBe('採掘中')
+    const minerBelt = snapInTransit.conveyors.find(c => c.id === 'miner-to-warehouse')!
+    expect(minerBelt.installed).toBe(true)
+    expect(minerBelt.active).toBe(true)
+    expect(minerBelt.highlighted).toBe(true)
+    const oreContainer = snapInTransit.containers.find(c => c.id === 'mining-ORE-0001')
+    expect(oreContainer).toBeDefined()
+    expect(oreContainer?.routeId).toBe('miner-to-warehouse')
+    expect(oreContainer?.status).toBe('mining')
+
+    // Fill warehouse to 16/16 -> miner stops with full warning and no conveyor containers remain
+    let fullMining = sim.mining
+    for (let t = 1; t <= 180; t += 1) {
+      fullMining = tickMiningSystem(fullMining, sim.seed, sim.tick + t, true)
+    }
+    const snapFull = buildFactory3DSnapshot({
+      simulation: { ...sim, mining: fullMining },
+      metrics: getFactoryMetrics(sim),
+      preparation: { status: 'ready' },
+      started: true,
+      running: true,
+      speed: 1,
+      warehouseCapacity: 16,
+      lastShipment: null,
+      lineBJustInstalled: false,
+      searchFailed: false,
+    })
+    expect(snapFull.equipmentById.miner.statusLabel).toBe('満杯停止')
+    expect(snapFull.equipmentById.miner.warning).toBe('倉庫満杯で停止中')
+    expect(snapFull.containers.some(c => c.status === 'mining')).toBe(false)
   })
 })

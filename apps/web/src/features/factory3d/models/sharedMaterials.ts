@@ -723,7 +723,7 @@ export function createSharedMaterials() {
   const warningTex = track(createWarningStripeTexture())
   const contactShadowTex = track(createContactShadowTexture())
 
-  const badgeCodes = ['SR-01', 'WH-01', 'SC-01', 'LN-A', 'LN-B', 'SH-01', 'AN-01', 'LG-02'] as const
+  const badgeCodes = ['MN-01', 'SR-01', 'WH-01', 'SC-01', 'LN-A', 'LN-B', 'SH-01', 'AN-01', 'LG-02'] as const
   const unitBadges = Object.fromEntries(
     badgeCodes.map(code => {
       const accent = code === 'AN-01' ? PALETTE.cyanGlow

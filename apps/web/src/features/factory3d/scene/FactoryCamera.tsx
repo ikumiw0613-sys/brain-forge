@@ -10,7 +10,7 @@ export const INITIAL_CAMERA_POSITION: readonly [number, number, number] = [22.4,
 export const INITIAL_CAMERA_ZOOM = 34
 const MIN_ZOOM = 15
 const MAX_ZOOM = 76
-const TARGET_BOUNDS = { minX: -18, maxX: 22, minZ: -14, maxZ: 14 } as const
+const TARGET_BOUNDS = { minX: -21, maxX: 22, minZ: -14, maxZ: 14 } as const
 
 function computeResponsiveInitialZoom(width: number, height: number): number {
   // Scales smoothly so the full factory fills ~80% of the expanded viewport without clipping edges

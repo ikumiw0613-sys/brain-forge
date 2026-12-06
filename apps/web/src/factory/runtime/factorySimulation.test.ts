@@ -262,4 +262,73 @@ describe('multi-line factory simulation with shared weighing scale', () => {
     expect(refilled.assignedOrderIds).toHaveLength(2)
     expect(refilled.state.weights).toEqual(freshSorted)
   })
+
+  it('integrates automated mining onto the shared tick clock, stops when full, resumes after order delivery, and never shifts in-flight search weights', () => {
+    let state = createFactorySimulation({
+      seed: 42,
+      sizeOrWeights: 16,
+      installedLines: 1,
+      running: true,
+      enforceLotDepletion: true,
+      miningEnabled: true,
+    })
+    const initialSearchWeights = [...getLineOrder(state, 'A')!.search.weights]
+    expect(state.mining.enabled).toBe(true)
+    expect(state.mining.capacity).toBe(16)
+    expect(state.mining.warehouseItems).toHaveLength(0)
+
+    // Complete the 6-part lot via binary search + 20-tick manufacturing cycles:
+    // mining advances automatically on every weigh & production tick while in-flight search weights stay immutable.
+    for (let round = 0; round < 6; round += 1) {
+      const orderBefore = getLineOrder(state, 'A')!
+      expect(orderBefore.search.weights).toEqual(initialSearchWeights)
+      state = solveOrderByBinarySearch(state, 'A')
+      for (let t = 0; t < 20; t += 1) {
+        state = tickFactorySimulation(state).state
+      }
+      if (round < 5) {
+        state = advanceCompletedLines(state).state
+      }
+    }
+    expect(state.stockDepleted).toBe(true)
+    expect(state.mining.totalMined).toBeGreaterThan(0)
+    expect(state.mining.totalConsumed).toBeGreaterThan(0)
+    // Even after orders stop (lot depleted), shared clock continues mining until warehouse is full
+    expect(hasClockWork(state)).toBe('production')
+
+    for (let t = 0; t < 200 && state.mining.status !== 'FULL'; t += 1) {
+      state = tickFactorySimulation(state).state
+    }
+    // Let any final in-transit item arrive so all 16 slots are stored
+    for (let t = 0; t < 10; t += 1) {
+      state = tickFactorySimulation(state).state
+    }
+    expect(state.mining.warehouseItems).toHaveLength(16)
+    expect(state.mining.inTransit).toHaveLength(0)
+    expect(state.mining.status).toBe('FULL')
+    expect(hasClockWork(state)).toBe('idle')
+
+    // Replenish lot & deliver 1 order -> consumes 1 mined material (16 -> 15) and immediately resumes mining
+    state = replenishWarehouseLot(state, initialSearchWeights).state
+    state = solveOrderByBinarySearch(state, 'A')
+    expect(state.mining.warehouseItems).toHaveLength(15)
+    expect(state.mining.status).toBe('MINING')
+
+    // Pause freezes both manufacturing and mining
+    const paused = { ...state, running: false }
+    expect(hasClockWork(paused)).toBe('idle')
+    expect(tickFactorySimulation(paused).state).toBe(paused)
+
+    // Resume manufacturing (20 ticks) -> mines 1 replacement ore to refill 16/16 FULL without exceeding capacity
+    for (let t = 0; t < 20; t += 1) {
+      state = tickFactorySimulation(state).state
+    }
+    expect(state.mining.warehouseItems).toHaveLength(16)
+    expect(state.mining.status).toBe('FULL')
+
+    // Expanding to 64 parts resizes mining capacity and resumes mining
+    const expanded = advanceCompletedLines(state, Array.from({ length: 64 }, (_, i) => (i + 1) * 4)).state
+    expect(expanded.mining.capacity).toBe(64)
+    expect(expanded.mining.status).toBe('MINING')
+  })
 })

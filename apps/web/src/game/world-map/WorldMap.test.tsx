@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { WorldMap } from './WorldMap'
 import { emptyFactoryProgress } from '../../factory/runtime/factoryProgress'
+import { createMiningState, tickMiningSystem } from '../../factory/runtime/miningSystem'
 import { MapEventLog } from './MapOperations'
 import { narrowSite, wideSite } from './siteLayout'
 import { useWindowLayout } from '../workspace/windowLayout'
@@ -531,6 +532,42 @@ it('opens ClearCelebrationModal once on first clear, stays closed on cleared rel
     await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) })
     expect(container.querySelector('[role="dialog"]')).toBeNull()
     expect(document.activeElement).toBe(reopenBtn)
+  } finally {
+    await act(async () => root.unmount())
+    container.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('displays miner status, warehouse stock count, in-transit count, and full-stop state in the HUD', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  try {
+    let mining = createMiningState({ capacity: 16, enabled: true, running: true })
+    // 10 ticks -> 1 item in transit, 0 stored
+    for (let t = 1; t <= 10; t += 1) {
+      mining = tickMiningSystem(mining, 42, t, true)
+    }
+    await act(async () => root.render(<WorldMap started running mining={mining} />))
+    const miningHud = container.querySelector('[data-mining-hud="true"]')!
+    expect(miningHud).not.toBeNull()
+    expect(miningHud.textContent).toContain('採掘中')
+    expect(miningHud.textContent).toContain('0/16')
+    expect(miningHud.textContent).toContain('搬送 1')
+
+    // Fill to 16/16 -> shows 満杯停止 and 16/16
+    for (let t = 11; t <= 170; t += 1) {
+      mining = tickMiningSystem(mining, 42, t, true)
+    }
+    await act(async () => root.render(<WorldMap started running mining={mining} />))
+    expect(container.querySelector('[data-mining-hud="true"]')?.textContent).toContain('満杯停止')
+    expect(container.querySelector('[data-mining-hud="true"]')?.textContent).toContain('16/16')
+
+    // Paused factory -> shows 一時停止
+    await act(async () => root.render(<WorldMap started running={false} mining={{ ...mining, status: 'IDLE' }} />))
+    expect(container.querySelector('[data-mining-hud="true"]')?.textContent).toContain('一時停止')
   } finally {
     await act(async () => root.unmount())
     container.remove()
