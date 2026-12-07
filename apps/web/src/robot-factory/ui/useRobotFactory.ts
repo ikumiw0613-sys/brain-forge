@@ -195,6 +195,11 @@ export function useRobotFactory(runtimeFactory?: (callbacks: RobotRuntimeCallbac
   const runMain = useCallback((filesOverride?: Record<string, string>) => {
     if (!runtimeRef.current) return
     const files = filesOverride ?? stateRef.current.files
+    const mainCode = files['main.py'] ?? ''
+    if (!mainCode.trim()) {
+      setMainError('コードがまだ空です。まずはガイドの1行を入力してから「▶ 実行」を押してみよう。')
+      return
+    }
     const base = filesOverride ? { ...stateRef.current, files } : stateRef.current
     const current = resetOnboardingRunCounter(base)
     commit(current, Boolean(filesOverride))

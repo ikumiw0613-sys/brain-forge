@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
+import { computeUiVisibility } from './onboarding'
 import {
   advanceFactory,
   assignRobotProgram,
@@ -34,6 +35,7 @@ describe('9-step behavioral onboarding tutorial', () => {
     let state = createInitialFactoryState()
     expect(state.onboarding.status).toBe('active')
     expect(state.onboarding.step).toBe(1)
+    expect(state.files).toEqual({ 'main.py': '' })
 
     // STEP 1: move_to(iron_mine)
     state = assignRobotProgram(state, 'robot_1', { file: 'main.py', func: '<script>' })
@@ -161,5 +163,52 @@ describe('9-step behavioral onboarding tutorial', () => {
     expect(state.onboarding.activeFeatureTutorial).toBeNull()
     state = openFeatureTutorial(state, 'copper_mine_guide')
     expect(state.onboarding.activeFeatureTutorial).toBe('copper_mine_guide')
+  })
+
+  it('progressively unlocks UI elements step-by-step and unlocks everything on skip or completion', () => {
+    const base = createInitialFactoryState()
+
+    // STEP 1-3: minimal screen (no side panel, no speed bar, no file tabs, guided lock active)
+    const v1 = computeUiVisibility(base)
+    expect(v1.guidedLockActive).toBe(true)
+    expect(v1.showSidePanel).toBe(false)
+    expect(v1.showSpeedBar).toBe(false)
+    expect(v1.showFileTabs).toBe(false)
+    expect(v1.showAssignBar).toBe(false)
+    expect(v1.showAdvancedRunButtons).toBe(false)
+
+    // STEP 4: speed bar unlocks
+    const v4 = computeUiVisibility({ ...base, onboarding: { ...base.onboarding, step: 4 } })
+    expect(v4.showSpeedBar).toBe(true)
+    expect(v4.showSidePanel).toBe(false)
+
+    // STEP 5: metrics tab & KPIs unlock
+    const v5 = computeUiVisibility({ ...base, onboarding: { ...base.onboarding, step: 5 } })
+    expect(v5.showSidePanel).toBe(true)
+    expect(v5.showFullKpis).toBe(true)
+    expect(v5.visibleTabs.has('metrics')).toBe(true)
+    expect(v5.visibleTabs.has('shop')).toBe(false)
+
+    // STEP 6: assign bar unlocks
+    const v6 = computeUiVisibility({ ...base, onboarding: { ...base.onboarding, step: 6 } })
+    expect(v6.showAssignBar).toBe(true)
+
+    // STEP 7: shop & robots tabs + advanced run buttons unlock
+    const v7 = computeUiVisibility({ ...base, onboarding: { ...base.onboarding, step: 7 } })
+    expect(v7.visibleTabs.has('shop')).toBe(true)
+    expect(v7.visibleTabs.has('robots')).toBe(true)
+    expect(v7.showAdvancedRunButtons).toBe(true)
+    expect(v7.showFileTabs).toBe(false)
+
+    // STEP 8: file tabs unlock
+    const v8 = computeUiVisibility({ ...base, onboarding: { ...base.onboarding, step: 8 } })
+    expect(v8.showFileTabs).toBe(true)
+
+    // Skipped / completed: all tabs & utilities unlocked, guided lock disabled
+    const vSkip = computeUiVisibility(updateOnboardingStatus(base, 'skipped'))
+    expect(vSkip.guidedLockActive).toBe(false)
+    expect(vSkip.showTopUtilities).toBe(true)
+    expect(vSkip.showFileTabs).toBe(true)
+    expect(vSkip.visibleTabs.size).toBe(6)
   })
 })

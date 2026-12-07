@@ -41,7 +41,7 @@ describe('RobotFactoryApp UI integration test', () => {
     vi.unstubAllGlobals()
   })
 
-  it('renders 3D/fallback map, multi-file Python editor, robot purchase with rising price, speed controls, metrics comparison, achievements, tutorial, and API docs', async () => {
+  it('starts with minimal empty-editor spotlight onboarding, then unlocks full UI on skip with multi-file editor, robot purchase, metrics, achievements, guide, and API docs', async () => {
     await act(async () => {
       root.render(
         <RobotFactoryApp
@@ -50,13 +50,36 @@ describe('RobotFactoryApp UI integration test', () => {
       )
     })
 
-    // Top bar uses player-facing time (no ticks) and shows initial money (180 Cr)
+    // 1. Minimal STEP 1 screen: Money (180 Cr), spotlight scrim, single-action guide, empty main.py, NO side panel or extra tabs yet
     expect(container.querySelector('[data-testid="rf-money"]')?.textContent).toContain('180')
     expect(container.textContent).not.toContain('Tick')
-
-    // Multi-file tabs exist (main.py & tasks.py) and new file creation works
+    expect(container.querySelector('[aria-label="初回チュートリアルガイド"]')).not.toBeNull()
+    expect(container.querySelector('.rf-tutorial-scrim')).not.toBeNull()
+    expect(container.querySelector('aside.rf-sidepanel')).toBeNull()
     expect(container.textContent).toContain('main.py')
-    expect(container.textContent).toContain('tasks.py')
+    expect(container.textContent).not.toContain('tasks.py')
+    expect(container.textContent).not.toContain('+ 新規ファイル')
+
+    // Clicking Run on empty main.py shows a friendly guidance message
+    const runBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('▶ 実行'))!
+    await act(async () => runBtn.click())
+    expect(container.textContent).toContain('コードがまだ空です')
+
+    // Pause -> Resume works smoothly
+    const pauseGuideBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.trim() === '一時中断')!
+    await act(async () => pauseGuideBtn.click())
+    expect(container.querySelector('[aria-label="初回チュートリアルガイド"]')).toBeNull()
+    const resumeGuideBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('チュートリアル再開'))!
+    await act(async () => resumeGuideBtn.click())
+    expect(container.querySelector('[aria-label="初回チュートリアルガイド"]')).not.toBeNull()
+
+    // 2. Skip onboarding -> full UI unlocks immediately (scrim disappears, all 6 tabs + multi-file editor appear)
+    const skipBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.trim() === 'スキップ')!
+    await act(async () => skipBtn.click())
+    expect(container.querySelector('.rf-tutorial-scrim')).toBeNull()
+    expect(container.querySelector('aside.rf-sidepanel')).not.toBeNull()
+
+    // Multi-file creation works (workers.py)
     const newFileBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('+ 新規ファイル'))!
     await act(async () => newFileBtn.click())
     const input = container.querySelector<HTMLInputElement>('input[aria-label="新しいPythonファイル名"]')!
@@ -93,15 +116,6 @@ describe('RobotFactoryApp UI integration test', () => {
     await clickTab('ガイド')
     expect(container.textContent).toContain('初回チュートリアル')
     expect(container.textContent).toContain('鉄鉱山へ移動')
-
-    // Onboarding starts active on first launch and supports pause -> resume -> skip without overwriting user code
-    expect(container.querySelector('[aria-label="初回チュートリアルガイド"]')).not.toBeNull()
-    const pauseGuideBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.trim() === '一時中断')!
-    await act(async () => pauseGuideBtn.click())
-    expect(container.querySelector('[aria-label="初回チュートリアルガイド"]')).toBeNull()
-    const resumeGuideBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('チュートリアル再開'))!
-    await act(async () => resumeGuideBtn.click())
-    expect(container.querySelector('[aria-label="初回チュートリアルガイド"]')).not.toBeNull()
 
     await clickTab('API')
     expect(container.textContent).toContain('robot.move_to(target)')

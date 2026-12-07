@@ -37,6 +37,9 @@ export function CodeWorkspace({
   pythonError,
   mainError,
   highlightUi = [],
+  showFileTabs = true,
+  showAssignBar = true,
+  showAdvancedRunButtons = true,
   externalCodeNonce = 0,
   onSaveFile,
   onCreateFile,
@@ -52,6 +55,9 @@ export function CodeWorkspace({
   pythonError: string | null
   mainError: string | null
   highlightUi?: readonly OnboardingHighlightUi[]
+  showFileTabs?: boolean
+  showAssignBar?: boolean
+  showAdvancedRunButtons?: boolean
   externalCodeNonce?: number
   onSaveFile: (name: string, content: string) => void
   onCreateFile: (name: string) => { ok: boolean; name?: string; error?: string }
@@ -134,72 +140,80 @@ export function CodeWorkspace({
   }
 
   const selectedRobot = state.robots.find(r => r.id === quickRobotId) ?? state.robots[0] ?? null
+  const isWorkspaceHighlighted = highlightUi.includes('editor')
+    || highlightUi.includes('run-btn')
+    || highlightUi.includes('file-tabs')
+    || highlightUi.includes('assign-bar')
 
   return (
     <section
       className="rf-code-workspace"
       aria-label="Python コードエディター"
-      data-tutorial-highlight={highlightUi.includes('editor') || undefined}
+      data-tutorial-highlight={isWorkspaceHighlighted ? 'true' : undefined}
     >
       <div className="rf-code-toolbar">
-        <div
-          className="rf-file-tabs"
-          role="tablist"
-          aria-label="Pythonファイル一覧"
-          data-tutorial-highlight={highlightUi.includes('file-tabs') || undefined}
-        >
-          {fileNames.map(name => {
-            const dirty = drafts[name] !== undefined && drafts[name] !== state.files[name]
-            return (
-              <div key={name} className="rf-file-tab-wrap" data-active={name === activeFile}>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={name === activeFile}
-                  className="rf-file-tab"
-                  onClick={() => setActiveFile(name)}
-                >
-                  {name}{dirty ? ' *' : ''}
-                </button>
-                {name !== 'main.py' && (
+        {showFileTabs ? (
+          <div
+            className="rf-file-tabs"
+            role="tablist"
+            aria-label="Pythonファイル一覧"
+            data-tutorial-highlight={highlightUi.includes('file-tabs') || undefined}
+          >
+            {fileNames.map(name => {
+              const dirty = drafts[name] !== undefined && drafts[name] !== state.files[name]
+              return (
+                <div key={name} className="rf-file-tab-wrap" data-active={name === activeFile}>
                   <button
                     type="button"
-                    className="rf-file-del"
-                    aria-label={`${name}を削除`}
-                    title={`${name}を削除`}
-                    onClick={() => onDeleteFile(name)}
+                    role="tab"
+                    aria-selected={name === activeFile}
+                    className="rf-file-tab"
+                    onClick={() => setActiveFile(name)}
                   >
-                    ×
+                    {name}{dirty ? ' *' : ''}
                   </button>
-                )}
-              </div>
-            )
-          })}
-          {!creating ? (
-            <button type="button" className="rf-btn rf-btn-xs" onClick={() => setCreating(true)}>
-              + 新規ファイル
-            </button>
-          ) : (
-            <span className="rf-new-file-form">
-              <input
-                type="text"
-                value={newFileName}
-                placeholder="例: smelter.py"
-                aria-label="新しいPythonファイル名"
-                onChange={e => setNewFileName(e.target.value)}
-                onKeyDown={e => {
-                  if (e.key === 'Enter') handleCreate()
-                  if (e.key === 'Escape') {
-                    setCreating(false)
-                    setFileError(null)
-                  }
-                }}
-              />
-              <button type="button" className="rf-btn rf-btn-xs rf-btn-primary" onClick={handleCreate}>作成</button>
-              <button type="button" className="rf-btn rf-btn-xs" onClick={() => { setCreating(false); setFileError(null) }}>取消</button>
-            </span>
-          )}
-        </div>
+                  {name !== 'main.py' && (
+                    <button
+                      type="button"
+                      className="rf-file-del"
+                      aria-label={`${name}を削除`}
+                      title={`${name}を削除`}
+                      onClick={() => onDeleteFile(name)}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+              )
+            })}
+            {!creating ? (
+              <button type="button" className="rf-btn rf-btn-xs" onClick={() => setCreating(true)}>
+                + 新規ファイル
+              </button>
+            ) : (
+              <span className="rf-new-file-form">
+                <input
+                  type="text"
+                  value={newFileName}
+                  placeholder="例: tasks.py"
+                  aria-label="新しいPythonファイル名"
+                  onChange={e => setNewFileName(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') handleCreate()
+                    if (e.key === 'Escape') {
+                      setCreating(false)
+                      setFileError(null)
+                    }
+                  }}
+                />
+                <button type="button" className="rf-btn rf-btn-xs rf-btn-primary" onClick={handleCreate}>作成</button>
+                <button type="button" className="rf-btn rf-btn-xs" onClick={() => { setCreating(false); setFileError(null) }}>取消</button>
+              </span>
+            )}
+          </div>
+        ) : (
+          <span className="rf-simple-file-label">main.py</span>
+        )}
 
         <div className="rf-run-actions">
           <button
@@ -208,25 +222,29 @@ export function CodeWorkspace({
             data-tutorial-highlight={highlightUi.includes('run-btn') || undefined}
             disabled={pythonStatus === 'loading'}
             onClick={() => onRunMain(mergedFiles)}
-            title="全ファイルを保存し main.py を実行します（1行スクリプト・setup() どちらも対応）"
+            title="コードを実行します"
           >
-            ▶ main.py を実行
+            {showFileTabs ? '▶ main.py を実行' : '▶ 実行'}
           </button>
-          <button
-            type="button"
-            className="rf-btn"
-            disabled={pythonStatus === 'loading'}
-            onClick={() => onStartAll(mergedFiles)}
-            title="割当済みの全ロボットを再起動します"
-          >
-            ▶ 全ロボット起動
-          </button>
-          <button type="button" className="rf-btn rf-btn-danger" onClick={onStopAll}>
-            ■ 全停止
-          </button>
-          <button type="button" className="rf-btn" disabled={!isDirty} onClick={handleSaveCurrent}>
-            保存
-          </button>
+          {showAdvancedRunButtons && (
+            <>
+              <button
+                type="button"
+                className="rf-btn"
+                disabled={pythonStatus === 'loading'}
+                onClick={() => onStartAll(mergedFiles)}
+                title="割当済みの全ロボットを再起動します"
+              >
+                ▶ 全ロボット起動
+              </button>
+              <button type="button" className="rf-btn rf-btn-danger" onClick={onStopAll}>
+                ■ 全停止
+              </button>
+              <button type="button" className="rf-btn" disabled={!isDirty} onClick={handleSaveCurrent}>
+                保存
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -246,52 +264,58 @@ export function CodeWorkspace({
         />
       </div>
 
-      <div
-        className="rf-assign-bar"
-        data-tutorial-highlight={highlightUi.includes('assign-bar') || undefined}
-      >
-        <span>個別割当:</span>
-        <select
-          aria-label="対象ロボット"
-          value={quickRobotId}
-          onChange={e => setQuickRobotId(e.target.value)}
+      {(showAssignBar || selectedRobot?.lastError || (selectedRobot && selectedRobot.lastLogs.length > 0)) && (
+        <div
+          className="rf-assign-bar"
+          data-tutorial-highlight={highlightUi.includes('assign-bar') || undefined}
         >
-          {state.robots.map(r => (
-            <option key={r.id} value={r.id}>{r.name} ({r.state})</option>
-          ))}
-        </select>
-        <select
-          aria-label="割り当てる関数"
-          value={quickFnKey}
-          onChange={e => setQuickFnKey(e.target.value)}
-        >
-          {callableFns.length === 0 && <option value="">関数が見つかりません</option>}
-          {callableFns.map(fn => (
-            <option key={`${fn.file}::${fn.func}`} value={`${fn.file}::${fn.func}`}>
-              {fn.file} : {fn.func}()
-            </option>
-          ))}
-        </select>
-        <button
-          type="button"
-          className="rf-btn rf-btn-xs rf-btn-primary"
-          disabled={pythonStatus === 'loading' || callableFns.length === 0}
-          onClick={handleQuickAssign}
-        >
-          割当して実行
-        </button>
+          {showAssignBar && (
+            <>
+              <span>個別割当:</span>
+              <select
+                aria-label="対象ロボット"
+                value={quickRobotId}
+                onChange={e => setQuickRobotId(e.target.value)}
+              >
+                {state.robots.map(r => (
+                  <option key={r.id} value={r.id}>{r.name} ({r.state})</option>
+                ))}
+              </select>
+              <select
+                aria-label="割り当てる関数"
+                value={quickFnKey}
+                onChange={e => setQuickFnKey(e.target.value)}
+              >
+                {callableFns.length === 0 && <option value="">関数が見つかりません</option>}
+                {callableFns.map(fn => (
+                  <option key={`${fn.file}::${fn.func}`} value={`${fn.file}::${fn.func}`}>
+                    {fn.file} : {fn.func}()
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="rf-btn rf-btn-xs rf-btn-primary"
+                disabled={pythonStatus === 'loading' || callableFns.length === 0}
+                onClick={handleQuickAssign}
+              >
+                割当して実行
+              </button>
+            </>
+          )}
 
-        {selectedRobot?.lastError && (
-          <span className="rf-robot-err-pill" role="alert" title={selectedRobot.lastError}>
-            ⚠ {selectedRobot.name}: {selectedRobot.lastError}
-          </span>
-        )}
-        {selectedRobot && !selectedRobot.lastError && selectedRobot.lastLogs.length > 0 && (
-          <span className="rf-robot-log-pill" title={selectedRobot.lastLogs.join('\n')}>
-            Log ({selectedRobot.name}): {selectedRobot.lastLogs.at(-1)}
-          </span>
-        )}
-      </div>
+          {selectedRobot?.lastError && (
+            <span className="rf-robot-err-pill" role="alert" title={selectedRobot.lastError}>
+              ⚠ {selectedRobot.name}: {selectedRobot.lastError}
+            </span>
+          )}
+          {selectedRobot && !selectedRobot.lastError && selectedRobot.lastLogs.length > 0 && (
+            <span className="rf-robot-log-pill" title={selectedRobot.lastLogs.join('\n')}>
+              Log ({selectedRobot.name}): {selectedRobot.lastLogs.at(-1)}
+            </span>
+          )}
+        </div>
+      )}
     </section>
   )
 }

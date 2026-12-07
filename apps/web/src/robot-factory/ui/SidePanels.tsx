@@ -65,6 +65,7 @@ export function SidePanels({
   state,
   selection,
   placement,
+  visibleTabs,
   highlightUi = [],
   onSelect,
   onSetPlacement,
@@ -83,6 +84,7 @@ export function SidePanels({
   state: FactoryState
   selection: MapSelection
   placement: PlacementIntent
+  visibleTabs: ReadonlySet<SideTab>
   highlightUi?: readonly OnboardingHighlightUi[]
   onSelect: (sel: MapSelection) => void
   onSetPlacement: (intent: PlacementIntent) => void
@@ -103,25 +105,44 @@ export function SidePanels({
   const selectedFacility = selection?.kind === 'facility'
     ? state.facilities.find(f => f.id === selection.id) ?? null
     : null
+  const activeTab: SideTab = visibleTabs.has(tab)
+    ? tab
+    : (Array.from(visibleTabs)[0] ?? 'robots')
+  const tabList = (
+    [
+      ['robots', 'ロボット', 'robots-tab'],
+      ['shop', 'ショップ', 'shop-tab'],
+      ['metrics', '分析', 'metrics-tab'],
+      ['achievements', '実績', null],
+      ['tutorial', 'ガイド', null],
+      ['api', 'API', null],
+    ] as const
+  ).filter(([id]) => visibleTabs.has(id))
 
   return (
-    <aside className="rf-sidepanel" aria-label="工場管理パネル">
-      <nav className="rf-side-tabs" role="tablist" aria-label="管理カテゴリ">
-        {(
-          [
-            ['robots', 'ロボット', 'robots-tab'],
-            ['shop', 'ショップ', 'shop-tab'],
-            ['metrics', '分析', 'metrics-tab'],
-            ['achievements', '実績', null],
-            ['tutorial', 'ガイド', null],
-            ['api', 'API', null],
-          ] as const
-        ).map(([id, label, hl]) => (
+    <aside
+      className="rf-sidepanel"
+      aria-label="工場管理パネル"
+      data-tutorial-highlight={
+        highlightUi.includes('shop-tab')
+        || highlightUi.includes('robots-tab')
+        || highlightUi.includes('metrics-tab')
+          ? 'true'
+          : undefined
+      }
+    >
+      <nav
+        className="rf-side-tabs"
+        role="tablist"
+        aria-label="管理カテゴリ"
+        style={{ gridTemplateColumns: `repeat(${Math.max(1, tabList.length)}, 1fr)` }}
+      >
+        {tabList.map(([id, label, hl]) => (
           <button
             key={id}
             type="button"
             role="tab"
-            aria-selected={tab === id}
+            aria-selected={activeTab === id}
             className="rf-side-tab"
             data-tutorial-highlight={(hl && highlightUi.includes(hl)) || undefined}
             onClick={() => onChangeTab(id)}
@@ -133,7 +154,7 @@ export function SidePanels({
 
       <div className="rf-side-body">
         {/* Selected facility quick inspector card (shown across Robots/Shop tabs when selected) */}
-        {selectedFacility && (tab === 'robots' || tab === 'shop') && (
+        {selectedFacility && (activeTab === 'robots' || activeTab === 'shop') && (
           <div className="rf-card rf-selected-card">
             <div className="rf-card-head">
               <strong>{FACILITY_CATALOG[selectedFacility.type].icon} {selectedFacility.name}</strong>
@@ -211,7 +232,7 @@ export function SidePanels({
         )}
 
         {/* TAB: ROBOTS */}
-        {tab === 'robots' && (
+        {activeTab === 'robots' && (
           <div className="rf-stack">
             <div className="rf-section-head">
               <h3>所有ロボット ({state.robots.length} 台)</h3>
@@ -295,7 +316,7 @@ export function SidePanels({
         )}
 
         {/* TAB: SHOP & FACILITIES */}
-        {tab === 'shop' && (
+        {activeTab === 'shop' && (
           <div className="rf-stack">
             <div className="rf-card">
               <div className="rf-card-head">
@@ -387,7 +408,7 @@ export function SidePanels({
         )}
 
         {/* TAB: METRICS & BEFORE/AFTER COMPARISON */}
-        {tab === 'metrics' && (
+        {activeTab === 'metrics' && (
           <div className="rf-stack">
             <div className="rf-section-head">
               <h3>工場の評価指標（ゲーム内時間基準）</h3>
@@ -468,7 +489,7 @@ export function SidePanels({
         )}
 
         {/* TAB: ACHIEVEMENTS */}
-        {tab === 'achievements' && (
+        {activeTab === 'achievements' && (
           <div className="rf-stack">
             <h3>実績 ({state.completedAchievements.length} / {ACHIEVEMENTS.length})</h3>
             {ACHIEVEMENTS.map(ach => {
@@ -490,7 +511,7 @@ export function SidePanels({
         )}
 
         {/* TAB: TUTORIAL */}
-        {tab === 'tutorial' && (
+        {activeTab === 'tutorial' && (
           <div className="rf-stack">
             <div className="rf-section-head">
               <h3>初回チュートリアル ({ONBOARDING_STEPS.filter(s => isOnboardingStepComplete(state, s.step)).length} / {ONBOARDING_STEPS.length})</h3>
@@ -520,7 +541,7 @@ export function SidePanels({
                     <strong>{done ? '✓' : `STEP ${item.step}.`} {item.title}</strong>
                     <span className="rf-pill">{item.topic}</span>
                   </div>
-                  <p className="rf-muted">{item.goalText}</p>
+                  <p className="rf-muted">{item.prompt}</p>
                 </div>
               )
             })}
@@ -550,7 +571,7 @@ export function SidePanels({
         )}
 
         {/* TAB: API REFERENCE */}
-        {tab === 'api' && (
+        {activeTab === 'api' && (
           <div className="rf-stack rf-api-doc">
             <h3>ロボット基本動作（7種類）</h3>
             <p className="rf-muted">すべての動作は <code>ActionResult(ok, reason, item, count)</code> を返します（<code>if not res.ok:</code> で通常の失敗を判別可能）。</p>

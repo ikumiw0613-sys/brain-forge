@@ -1,7 +1,7 @@
-import { lazy, Suspense, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { isWebGLAvailable } from '../../features/factory3d/adapters/webglSupport'
 import { FACILITY_CATALOG, SPEED_OPTIONS } from '../engine/config'
-import { FEATURE_TUTORIALS, ONBOARDING_STEPS } from '../engine/onboarding'
+import { FEATURE_TUTORIALS, ONBOARDING_STEPS, computeUiVisibility } from '../engine/onboarding'
 import { computeMetrics } from '../engine/simulation'
 import type { RobotPythonRuntime, RobotRuntimeCallbacks } from '../python/robotPythonRuntime'
 import { RobotFactory2DFallback } from '../scene3d/RobotFactory2DFallback'
@@ -39,6 +39,7 @@ export function RobotFactoryApp({
 
   const metrics = computeMetrics(game.state)
   const latestEvent = game.state.events.at(-1) ?? null
+  const visibility = computeUiVisibility(game.state)
   const activeStepSpec = game.state.onboarding.status === 'active'
     ? ONBOARDING_STEPS.find(s => s.step === game.state.onboarding.step) ?? null
     : null
@@ -47,6 +48,13 @@ export function RobotFactoryApp({
     : null
   const highlightUi = activeStepSpec?.highlightUi ?? activeFeatureSpec?.highlightUi ?? []
   const highlight3d = activeStepSpec?.highlight3d ?? []
+
+  // Auto-open the relevant side tab when entering guided steps that introduce it
+  useEffect(() => {
+    if (game.state.onboarding.status !== 'active') return
+    if (game.state.onboarding.step === 5) setSideTab('metrics')
+    else if (game.state.onboarding.step === 7) setSideTab('shop')
+  }, [game.state.onboarding.status, game.state.onboarding.step])
 
   const handleApplyTutorialExample = (code: string) => {
     game.saveFile('main.py', code)
@@ -87,8 +95,11 @@ export function RobotFactoryApp({
   )
 
   return (
-    <div className="rf-app">
-      {/* Top Bar */}
+    <div className="rf-app" data-guided-lock={visibility.guidedLockActive || undefined}>
+      {/* Background dim scrim during forced-action tutorial (targets float above via z-index) */}
+      {visibility.guidedLockActive && <div className="rf-tutorial-scrim" aria-hidden="true" />}
+
+      {/* Top Bar (minimized during early onboarding; progressively unlocks) */}
       <header className="rf-topbar">
         <div className="rf-brand">
           <span className="rf-brand-mark" aria-hidden="true">◈</span>
@@ -100,22 +111,26 @@ export function RobotFactoryApp({
             <dt>所持金</dt>
             <dd data-testid="rf-money">{metrics.money.toLocaleString('ja-JP')} <small>Cr</small></dd>
           </div>
-          <div>
-            <dt>累計売上</dt>
-            <dd data-testid="rf-revenue">{metrics.totalRevenue.toLocaleString('ja-JP')} <small>Cr</small></dd>
-          </div>
-          <div>
-            <dt>毎分売上</dt>
-            <dd>{metrics.revenuePerMin.toFixed(0)} <small>Cr/分</small></dd>
-          </div>
-          <div>
-            <dt>ロボット</dt>
-            <dd>{metrics.robotCount} <small>台</small></dd>
-          </div>
-          <div>
-            <dt>稼働時間</dt>
-            <dd>{formatClock(metrics.timeSec)}</dd>
-          </div>
+          {visibility.showFullKpis && (
+            <>
+              <div>
+                <dt>累計売上</dt>
+                <dd data-testid="rf-revenue">{metrics.totalRevenue.toLocaleString('ja-JP')} <small>Cr</small></dd>
+              </div>
+              <div>
+                <dt>毎分売上</dt>
+                <dd>{metrics.revenuePerMin.toFixed(0)} <small>Cr/分</small></dd>
+              </div>
+              <div>
+                <dt>ロボット</dt>
+                <dd>{metrics.robotCount} <small>台</small></dd>
+              </div>
+              <div>
+                <dt>稼働時間</dt>
+                <dd>{formatClock(metrics.timeSec)}</dd>
+              </div>
+            </>
+          )}
           <div>
             <dt>Python</dt>
             <dd className="rf-py-status" data-status={game.pythonStatus}>
@@ -125,53 +140,60 @@ export function RobotFactoryApp({
         </dl>
 
         <div className="rf-top-controls">
-          <div className="rf-speed-bar" role="group" aria-label="ゲーム速度">
-            {SPEED_OPTIONS.map(sp => (
-              <button
-                key={sp}
-                type="button"
-                className="rf-speed-btn"
-                aria-pressed={game.speed === sp}
-                onClick={() => game.setSpeed(sp)}
-              >
-                {sp === 0 ? '⏸ 停止' : `${sp}×`}
-              </button>
-            ))}
-          </div>
+          {visibility.showSpeedBar && (
+            <div className="rf-speed-bar" role="group" aria-label="ゲーム速度">
+              {SPEED_OPTIONS.map(sp => (
+                <button
+                  key={sp}
+                  type="button"
+                  className="rf-speed-btn"
+                  aria-pressed={game.speed === sp}
+                  onClick={() => game.setSpeed(sp)}
+                >
+                  {sp === 0 ? '⏸ 停止' : `${sp}×`}
+                </button>
+              ))}
+            </div>
+          )}
 
           {game.state.onboarding.status === 'paused' && (
             <button type="button" className="rf-btn rf-btn-primary" onClick={game.resumeOnboarding}>
               🎓 チュートリアル再開 (STEP {game.state.onboarding.step}/9)
             </button>
           )}
-          <button type="button" className="rf-btn" onClick={() => setEditorOpen(open => !open)}>
-            {editorOpen ? 'エディターを隠す' : 'コードエディター'}
-          </button>
-          <button type="button" className="rf-btn" onClick={game.manualSave}>保存</button>
 
-          {!confirmReset ? (
-            <button type="button" className="rf-btn rf-btn-danger" onClick={() => setConfirmReset(true)}>
-              リセット
-            </button>
-          ) : (
-            <span className="rf-reset-group">
-              <button
-                type="button"
-                className="rf-btn rf-btn-danger"
-                onClick={() => {
-                  game.resetGame()
-                  setSelection({ kind: 'robot', id: 'robot_1' })
-                  setPlacement({ mode: 'none' })
-                  setConfirmReset(false)
-                }}
-              >
-                初期化を実行
+          {visibility.showTopUtilities && (
+            <>
+              <button type="button" className="rf-btn" onClick={() => setEditorOpen(open => !open)}>
+                {editorOpen ? 'エディターを隠す' : 'コードエディター'}
               </button>
-              <button type="button" className="rf-btn" onClick={() => setConfirmReset(false)}>取消</button>
-            </span>
-          )}
+              <button type="button" className="rf-btn" onClick={game.manualSave}>保存</button>
 
-          <a className="rf-legacy-link" href={`${import.meta.env.BASE_URL}map/`}>旧版 (v1)</a>
+              {!confirmReset ? (
+                <button type="button" className="rf-btn rf-btn-danger" onClick={() => setConfirmReset(true)}>
+                  リセット
+                </button>
+              ) : (
+                <span className="rf-reset-group">
+                  <button
+                    type="button"
+                    className="rf-btn rf-btn-danger"
+                    onClick={() => {
+                      game.resetGame()
+                      setSelection({ kind: 'robot', id: 'robot_1' })
+                      setPlacement({ mode: 'none' })
+                      setConfirmReset(false)
+                    }}
+                  >
+                    初期化を実行
+                  </button>
+                  <button type="button" className="rf-btn" onClick={() => setConfirmReset(false)}>取消</button>
+                </span>
+              )}
+
+              <a className="rf-legacy-link" href={`${import.meta.env.BASE_URL}map/`}>旧版 (v1)</a>
+            </>
+          )}
         </div>
       </header>
 
@@ -242,6 +264,9 @@ export function RobotFactoryApp({
               pythonError={game.pythonError}
               mainError={game.mainError}
               highlightUi={highlightUi}
+              showFileTabs={visibility.showFileTabs}
+              showAssignBar={visibility.showAssignBar}
+              showAdvancedRunButtons={visibility.showAdvancedRunButtons}
               externalCodeNonce={externalCodeNonce}
               onSaveFile={game.saveFile}
               onCreateFile={game.createFile}
@@ -254,25 +279,28 @@ export function RobotFactoryApp({
           )}
         </div>
 
-        <SidePanels
-          tab={sideTab}
-          onChangeTab={setSideTab}
-          state={game.state}
-          selection={selection}
-          placement={placement}
-          highlightUi={highlightUi}
-          onSelect={handleSelect}
-          onSetPlacement={setPlacement}
-          onBuyRobot={game.buyRobot}
-          onBuyRecipe={game.buyRecipe}
-          onDemolishFacility={game.demolishFacility}
-          onStartRobot={game.startRobot}
-          onStopRobot={game.stopRobot}
-          onCaptureBaseline={game.captureBaseline}
-          onResumeOnboarding={game.resumeOnboarding}
-          onRestartOnboarding={game.restartOnboarding}
-          onOpenFeatureGuide={game.openFeatureGuide}
-        />
+        {visibility.showSidePanel && (
+          <SidePanels
+            tab={sideTab}
+            onChangeTab={setSideTab}
+            state={game.state}
+            selection={selection}
+            placement={placement}
+            visibleTabs={visibility.visibleTabs}
+            highlightUi={highlightUi}
+            onSelect={handleSelect}
+            onSetPlacement={setPlacement}
+            onBuyRobot={game.buyRobot}
+            onBuyRecipe={game.buyRecipe}
+            onDemolishFacility={game.demolishFacility}
+            onStartRobot={game.startRobot}
+            onStopRobot={game.stopRobot}
+            onCaptureBaseline={game.captureBaseline}
+            onResumeOnboarding={game.resumeOnboarding}
+            onRestartOnboarding={game.restartOnboarding}
+            onOpenFeatureGuide={game.openFeatureGuide}
+          />
+        )}
       </div>
     </div>
   )
