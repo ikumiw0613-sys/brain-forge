@@ -20,7 +20,7 @@ import {
 } from './config'
 import type { BuildableFacilityType, FacilityType, ItemId, RecipeDefinition } from './config'
 import { createInitialOnboardingState, syncOnboardingProgress } from './onboarding'
-import type { OnboardingStatus } from './onboarding'
+import type { FeatureTutorialId, OnboardingStatus } from './onboarding'
 import { computeRobotPath } from './pathfinding'
 import type {
   ActionResult,
@@ -195,7 +195,11 @@ export function cloneFactoryState(state: FactoryState): FactoryState {
     recentDeliveries: [...state.recentDeliveries],
     events: [...state.events],
     comparisonBaseline: state.comparisonBaseline ? { ...state.comparisonBaseline } : null,
-    onboarding: { ...state.onboarding },
+    onboarding: {
+      ...state.onboarding,
+      dismissedFeatureTutorials: [...state.onboarding.dismissedFeatureTutorials],
+      completedFeatureTutorials: [...state.onboarding.completedFeatureTutorials],
+    },
   }
 }
 
@@ -236,6 +240,7 @@ export function purchaseFacility(
   const created = createFacility(`${type}_${seq}`, `${spec.label} #${sameTypeCount}`, type, x, y)
   next.facilities.push(created)
   pushEvent(next, `${created.name} を (${x}, ${y}) に建設しました（-${spec.cost} Cr）`, 'info')
+  syncOnboardingProgress(next)
   return { state: next, facility: created, error: null }
 }
 
@@ -376,6 +381,7 @@ export function updateOnboardingStatus(
     if (status === 'completed') {
       next.onboarding.step = 9
       pushEvent(next, 'チュートリアル完了！自由な自律工場運営をスタートしました。', 'achievement')
+      syncOnboardingProgress(next)
     } else if (status === 'skipped') {
       pushEvent(next, 'チュートリアルをスキップしました（ガイドタブからいつでも再開できます）', 'info')
     } else if (status === 'paused') {
@@ -383,6 +389,24 @@ export function updateOnboardingStatus(
     } else if (status === 'active') {
       syncOnboardingProgress(next)
     }
+  }
+  return next
+}
+
+export function openFeatureTutorial(state: FactoryState, id: FeatureTutorialId): FactoryState {
+  const next = cloneFactoryState(state)
+  next.onboarding.activeFeatureTutorial = id
+  next.onboarding.dismissedFeatureTutorials = next.onboarding.dismissedFeatureTutorials.filter(x => x !== id)
+  return next
+}
+
+export function dismissFeatureTutorial(state: FactoryState, id: FeatureTutorialId): FactoryState {
+  const next = cloneFactoryState(state)
+  if (next.onboarding.activeFeatureTutorial === id) {
+    next.onboarding.activeFeatureTutorial = null
+  }
+  if (!next.onboarding.dismissedFeatureTutorials.includes(id)) {
+    next.onboarding.dismissedFeatureTutorials.push(id)
   }
   return next
 }
@@ -863,6 +887,9 @@ export function advanceFactory(
         } else {
           const taken = removeInventory(fac.outputInventory, targetItem, Math.min(action.count, free))
           addInventory(robot.cargo, targetItem, taken)
+          if (fac.type === 'warehouse' && taken > 0) {
+            next.onboarding.usedWarehouseTake = true
+          }
           robot.currentTaskLabel = `${ITEMS[targetItem].label} ×${taken} 取得`
           result = { ok: true, reason: 'ok', item: targetItem, count: taken }
         }
@@ -899,6 +926,9 @@ export function advanceFactory(
           } else {
             const moved = removeInventory(robot.cargo, targetItem, Math.min(action.count, free))
             addInventory(targetInv, targetItem, moved)
+            if (fac.type === 'warehouse' && moved > 0) {
+              next.onboarding.usedWarehousePut = true
+            }
             robot.currentTaskLabel = `${ITEMS[targetItem].label} ×${moved} 搬入`
             result = { ok: true, reason: 'ok', item: targetItem, count: moved }
           }

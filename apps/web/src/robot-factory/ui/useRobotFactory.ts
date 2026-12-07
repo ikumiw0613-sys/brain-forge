@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { BuildableFacilityType, GameSpeed } from '../engine/config'
+import type { FeatureTutorialId } from '../engine/onboarding'
 import {
   advanceFactory,
   assignRobotProgram,
@@ -7,7 +8,9 @@ import {
   buildPythonSnapshot,
   createEfficiencySnapshot,
   createInitialFactoryState,
+  dismissFeatureTutorial,
   moveFacility,
+  openFeatureTutorial,
   purchaseFacility,
   purchaseRecipe,
   purchaseRobot,
@@ -333,6 +336,14 @@ export function useRobotFactory(runtimeFactory?: (callbacks: RobotRuntimeCallbac
     commit(updateOnboardingStatus(stateRef.current, 'active', true), true)
   }, [commit])
 
+  const openFeatureGuide = useCallback((id: FeatureTutorialId) => {
+    commit(openFeatureTutorial(stateRef.current, id), true)
+  }, [commit])
+
+  const dismissFeatureGuide = useCallback((id: FeatureTutorialId) => {
+    commit(dismissFeatureTutorial(stateRef.current, id), true)
+  }, [commit])
+
   const manualSave = useCallback(() => {
     const ok = saveFactoryState(stateRef.current)
     flashNotice(ok ? '進行状況とPythonファイルを保存しました' : '保存に失敗しました')
@@ -380,6 +391,8 @@ export function useRobotFactory(runtimeFactory?: (callbacks: RobotRuntimeCallbac
     skipOnboarding,
     completeOnboarding,
     restartOnboarding,
+    openFeatureGuide,
+    dismissFeatureGuide,
     manualSave,
     resetGame,
   }

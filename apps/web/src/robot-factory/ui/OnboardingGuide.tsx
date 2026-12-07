@@ -1,6 +1,70 @@
 import { useState } from 'react'
-import { ONBOARDING_STEPS, isOnboardingStepComplete } from '../engine/onboarding'
+import { FEATURE_TUTORIALS, ONBOARDING_STEPS, isOnboardingStepComplete } from '../engine/onboarding'
+import type { FeatureTutorialId } from '../engine/onboarding'
 import type { FactoryState } from '../engine/types'
+
+export function FeatureTutorialBanner({
+  tutorialId,
+  onDismiss,
+}: {
+  tutorialId: FeatureTutorialId
+  onDismiss: (id: FeatureTutorialId) => void
+}) {
+  const [copied, setCopied] = useState(false)
+  const spec = FEATURE_TUTORIALS.find(t => t.id === tutorialId)
+  if (!spec) return null
+
+  const handleCopy = () => {
+    void navigator.clipboard?.writeText(spec.codeSnippet).catch(() => {})
+    setCopied(true)
+    window.setTimeout(() => setCopied(false), 1800)
+  }
+
+  return (
+    <section className="rf-guide-card" aria-label={`機能チュートリアル: ${spec.title}`}>
+      <div className="rf-guide-head">
+        <div className="rf-guide-speaker">
+          <span className="rf-guide-avatar" aria-hidden="true">🤖</span>
+          <div>
+            <div className="rf-guide-meta">
+              <span className="rf-guide-step-pill">機能解放ガイド</span>
+              <span className="rf-guide-topic">{spec.triggerLabel}</span>
+              <strong>{spec.title}</strong>
+            </div>
+            <p className="rf-guide-speech">{spec.speakerLine}</p>
+          </div>
+        </div>
+        <div className="rf-guide-actions">
+          <button type="button" className="rf-btn rf-btn-xs" onClick={() => onDismiss(spec.id)}>
+            閉じる
+          </button>
+        </div>
+      </div>
+
+      <div className="rf-guide-body">
+        <div className="rf-guide-goal-col">
+          <div className="rf-guide-goal">
+            <strong>やってみよう:</strong> {spec.goalText}
+          </div>
+          <ul className="rf-guide-hints">
+            {spec.steps.map((line, i) => <li key={i}>{line}</li>)}
+          </ul>
+        </div>
+        <div className="rf-guide-code-col">
+          <div className="rf-guide-example">
+            <div className="rf-guide-example-head">
+              <strong>Python 使い方サンプル</strong>
+              <button type="button" className="rf-btn rf-btn-xs" onClick={handleCopy}>
+                {copied ? '✓ コピー済' : 'コードをコピー'}
+              </button>
+            </div>
+            <pre>{spec.codeSnippet}</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+  )
+}
 
 export function OnboardingGuide({
   state,

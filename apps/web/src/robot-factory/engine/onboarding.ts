@@ -2,6 +2,8 @@ import type { FactoryState } from './types'
 
 export type OnboardingStatus = 'active' | 'paused' | 'skipped' | 'completed'
 
+export type FeatureTutorialId = 'smelter_guide' | 'warehouse_guide' | 'assembler_guide' | 'copper_mine_guide'
+
 export type OnboardingHighlightUi =
   | 'run-btn'
   | 'editor'
@@ -23,7 +25,113 @@ export type OnboardingState = {
   concurrentRobotsSeen: number
   usedCrossFileImport: boolean
   crossFileImportActionDone: boolean
+  usedWarehousePut: boolean
+  usedWarehouseTake: boolean
+  activeFeatureTutorial: FeatureTutorialId | null
+  dismissedFeatureTutorials: FeatureTutorialId[]
+  completedFeatureTutorials: FeatureTutorialId[]
 }
+
+export type FeatureTutorialSpec = Readonly<{
+  id: FeatureTutorialId
+  title: string
+  triggerLabel: string
+  speakerLine: string
+  goalText: string
+  steps: readonly string[]
+  codeSnippet: string
+  highlightUi: readonly OnboardingHighlightUi[]
+}>
+
+export const FEATURE_TUTORIALS: readonly FeatureTutorialSpec[] = [
+  {
+    id: 'smelter_guide',
+    title: '精錬所の使い方（put → start → take）',
+    triggerLabel: '精錬所の建設 / 120 Cr 到達',
+    speakerLine: '精錬所を使うと鉄鉱石（10 Cr）を鉄インゴット（35 Cr）に加工でき、売上が 3.5 倍になります！起動後はロボットが離れても自動で精錬が進みますよ。',
+    goalText: '精錬所に鉱石を入れて start() で起動し、インゴットを 1 個生産する',
+    steps: [
+      '「ショップ」タブで精錬所（120 Cr）を購入してマップの空きマスに配置します。',
+      'robot.put(smelter, "iron_ore") で鉱石を入れ、robot.start(smelter, "iron_ingot") で起動します。',
+      '完成したら robot.take(smelter, "iron_ingot") で取り出して納品所へ運びます（tasks.py の smelt_and_deliver もそのまま使えます）。',
+    ],
+    codeSnippet: `smelter = factory.smelters[0]
+robot.move_to(smelter)
+robot.put(smelter, "iron_ore")
+robot.start(smelter, "iron_ingot")
+robot.wait(3.0)
+robot.take(smelter, "iron_ingot")
+robot.move_to(factory.deliveries[0])
+robot.deliver(factory.deliveries[0])`,
+    highlightUi: ['shop-tab', 'editor'],
+  },
+  {
+    id: 'assembler_guide',
+    title: '製造所とレシピ購入（複数素材ものづくり）',
+    triggerLabel: '累計売上 150 Cr で解禁',
+    speakerLine: '累計売上 150 Cr 達成！製造所と製造レシピが解禁されました。インゴットを組み合わせて「歯車（95 Cr）」や「電子回路（260 Cr）」を作ってみましょう！',
+    goalText: '製造所を建設し、レシピを購入して製品を 1 個製造する',
+    steps: [
+      '「ショップ」タブで「製造所（220 Cr）」を購入・配置し、「歯車製造（80 Cr）」レシピを購入します。',
+      '必要な素材（歯車なら iron_ingot × 2）を robot.put(assembler, "iron_ingot") で搬入します。',
+      'robot.start(assembler, "gear") で製造を開始し、完成後に robot.take(assembler, "gear") で回収します。',
+    ],
+    codeSnippet: `asm = factory.assemblers[0]
+robot.move_to(asm)
+robot.put(asm, "iron_ingot", 2)
+robot.start(asm, "gear")
+robot.wait(4.2)
+robot.take(asm, "gear")
+robot.move_to(factory.deliveries[0])
+robot.deliver(factory.deliveries[0])`,
+    highlightUi: ['shop-tab', 'editor'],
+  },
+  {
+    id: 'copper_mine_guide',
+    title: '銅鉱山・複数資源の同時運用',
+    triggerLabel: '累計売上 250 Cr で解禁',
+    speakerLine: '北東の「銅鉱山」が解禁されました！銅鉱石（15 Cr）→ 銅インゴット（45 Cr）→ 銅線（115 Cr）→ 電子回路（260 Cr）と高単価ラインへ発展させられます！',
+    goalText: '銅鉱山から銅鉱石を採掘し、銅鉱石または銅インゴットを 1 個以上納品する',
+    steps: [
+      'factory.get_facility("mine_copper")（または factory.mines[1]）で銅鉱山を取得できます。',
+      'ロボットごとに鉄担当・銅担当の関数を割り当てると、複数資源を並行採掘できます。',
+      '精錬所で銅鉱石を精錬するときは robot.start(smelter, "copper_ingot") を指定します。',
+    ],
+    codeSnippet: `copper_mine = factory.get_facility("mine_copper")
+depot = factory.deliveries[0]
+while True:
+    robot.move_to(copper_mine)
+    while not robot.is_full():
+        if not robot.mine(copper_mine).ok:
+            robot.wait(0.4)
+            break
+    robot.move_to(depot)
+    robot.deliver(depot)`,
+    highlightUi: ['robots-tab', 'editor'],
+  },
+  {
+    id: 'warehouse_guide',
+    title: '倉庫を使ったロボット分業（put / take）',
+    triggerLabel: 'ロボット 2 台以上所有',
+    speakerLine: 'ロボットが増えてきましたね！倉庫（warehouse）を中継地点にすると、「採掘専任」と「精錬・納品専任」に分業できて移動ロスを大幅に減らせます。',
+    goalText: '倉庫へ物資を預け（put）、別の動作で倉庫から取り出す（take）',
+    steps: [
+      '採掘担当ロボは鉄鉱山で満杯まで掘り、robot.put(warehouse, "iron_ore", 3) で倉庫に預けます。',
+      '加工・運搬担当ロボは warehouse.count("iron_ore") > 0 を確認して robot.take(warehouse, "iron_ore") で取り出します。',
+      '倉庫は無料移動できるので、鉱山と精錬所の中間へ動かすとさらに効率的です！',
+    ],
+    codeSnippet: `# 採掘担当: 倉庫へ預ける
+wh = factory.warehouses[0]
+robot.move_to(wh)
+robot.put(wh, "iron_ore", 3)
+
+# 運搬・精錬担当: 倉庫から取り出す
+if wh.count("iron_ore") > 0:
+    robot.move_to(wh)
+    robot.take(wh, "iron_ore", 1)`,
+    highlightUi: ['robots-tab', 'editor'],
+  },
+] as const
 
 export type OnboardingStepSpec = Readonly<{
   step: number
@@ -240,6 +348,37 @@ export function createInitialOnboardingState(status: OnboardingStatus = 'active'
     concurrentRobotsSeen: 0,
     usedCrossFileImport: false,
     crossFileImportActionDone: false,
+    usedWarehousePut: false,
+    usedWarehouseTake: false,
+    activeFeatureTutorial: null,
+    dismissedFeatureTutorials: [],
+    completedFeatureTutorials: [],
+  }
+}
+
+export function isFeatureTutorialUnlocked(state: FactoryState, id: FeatureTutorialId): boolean {
+  switch (id) {
+    case 'smelter_guide':
+      return state.facilities.some(f => f.type === 'smelter') || state.onboarding.status === 'completed'
+    case 'assembler_guide':
+      return state.totalRevenue >= 150 || state.facilities.some(f => f.type === 'assembler')
+    case 'copper_mine_guide':
+      return state.totalRevenue >= 250 || state.facilities.some(f => f.id === 'mine_copper')
+    case 'warehouse_guide':
+      return state.robots.length >= 2 && state.facilities.some(f => f.type === 'warehouse')
+  }
+}
+
+export function isFeatureTutorialComplete(state: FactoryState, id: FeatureTutorialId): boolean {
+  switch (id) {
+    case 'smelter_guide':
+      return state.smeltedTotal >= 1
+    case 'assembler_guide':
+      return state.craftedTotal >= 1
+    case 'copper_mine_guide':
+      return (state.deliveredByItem.copper_ore ?? 0) + (state.deliveredByItem.copper_ingot ?? 0) >= 1
+    case 'warehouse_guide':
+      return state.onboarding.usedWarehousePut && state.onboarding.usedWarehouseTake
   }
 }
 
@@ -282,8 +421,32 @@ export function syncOnboardingProgress(state: FactoryState): void {
     ob.concurrentRobotsSeen = activeAssignedCount
   }
 
-  if (ob.status !== 'active') return
-  while (ob.step < 9 && isOnboardingStepComplete(state, ob.step)) {
-    ob.step += 1
+  if (ob.status === 'active') {
+    while (ob.step < 9 && isOnboardingStepComplete(state, ob.step)) {
+      ob.step += 1
+    }
+    return
+  }
+
+  // After main onboarding (completed / skipped / paused), auto-complete & auto-trigger newly unlocked feature tutorials
+  for (const spec of FEATURE_TUTORIALS) {
+    if (!ob.completedFeatureTutorials.includes(spec.id) && isFeatureTutorialComplete(state, spec.id)) {
+      ob.completedFeatureTutorials.push(spec.id)
+      if (ob.activeFeatureTutorial === spec.id) {
+        ob.activeFeatureTutorial = null
+      }
+    }
+  }
+  if (!ob.activeFeatureTutorial) {
+    for (const spec of FEATURE_TUTORIALS) {
+      if (
+        isFeatureTutorialUnlocked(state, spec.id)
+        && !ob.completedFeatureTutorials.includes(spec.id)
+        && !ob.dismissedFeatureTutorials.includes(spec.id)
+      ) {
+        ob.activeFeatureTutorial = spec.id
+        break
+      }
+    }
   }
 }

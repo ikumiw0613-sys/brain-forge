@@ -9,8 +9,8 @@ import {
   isItemId,
 } from './config'
 import type { FacilityType, ItemId } from './config'
-import { createInitialOnboardingState } from './onboarding'
-import type { OnboardingState, OnboardingStatus } from './onboarding'
+import { FEATURE_TUTORIALS, createInitialOnboardingState } from './onboarding'
+import type { FeatureTutorialId, OnboardingState, OnboardingStatus } from './onboarding'
 import { createInitialFactoryState } from './simulation'
 import type { EfficiencySnapshot, Facility, FactoryState, InventoryMap, ProgramAssignment, Robot } from './types'
 
@@ -307,6 +307,8 @@ function sanitizeOnboarding(raw: unknown, deliveredTotal: number): OnboardingSta
       ? o.status
       : 'active'
   const step = isNonNegInt(o.step) && o.step >= 1 && o.step <= 9 ? o.step : 1
+  const validFeatureIds = new Set<string>(FEATURE_TUTORIALS.map(t => t.id))
+  const isFeatureId = (v: unknown): v is FeatureTutorialId => typeof v === 'string' && validFeatureIds.has(v)
   return {
     status: validStatus,
     step,
@@ -318,6 +320,15 @@ function sanitizeOnboarding(raw: unknown, deliveredTotal: number): OnboardingSta
     concurrentRobotsSeen: isNonNegInt(o.concurrentRobotsSeen) ? o.concurrentRobotsSeen : 0,
     usedCrossFileImport: Boolean(o.usedCrossFileImport),
     crossFileImportActionDone: Boolean(o.crossFileImportActionDone),
+    usedWarehousePut: Boolean(o.usedWarehousePut),
+    usedWarehouseTake: Boolean(o.usedWarehouseTake),
+    activeFeatureTutorial: isFeatureId(o.activeFeatureTutorial) ? o.activeFeatureTutorial : null,
+    dismissedFeatureTutorials: Array.isArray(o.dismissedFeatureTutorials)
+      ? o.dismissedFeatureTutorials.filter(isFeatureId)
+      : [],
+    completedFeatureTutorials: Array.isArray(o.completedFeatureTutorials)
+      ? o.completedFeatureTutorials.filter(isFeatureId)
+      : [],
   }
 }
 

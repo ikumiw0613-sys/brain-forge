@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import {
   ACHIEVEMENTS,
   FACILITY_CATALOG,
@@ -8,17 +9,38 @@ import {
   getNextRobotPrice,
 } from '../engine/config'
 import type { BuildableFacilityType } from '../engine/config'
-import { ONBOARDING_STEPS, isOnboardingStepComplete } from '../engine/onboarding'
-import type { OnboardingHighlightUi } from '../engine/onboarding'
+import {
+  FEATURE_TUTORIALS,
+  ONBOARDING_STEPS,
+  isFeatureTutorialComplete,
+  isFeatureTutorialUnlocked,
+  isOnboardingStepComplete,
+} from '../engine/onboarding'
+import type { FeatureTutorialId, OnboardingHighlightUi } from '../engine/onboarding'
 import {
   computeMetrics,
   getAchievementProgress,
   inventoryTotal,
   isFacilityTypeUnlocked,
 } from '../engine/simulation'
-import type { FactoryState, ProgramAssignment } from '../engine/types'
+import type { Facility, FactoryState, ProgramAssignment } from '../engine/types'
 import { listPlayerFunctions } from '../python/robotPythonRuntime'
 import type { MapSelection, PlacementIntent } from '../scene3d/RobotFactory3D'
+
+function buildFacilityUsageSnippet(fac: Facility): string {
+  switch (fac.type) {
+    case 'mine':
+      return `mine = factory.get_facility("${fac.id}")\nrobot.move_to(mine)\nres = robot.mine(mine)`
+    case 'warehouse':
+      return `wh = factory.get_facility("${fac.id}")\nrobot.move_to(wh)\nrobot.put(wh, "iron_ore")   # 預ける\nrobot.take(wh, "iron_ore")  # 取り出す`
+    case 'smelter':
+      return `sm = factory.get_facility("${fac.id}")\nrobot.move_to(sm)\nrobot.put(sm, "iron_ore")\nrobot.start(sm, "iron_ingot")  # 独立稼働\n# 完成後に robot.take(sm, "iron_ingot")`
+    case 'assembler':
+      return `asm = factory.get_facility("${fac.id}")\nrobot.move_to(asm)\nrobot.put(asm, "iron_ingot", 2)\nrobot.start(asm, "gear")  # 購入済みレシピ\n# 完成後に robot.take(asm, "gear")`
+    case 'delivery':
+      return `depot = factory.get_facility("${fac.id}")\nrobot.move_to(depot)\nrobot.deliver(depot)`
+  }
+}
 
 export type SideTab = 'robots' | 'shop' | 'metrics' | 'achievements' | 'tutorial' | 'api'
 
@@ -54,6 +76,7 @@ export function SidePanels({
   onCaptureBaseline,
   onResumeOnboarding,
   onRestartOnboarding,
+  onOpenFeatureGuide,
 }: {
   tab: SideTab
   onChangeTab: (tab: SideTab) => void
@@ -71,7 +94,9 @@ export function SidePanels({
   onCaptureBaseline: (label?: string) => void
   onResumeOnboarding: () => void
   onRestartOnboarding: () => void
+  onOpenFeatureGuide: (id: FeatureTutorialId) => void
 }) {
+  const [copiedId, setCopiedId] = useState<string | null>(null)
   const metrics = computeMetrics(state)
   const callableFns = listPlayerFunctions(state.files)
   const nextRobotPrice = getNextRobotPrice(state.robots.length)
@@ -164,6 +189,24 @@ export function SidePanels({
                 </button>
               </div>
             )}
+            <div className="rf-guide-example">
+              <div className="rf-guide-example-head">
+                <strong>Pythonでの使い方</strong>
+                <button
+                  type="button"
+                  className="rf-btn rf-btn-xs"
+                  onClick={() => {
+                    const snippet = buildFacilityUsageSnippet(selectedFacility)
+                    void navigator.clipboard?.writeText(snippet).catch(() => {})
+                    setCopiedId(selectedFacility.id)
+                    window.setTimeout(() => setCopiedId(curr => (curr === selectedFacility.id ? null : curr)), 1600)
+                  }}
+                >
+                  {copiedId === selectedFacility.id ? '✓ コピー済' : 'コピー'}
+                </button>
+              </div>
+              <pre>{buildFacilityUsageSnippet(selectedFacility)}</pre>
+            </div>
           </div>
         )}
 
@@ -324,7 +367,9 @@ export function SidePanels({
                   <p className="rf-muted">
                     必要素材: {inputsStr} → {ITEMS[recipe.output].label}（売価 {ITEMS[recipe.output].value} Cr / {recipe.durationSec}秒）
                   </p>
-                  <p className="rf-muted">レシピID: <code>&quot;{recipe.id}&quot;</code>（{recipe.facility === 'smelter' ? '精錬所' : '製造所'}）</p>
+                  <p className="rf-muted">
+                    起動例: <code>robot.start(factory.{recipe.facility === 'smelter' ? 'smelters' : 'assemblers'}[0], &quot;{recipe.id}&quot;)</code>
+                  </p>
                   {!owned && (
                     <button
                       type="button"
@@ -476,6 +521,28 @@ export function SidePanels({
                     <span className="rf-pill">{item.topic}</span>
                   </div>
                   <p className="rf-muted">{item.goalText}</p>
+                </div>
+              )
+            })}
+
+            <h3 className="rf-subhead">機能別チュートリアル（解放・建設で自動案内）</h3>
+            {FEATURE_TUTORIALS.map(spec => {
+              const unlocked = isFeatureTutorialUnlocked(state, spec.id)
+              const done = isFeatureTutorialComplete(state, spec.id)
+              return (
+                <div key={spec.id} className="rf-card" data-done={done || undefined}>
+                  <div className="rf-card-head">
+                    <strong>{done ? '✓' : unlocked ? '★' : '🔒'} {spec.title}</strong>
+                    <span className="rf-pill">{spec.triggerLabel}</span>
+                  </div>
+                  <p className="rf-muted">{spec.goalText}</p>
+                  <button
+                    type="button"
+                    className="rf-btn rf-btn-xs rf-btn-primary"
+                    onClick={() => onOpenFeatureGuide(spec.id)}
+                  >
+                    {done ? '使い方ガイドをもう一度見る' : '使い方ガイドを開く'}
+                  </button>
                 </div>
               )
             })}

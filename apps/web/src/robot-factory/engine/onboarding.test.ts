@@ -5,6 +5,9 @@ import {
   assignRobotProgram,
   beginRobotAction,
   createInitialFactoryState,
+  dismissFeatureTutorial,
+  openFeatureTutorial,
+  purchaseFacility,
   purchaseRobot,
   recordOnboardingCrossFileImport,
   resetOnboardingRunCounter,
@@ -127,5 +130,36 @@ describe('9-step behavioral onboarding tutorial', () => {
     expect(state.onboarding.step).toBe(1)
     expect(state.files['main.py']).toContain('# user custom code')
     clearFactoryState()
+  })
+
+  it('auto-triggers feature tutorials when smelter, assembler (150 Cr), copper mine (250 Cr), or 2nd robot unlocks and completes them on real usage', () => {
+    let state = createInitialFactoryState()
+    // Finish main onboarding -> smelter_guide triggers automatically
+    state = updateOnboardingStatus(state, 'completed')
+    expect(state.onboarding.activeFeatureTutorial).toBe('smelter_guide')
+
+    // Build smelter, put iron_ore, start -> smelting 1 ingot completes smelter_guide automatically!
+    state.money = 500
+    const built = purchaseFacility(state, 'smelter', 10, 8)
+    expect(built.error).toBeNull()
+    state = built.state
+    const smelterId = built.facility!.id
+    state.robots[0].cargo = { iron_ore: 1 }
+    state.robots[0].x = 9
+    state.robots[0].y = 8
+    state = runToCompletion(state, 'robot_1', { kind: 'put', facilityId: smelterId, item: 'iron_ore', count: 1 })
+    state = runToCompletion(state, 'robot_1', { kind: 'start', facilityId: smelterId, recipeId: 'iron_ingot' })
+    state = advanceFactory(state, 3.2).state
+    expect(state.onboarding.completedFeatureTutorials).toContain('smelter_guide')
+    expect(state.onboarding.activeFeatureTutorial).toBeNull()
+
+    // Reach 150 Cr cumulative revenue -> assembler_guide auto-triggers; dismiss works & manual reopen works
+    state.totalRevenue = 150
+    state = advanceFactory(state, 0.1).state
+    expect(state.onboarding.activeFeatureTutorial).toBe('assembler_guide')
+    state = dismissFeatureTutorial(state, 'assembler_guide')
+    expect(state.onboarding.activeFeatureTutorial).toBeNull()
+    state = openFeatureTutorial(state, 'copper_mine_guide')
+    expect(state.onboarding.activeFeatureTutorial).toBe('copper_mine_guide')
   })
 })

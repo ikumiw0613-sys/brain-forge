@@ -1,13 +1,13 @@
 import { lazy, Suspense, useMemo, useState } from 'react'
 import { isWebGLAvailable } from '../../features/factory3d/adapters/webglSupport'
 import { FACILITY_CATALOG, SPEED_OPTIONS } from '../engine/config'
-import { ONBOARDING_STEPS } from '../engine/onboarding'
+import { FEATURE_TUTORIALS, ONBOARDING_STEPS } from '../engine/onboarding'
 import { computeMetrics } from '../engine/simulation'
 import type { RobotPythonRuntime, RobotRuntimeCallbacks } from '../python/robotPythonRuntime'
 import { RobotFactory2DFallback } from '../scene3d/RobotFactory2DFallback'
 import type { MapSelection, PlacementIntent } from '../scene3d/RobotFactory3D'
 import { CodeWorkspace } from './CodeWorkspace'
-import { OnboardingGuide } from './OnboardingGuide'
+import { FeatureTutorialBanner, OnboardingGuide } from './OnboardingGuide'
 import { SidePanels } from './SidePanels'
 import type { SideTab } from './SidePanels'
 import { useRobotFactory } from './useRobotFactory'
@@ -42,7 +42,10 @@ export function RobotFactoryApp({
   const activeStepSpec = game.state.onboarding.status === 'active'
     ? ONBOARDING_STEPS.find(s => s.step === game.state.onboarding.step) ?? null
     : null
-  const highlightUi = activeStepSpec?.highlightUi ?? []
+  const activeFeatureSpec = game.state.onboarding.status !== 'active' && game.state.onboarding.activeFeatureTutorial
+    ? FEATURE_TUTORIALS.find(t => t.id === game.state.onboarding.activeFeatureTutorial) ?? null
+    : null
+  const highlightUi = activeStepSpec?.highlightUi ?? activeFeatureSpec?.highlightUi ?? []
   const highlight3d = activeStepSpec?.highlight3d ?? []
 
   const handleApplyTutorialExample = (code: string) => {
@@ -190,8 +193,8 @@ export function RobotFactoryApp({
         </div>
       )}
 
-      {/* Interactive Conversational Onboarding Guide (when active) */}
-      {game.state.onboarding.status === 'active' && (
+      {/* Interactive Conversational Onboarding Guide (when active) or Feature-Unlock Tutorial */}
+      {game.state.onboarding.status === 'active' ? (
         <OnboardingGuide
           state={game.state}
           onApplyExample={handleApplyTutorialExample}
@@ -199,7 +202,12 @@ export function RobotFactoryApp({
           onSkip={game.skipOnboarding}
           onComplete={game.completeOnboarding}
         />
-      )}
+      ) : game.state.onboarding.activeFeatureTutorial ? (
+        <FeatureTutorialBanner
+          tutorialId={game.state.onboarding.activeFeatureTutorial}
+          onDismiss={game.dismissFeatureGuide}
+        />
+      ) : null}
 
       {/* Main Layout: Left (3D Map + Collapsible Code Editor) + Right Management Panel */}
       <div className="rf-workspace">
@@ -263,6 +271,7 @@ export function RobotFactoryApp({
           onCaptureBaseline={game.captureBaseline}
           onResumeOnboarding={game.resumeOnboarding}
           onRestartOnboarding={game.restartOnboarding}
+          onOpenFeatureGuide={game.openFeatureGuide}
         />
       </div>
     </div>
