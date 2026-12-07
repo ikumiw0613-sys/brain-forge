@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { assessSearchResult } from '../../factory/warehouse/engine'
 import { createPythonWorker, usePythonSearch } from '../../factory/python/usePythonSearch'
-import { createBenchmark, getBenchmarkResult, measureBenchmark, produceBenchmarkPart } from './benchmarkEngine'
+import { createBenchmark, getBenchmarkExtendedMetrics, getBenchmarkResult, measureBenchmark, produceBenchmarkPart } from './benchmarkEngine'
 import { emptyTally } from './benchmarkStats'
 import type { BenchmarkJob, BenchmarkTally, CaseResult } from './benchmarkStats'
 import { closeBenchmarkWorkers, prepareBenchmarkWorkers } from './benchmarkWorkerPool'
@@ -77,7 +77,17 @@ export function useBenchmark() {
   function closeCase(batch: Batch, status: CaseResult['status'], issue?: CaseResult['issue']) {
     const job = batch.jobs[batch.index]
     const tally = issue ? { ...batch.tally, [issue.kind]: batch.tally[issue.kind] + 1 } : batch.tally
-    const results = [...batch.results, { job, status, tally, result: getBenchmarkResult(batch.model), issue }]
+    const results = [
+      ...batch.results,
+      {
+        job,
+        status,
+        tally,
+        result: getBenchmarkResult(batch.model),
+        extended: getBenchmarkExtendedMetrics(batch.model),
+        issue,
+      },
+    ]
     const index = batch.index + 1
     if (status === 'stopped' || index === batch.jobs.length) {
       closeBenchmarkWorkers(pool.current)

@@ -26,6 +26,7 @@ export default defineConfig(({ command, mode, isPreview }) => ({
     rolldownOptions: {
       input: [
         resolve(import.meta.dirname, 'index.html'),
+        resolve(import.meta.dirname, 'robot/index.html'),
         resolve(import.meta.dirname, 'map/index.html'),
         resolve(import.meta.dirname, 'prototypes/conveyor/index.html'),
         resolve(import.meta.dirname, 'prototypes/weight-search/index.html'),

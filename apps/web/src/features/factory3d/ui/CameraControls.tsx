@@ -28,29 +28,34 @@ export function CameraControls({
         onPointerDown={event => event.stopPropagation()}
         onWheel={event => event.stopPropagation()}
       >
-        <div className="f3d-label-switch" role="group" aria-label="設備ラベル表示モード">
-          <span className="f3d-bar-caption">ラベル</span>
-          {LABEL_MODE_OPTIONS.map(({ mode, label, title }) => (
-            <button
-              key={mode}
-              type="button"
-              aria-pressed={labelMode === mode}
-              title={title}
-              onClick={() => onChangeLabelMode(mode)}
-            >
-              {label}
+        <details className="f3d-camera-menu">
+          <summary>表示設定</summary>
+          <div className="f3d-camera-popover">
+            <div className="f3d-label-switch" role="group" aria-label="設備ラベル表示モード">
+              <span className="f3d-bar-caption">ラベル</span>
+              {LABEL_MODE_OPTIONS.map(({ mode, label, title }) => (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={labelMode === mode}
+                  title={title}
+                  onClick={() => onChangeLabelMode(mode)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <button type="button" aria-pressed={emphasizeRoutes} onClick={onToggleRoutes}>
+              {emphasizeRoutes ? '経路強調中' : '搬送経路を強調'}
             </button>
-          ))}
-        </div>
-        <button type="button" aria-pressed={emphasizeRoutes} onClick={onToggleRoutes}>
-          {emphasizeRoutes ? '経路強調中' : '搬送経路'}
-        </button>
+          </div>
+        </details>
         <button type="button" onClick={onResetCamera} title="カメラを初期位置に戻す">
           視点リセット
         </button>
       </div>
       <div className="f3d-controls-hint" aria-hidden="true">
-        左ドラッグ: 移動 · 右ドラッグ: 回転 · ホイール: 拡大縮小 · WASD: 移動
+        ドラッグ移動 · 右ドラッグ回転 · ホイール拡大
       </div>
     </>
   )

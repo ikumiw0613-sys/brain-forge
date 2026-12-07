@@ -71,7 +71,8 @@ export function FactoryWarehouse({ runtime }: { runtime: FactoryRuntime }) {
         <ManufacturingCodePanel open={codeOpen} onClose={() => {
           setCodeOpen(false)
           editButton.current?.focus()
-        }} draft={draft} onChange={setDraft} onApply={() => line.applyCode(draft)}
+        }} draft={draft} onChange={setDraft} onApply={() => { runtime.evaluation.applyDraft() }}
+          evaluation={runtime.evaluation}
           program={line.program} report={line.report} n={line.warehouseSize} target={order?.requiredWeight ?? null}
           orderId={order?.id} measurements={view?.log ?? []} running={line.line.running} />
       </div>

@@ -1,6 +1,7 @@
 export type Vec3 = readonly [x: number, y: number, z: number]
 
 export type EquipmentId =
+  | 'miner'
   | 'sorting'
   | 'warehouse'
   | 'scale'
@@ -11,6 +12,7 @@ export type EquipmentId =
   | 'logistics'
 
 export type RouteId =
+  | 'miner-to-warehouse'
   | 'sorting-to-warehouse'
   | 'warehouse-to-scale'
   | 'scale-to-line-A'
@@ -47,6 +49,16 @@ export const CONVEYOR_BELT_Y = 0.62
 export const CONVEYOR_BELT_WIDTH = 0.92
 
 export const EQUIPMENT_PLACEMENTS: Readonly<Record<EquipmentId, EquipmentPlacement>> = {
+  miner: {
+    id: 'miner',
+    name: '採掘機',
+    category: 'supply',
+    position: [-18.8, 0, -4.0],
+    rotationY: 0,
+    footprint: [4.0, 3.6],
+    height: 3.4,
+    connections: ['warehouse'],
+  },
   sorting: {
     id: 'sorting',
     name: '仕分け施設',
@@ -136,6 +148,18 @@ export const EQUIPMENT_PLACEMENTS: Readonly<Record<EquipmentId, EquipmentPlaceme
 }
 
 export const CONVEYOR_ROUTES: readonly ConveyorRoute[] = [
+  {
+    id: 'miner-to-warehouse',
+    from: 'miner',
+    to: 'warehouse',
+    kind: 'main',
+    beltY: CONVEYOR_BELT_Y,
+    beltWidth: CONVEYOR_BELT_WIDTH,
+    waypoints: [
+      [-16.8, CONVEYOR_BELT_Y, -4.0],
+      [-13.9, CONVEYOR_BELT_Y, -4.0],
+    ],
+  },
   {
     id: 'sorting-to-warehouse',
     from: 'sorting',

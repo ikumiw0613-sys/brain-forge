@@ -181,7 +181,7 @@ describe('factory calibration', () => {
 
   it('keeps direct ST-001 access and the ordinary mission UI', async () => {
     api.fetcher.mockResolvedValueOnce(Response.json(attempt, { status: 201 }))
-    await mount(<App />, '/')
+    await mount(<App />, '/?mode=calibration')
     expect(container.querySelector('h1')?.textContent).toBe('鉱石の検品ライン')
     expect(container.querySelectorAll('.container-control input')).toHaveLength(16)
     expect(container.querySelector('.calibration-context')).toBeNull()

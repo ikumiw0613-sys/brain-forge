@@ -1,6 +1,8 @@
 import { productionTicks } from '../../../factory/manufacturing/engine'
 import type { MachineStatus } from '../../../factory/manufacturing/engine'
 import type { FactoryMetrics, FactorySimulationState, LineId } from '../../../factory/runtime/factorySimulation'
+import { reservedMiningCount } from '../../../factory/runtime/miningSystem'
+import type { MiningState } from '../../../factory/runtime/miningSystem'
 import type { ProductShipment, WarehousePreparation } from '../../../factory/runtime/useManufacturingLine'
 import { ticksPerWeigh } from '../../../factory/warehouse/engine'
 import type { ConveyorSpeed } from '../../game/conveyor'
@@ -16,9 +18,10 @@ import type { EquipmentId, RouteId, Vec3 } from './coordinateMapper'
 
 export type VisualEquipmentState = 'active' | 'waiting' | 'complete' | 'paused' | 'error' | 'locked' | 'uninstalled'
 
-export type EquipmentUnitCode = 'SR-01' | 'WH-01' | 'SC-01' | 'LN-A' | 'LN-B' | 'SH-01' | 'AN-01' | 'LG-02'
+export type EquipmentUnitCode = 'MN-01' | 'SR-01' | 'WH-01' | 'SC-01' | 'LN-A' | 'LN-B' | 'SH-01' | 'AN-01' | 'LG-02'
 
 export const EQUIPMENT_UNIT_CODES: Readonly<Record<EquipmentId, EquipmentUnitCode>> = {
+  miner: 'MN-01',
   sorting: 'SR-01',
   warehouse: 'WH-01',
   scale: 'SC-01',
@@ -31,6 +34,7 @@ export const EQUIPMENT_UNIT_CODES: Readonly<Record<EquipmentId, EquipmentUnitCod
 
 const INPUT_CONNECTIONS_BY_ID: Readonly<Record<EquipmentId, readonly EquipmentId[]>> = (() => {
   const map: Record<EquipmentId, EquipmentId[]> = {
+    miner: [],
     sorting: [],
     warehouse: [],
     scale: [],
@@ -94,7 +98,7 @@ export type ConveyorRenderState = Readonly<{
   installed: boolean
 }>
 
-export type ContainerVisualStatus = 'sorting' | 'queued' | 'weighing' | 'inbound' | 'processing' | 'outbound'
+export type ContainerVisualStatus = 'mining' | 'sorting' | 'queued' | 'weighing' | 'inbound' | 'processing' | 'outbound'
 
 export type ContainerRenderItem = Readonly<{
   id: string
@@ -106,6 +110,13 @@ export type ContainerRenderItem = Readonly<{
   routeId: RouteId | null
   routeProgress: number | null
   label: string
+}>
+
+export type AppliedCodeInfo = Readonly<{
+  revision: string
+  score: number | null
+  maxScore: number | null
+  queuedRevision: string | null
 }>
 
 export type Factory3DRenderSnapshot = Readonly<{
@@ -123,6 +134,7 @@ export type Factory3DRenderSnapshot = Readonly<{
   scaleQueueLength: number
   scaleUtilization: number
   totalPower: number
+  appliedCodeInfo: AppliedCodeInfo | null
   equipments: readonly EquipmentRenderState[]
   equipmentById: Readonly<Record<EquipmentId, EquipmentRenderState>>
   warehouseSlots: readonly WarehouseSlotVisual[]
@@ -141,6 +153,8 @@ export type Factory3DAdapterInput = Readonly<{
   lastShipment: ProductShipment | null
   lineBJustInstalled: boolean
   searchFailed: boolean
+  mining?: MiningState | null
+  appliedCodeInfo?: AppliedCodeInfo | null
 }>
 
 const shipmentVisualWindowTicks = 4
@@ -285,8 +299,22 @@ function buildWarehouseSlots(
  * Holds no independent simulation logic, timers, or hidden weight access.
  */
 export function buildFactory3DSnapshot(input: Factory3DAdapterInput): Factory3DRenderSnapshot {
-  const { simulation, metrics, preparation, started, running, speed, warehouseCapacity, lastShipment, lineBJustInstalled, searchFailed } = input
+  const {
+    simulation,
+    metrics,
+    preparation,
+    started,
+    running,
+    speed,
+    warehouseCapacity,
+    lastShipment,
+    lineBJustInstalled,
+    searchFailed,
+    mining: inputMining = null,
+    appliedCodeInfo = null,
+  } = input
   const tick = simulation?.tick ?? 0
+  const mining = inputMining ?? simulation?.mining ?? null
   const scaleActive = simulation?.scale.active
     ? {
         lineId: simulation.scale.active.lineId,
@@ -302,6 +330,59 @@ export function buildFactory3DSnapshot(input: Factory3DAdapterInput): Factory3DR
     : null
   const shippingGateOpenness = computeShippingGateOpenness(ticksSinceShipment, shipmentVisualWindowTicks)
   const lastShipmentLineId: LineId | null = ticksSinceShipment !== null ? (lastShipment?.lineId ?? 'A') : null
+
+  const miningEnabled = Boolean(mining?.enabled)
+  const minedStored = mining?.warehouseItems.length ?? 0
+  const minedInTransit = mining?.inTransit.length ?? 0
+  const miningCapacity = mining?.capacity ?? warehouseCapacity
+  const minedReserved = mining ? reservedMiningCount(mining) : 0
+  const minerFull = miningEnabled && minedReserved >= miningCapacity
+  const minerActive = miningEnabled && started && running && mining?.status === 'MINING'
+
+  const minerState: EquipmentRenderState = {
+    id: 'miner',
+    unitCode: EQUIPMENT_UNIT_CODES.miner,
+    name: EQUIPMENT_PLACEMENTS.miner.name,
+    category: 'supply',
+    position: EQUIPMENT_PLACEMENTS.miner.position,
+    rotationY: EQUIPMENT_PLACEMENTS.miner.rotationY,
+    state: !started
+      ? 'waiting'
+      : !running
+        ? 'paused'
+        : minerFull
+          ? 'waiting'
+          : minerActive
+            ? 'active'
+            : 'waiting',
+    statusLabel: !started
+      ? '停止中'
+      : !running
+        ? '一時停止'
+        : minerFull
+          ? '満杯停止'
+          : minerActive
+            ? '採掘中'
+            : '待機中',
+    warning: started && minerFull ? '倉庫満杯で停止中' : null,
+    installed: true,
+    orderId: null,
+    progressRatio: mining ? mining.progressTicks / mining.intervalTicks : 0,
+    progressText: miningEnabled
+      ? minerFull
+        ? `満杯 ${minedStored}/${miningCapacity}`
+        : `${mining!.progressTicks}/${mining!.intervalTicks} Tick`
+      : '停止中',
+    processedCountLabel: mining ? `${mining.totalMined.toLocaleString('ja-JP')} 個` : '0 個',
+    details: [
+      `倉庫在庫: ${minedStored}/${miningCapacity} 個（入荷順・未ソート）`,
+      `コンベア搬送中: ${minedInTransit} 個（予約合計 ${minedReserved}/${miningCapacity}）`,
+      `採掘周期: ${mining?.intervalTicks ?? 10} Tick ごとに 1 個（重量 1〜100）`,
+      `累計採掘: ${(mining?.totalMined ?? 0).toLocaleString('ja-JP')} 個 / 消費: ${(mining?.totalConsumed ?? 0).toLocaleString('ja-JP')} 個`,
+    ],
+    inputConnections: INPUT_CONNECTIONS_BY_ID.miner,
+    connections: EQUIPMENT_PLACEMENTS.miner.connections,
+  }
 
   const sortingState: EquipmentRenderState = {
     id: 'sorting',
@@ -353,9 +434,23 @@ export function buildFactory3DSnapshot(input: Factory3DAdapterInput): Factory3DR
     processedCountLabel: `計量 ${metrics.totalMeasurements.toLocaleString('ja-JP')} 回`,
     details: [
       `倉庫容量: ${warehouseCapacity} 部品`,
+      ...(miningEnabled
+        ? [
+            `採掘在庫: ${minedStored}/${miningCapacity} 個（搬送中 ${minedInTransit} 個・入荷順）`,
+            ...(mining && mining.warehouseItems.length > 0
+              ? [
+                  `直近入荷: ${mining.warehouseItems.slice(-3).map(item => `${item.id}(${item.weight}kg)`).join(', ')}`,
+                ]
+              : []),
+          ]
+        : []),
+      ...(appliedCodeInfo
+        ? [
+            appliedCodeInfo.queuedRevision ? '探索コード: 次注文で新コード反映予定' : '探索コード: 稼働中',
+          ]
+        : []),
+      `平均計量回数: ${metrics.averageMeasurements.toFixed(1)} 回/注文`,
       `累計計量回数: ${metrics.totalMeasurements.toLocaleString('ja-JP')} 回`,
-      `累計電力指標: ${metrics.totalPower.toLocaleString('ja-JP')} pt`,
-      `平均計量回数: ${metrics.averageMeasurements.toFixed(2)} 回/注文`,
     ],
     inputConnections: INPUT_CONNECTIONS_BY_ID.warehouse,
     connections: EQUIPMENT_PLACEMENTS.warehouse.connections,
@@ -438,6 +533,15 @@ export function buildFactory3DSnapshot(input: Factory3DAdapterInput): Factory3DR
     progressText: null,
     processedCountLabel: `${metrics.revenueRate.toFixed(1)} Cr/100T`,
     details: [
+      ...(appliedCodeInfo
+        ? [
+            `適用コード: ${appliedCodeInfo.revision}${
+              appliedCodeInfo.score !== null && appliedCodeInfo.maxScore !== null
+                ? ` (${appliedCodeInfo.score.toLocaleString('ja-JP')} pt)`
+                : ''
+            }`,
+          ]
+        : []),
       `売上レート: ${metrics.revenueRate.toFixed(1)} Cr/100 Tick`,
       `ライン平均稼働率: ${metrics.lineUtilization.toFixed(1)} %`,
       'アルゴリズム性能試験画面へ遷移可能',
@@ -467,6 +571,7 @@ export function buildFactory3DSnapshot(input: Factory3DAdapterInput): Factory3DR
   }
 
   const equipments: readonly EquipmentRenderState[] = [
+    minerState,
     sortingState,
     warehouseState,
     scaleState,
@@ -489,6 +594,14 @@ export function buildFactory3DSnapshot(input: Factory3DAdapterInput): Factory3DR
 
   const conveyors: readonly ConveyorRenderState[] = CONVEYOR_ROUTES.map(route => {
     switch (route.id) {
+      case 'miner-to-warehouse':
+        return {
+          id: route.id,
+          kind: route.kind,
+          active: running && miningEnabled && (minedInTransit > 0 || mining?.status === 'MINING'),
+          highlighted: miningEnabled && minedInTransit > 0,
+          installed: true,
+        }
       case 'sorting-to-warehouse':
         return { id: route.id, kind: route.kind, active: preparation.status === 'preparing', highlighted: preparation.status === 'preparing', installed: true }
       case 'warehouse-to-scale':
@@ -515,6 +628,25 @@ export function buildFactory3DSnapshot(input: Factory3DAdapterInput): Factory3DR
     if (seenIds.has(item.id)) return
     seenIds.add(item.id)
     containers.push(item)
+  }
+
+  if (miningEnabled && mining && mining.inTransit.length > 0) {
+    const minerRoute = CONVEYOR_ROUTES.find(r => r.id === 'miner-to-warehouse')!
+    for (const entry of mining.inTransit) {
+      const progress = Math.max(0.08, Math.min(0.95, (entry.elapsedTicks + 0.5) / entry.totalTicks))
+      const sampled = sampleRoutePosition(minerRoute.waypoints, progress)
+      pushUnique({
+        id: `mining-${entry.item.id}`,
+        orderId: null,
+        lineId: null,
+        status: 'mining',
+        position: sampled.position,
+        headingY: sampled.headingY,
+        routeId: 'miner-to-warehouse',
+        routeProgress: progress,
+        label: `${entry.item.id} (${entry.item.weight}kg)`,
+      })
+    }
   }
 
   if (preparation.status === 'preparing') {
@@ -635,6 +767,7 @@ export function buildFactory3DSnapshot(input: Factory3DAdapterInput): Factory3DR
     scaleQueueLength: scaleQueue.length,
     scaleUtilization: metrics.scaleUtilization,
     totalPower: metrics.totalPower,
+    appliedCodeInfo,
     equipments,
     equipmentById,
     warehouseSlots: buildWarehouseSlots(simulation, warehouseCapacity),

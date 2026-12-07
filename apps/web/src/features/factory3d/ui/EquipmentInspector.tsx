@@ -16,13 +16,16 @@ const CATEGORY_LABELS: Readonly<Record<EquipmentRenderState['category'], string>
 export function EquipmentInspector({
   equipment,
   onSelectEquipment,
+  onOpenCodeEditor,
   onClose,
 }: {
   equipment: EquipmentRenderState
   onSelectEquipment: (id: EquipmentId) => void
+  onOpenCodeEditor?: () => void
   onClose: () => void
 }) {
   const pct = equipment.progressRatio !== null ? Math.round(equipment.progressRatio * 100) : null
+  const supportsWarehouseCode = equipment.id === 'warehouse' || equipment.id === 'scale' || equipment.id === 'analysis'
 
   return (
     <aside
@@ -111,11 +114,22 @@ export function EquipmentInspector({
         </ul>
       )}
 
-      {equipment.route && (
-        <a className="f3d-inspector-link" href={`${import.meta.env.BASE_URL}${equipment.route}`}>
-          {equipment.name}画面を開く ↗
-        </a>
-      )}
+      <div className="f3d-inspector-actions">
+        {supportsWarehouseCode && onOpenCodeEditor && (
+          <button
+            type="button"
+            className="f3d-inspector-action-btn"
+            onClick={onOpenCodeEditor}
+          >
+            warehouse.py を編集・評価
+          </button>
+        )}
+        {equipment.route && (
+          <a className="f3d-inspector-link" href={`${import.meta.env.BASE_URL}${equipment.route}`}>
+            {equipment.name}画面を開く ↗
+          </a>
+        )}
+      </div>
     </aside>
   )
 }

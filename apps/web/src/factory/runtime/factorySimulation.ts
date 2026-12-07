@@ -14,6 +14,14 @@ import {
 import type { Measurement } from '../warehouse/engine'
 import { initialCapacity, initialLineCount } from './factoryProgress'
 import type { LineCount } from './factoryProgress'
+import {
+  consumeMinedMaterial,
+  createMiningState,
+  hasMiningWork,
+  resizeMiningCapacity,
+  tickMiningSystem,
+} from './miningSystem'
+import type { MiningState, PersistedMiningInventory } from './miningSystem'
 
 export type LineId = 'A' | 'B'
 export const lineIds: readonly LineId[] = ['A', 'B'] as const
@@ -101,12 +109,23 @@ type FactoryTickTotals = Readonly<{
   scaleBusyTicks: number
 }>
 
+export function lotSizeForCapacity(capacity: number): number {
+  if (capacity >= 256) return 12
+  if (capacity >= 64) return 8
+  return 6
+}
+
 export type FactorySimulationState = Readonly<{
   tick: number
   running: boolean
   seed: number
   supplyTicks: SupplyTicks
   weights: readonly number[]
+  enforceLotDepletion: boolean
+  stockLotSize: number
+  stockRemaining: number
+  stockDepleted: boolean
+  mining: MiningState
   fixedReward: number | undefined
   installedLines: LineCount
   lines: Readonly<Record<LineId, ManufacturingLineState>>
@@ -240,6 +259,9 @@ export function createFactorySimulation({
   supplyTicks = 16,
   fixedReward,
   running = false,
+  enforceLotDepletion = false,
+  miningEnabled = false,
+  initialMining = null,
 }: {
   seed: number
   sizeOrWeights?: number | readonly number[]
@@ -247,6 +269,9 @@ export function createFactorySimulation({
   supplyTicks?: SupplyTicks
   fixedReward?: number
   running?: boolean
+  enforceLotDepletion?: boolean
+  miningEnabled?: boolean
+  initialMining?: PersistedMiningInventory | null
 }): FactorySimulationState {
   const generate = typeof sizeOrWeights === 'number'
   const rawWeights = generate ? generateDeterministicWeights(seed, sizeOrWeights) : sizeOrWeights
@@ -269,12 +294,24 @@ export function createFactorySimulation({
     lines[lineId] = { ...lines[lineId], currentOrderId: order.orderId }
   }
 
+  const stockLotSize = lotSizeForCapacity(weights.length)
+  const mining = createMiningState({
+    capacity: weights.length,
+    enabled: miningEnabled,
+    running,
+    persisted: initialMining,
+  })
   return {
     tick: 0,
     running,
     seed,
     supplyTicks,
     weights,
+    enforceLotDepletion,
+    stockLotSize,
+    stockRemaining: stockLotSize,
+    stockDepleted: false,
+    mining,
     fixedReward,
     installedLines,
     lines,
@@ -395,7 +432,7 @@ export function deliverOrderPart(
   const { verified, cost } = assessSearchResult(order.search, index)
   if (!verified) return state
   const part = order.search.log.find(entry => entry.index === index)
-  if (!part) return state
+  if (!part || !part.qualifies) return state
 
   const delivery: LineDelivery = {
     index: part.index,
@@ -417,8 +454,16 @@ export function deliverOrderPart(
     status: 'RECEIVED',
     lastDelivery: delivery,
   }
+  const nextStockRemaining = state.enforceLotDepletion
+    ? Math.max(0, state.stockRemaining - 1)
+    : state.stockRemaining > 1
+      ? state.stockRemaining - 1
+      : state.stockLotSize
   return {
     ...state,
+    stockRemaining: nextStockRemaining,
+    stockDepleted: state.enforceLotDepletion && nextStockRemaining === 0,
+    mining: consumeMinedMaterial(state.mining, state.running),
     lines: { ...state.lines, [lineId]: updatedLine },
     orders: { ...state.orders, [orderId]: updatedOrder },
     deliveredOrders: state.deliveredOrders + 1,
@@ -479,9 +524,28 @@ export function skipFailedOrder(state: FactorySimulationState, lineId: LineId): 
   }
 }
 
+export function countSearchingOrders(
+  lines: Readonly<Record<LineId, ManufacturingLineState>>,
+  orders: Readonly<Record<string, FactoryOrder>>,
+): number {
+  let count = 0
+  for (const id of lineIds) {
+    const line = lines[id]
+    if (!line.installed || !line.currentOrderId) continue
+    const order = orders[line.currentOrderId]
+    if (order && (order.status === 'SEARCHING' || order.status === 'FAILED')) count += 1
+  }
+  return count
+}
+
+export function availableLotStock(state: FactorySimulationState): number {
+  if (!state.enforceLotDepletion) return state.stockLotSize
+  return Math.max(0, state.stockRemaining - countSearchingOrders(state.lines, state.orders))
+}
+
 export function installLineB(state: FactorySimulationState, holdNewOrders = false): FactorySimulationState {
   if (state.installedLines >= 2 && state.lines.B.installed) return state
-  if (holdNewOrders) {
+  if (holdNewOrders || availableLotStock(state) <= 0) {
     return {
       ...state,
       installedLines: 2,
@@ -524,18 +588,23 @@ export function advanceCompletedLines(
   sortedReplacement?: readonly number[],
 ): { state: FactorySimulationState; assignedOrderIds: readonly string[] } {
   const weights = sortedReplacement ? createWarehouse(sortedReplacement, { allowDuplicates: true }) : state.weights
+  const stockLotSize = sortedReplacement ? lotSizeForCapacity(weights.length) : state.stockLotSize
+  const stockRemaining = sortedReplacement ? stockLotSize : state.stockRemaining
   const nextLines: Record<LineId, ManufacturingLineState> = { ...state.lines }
   const nextOrders: Record<string, FactoryOrder> = { ...state.orders }
   let nextOrderNumber = state.nextOrderNumber
   let lastOrderThreshold = state.lastOrderThreshold
   const assignedOrderIds: string[] = []
+  let reserved = countSearchingOrders(nextLines, nextOrders)
 
   for (const lineId of lineIds) {
     const line = nextLines[lineId]
     if (!line.installed) continue
     if (line.status !== 'COMPLETED' && line.currentOrderId !== null) continue
+    if (state.enforceLotDepletion && stockRemaining - reserved <= 0) continue
     const order = createOrderForLine(weights, state.seed, nextOrderNumber, lineId, state.fixedReward, lastOrderThreshold)
     nextOrderNumber += 1
+    reserved += 1
     lastOrderThreshold = { number: order.number, id: order.orderId, requiredWeight: order.requiredWeight }
     nextOrders[order.orderId] = order
     nextLines[lineId] = {
@@ -548,15 +617,23 @@ export function advanceCompletedLines(
     assignedOrderIds.push(order.orderId)
   }
 
-  if (assignedOrderIds.length === 0 && weights === state.weights) {
+  const stockDepleted = state.enforceLotDepletion && stockRemaining === 0
+  if (assignedOrderIds.length === 0 && weights === state.weights && stockDepleted === state.stockDepleted) {
     return { state, assignedOrderIds }
   }
 
   const pruned = pruneUnreferencedOrders(nextLines, nextOrders)
+  const nextMining = sortedReplacement
+    ? resizeMiningCapacity(state.mining, weights.length, state.running)
+    : state.mining
   return {
     state: {
       ...state,
       weights,
+      stockLotSize,
+      stockRemaining,
+      stockDepleted,
+      mining: nextMining,
       lines: nextLines,
       orders: syncPendingToOrders(pruned, state.scale.active),
       nextOrderNumber,
@@ -564,6 +641,30 @@ export function advanceCompletedLines(
     },
     assignedOrderIds,
   }
+}
+
+/**
+ * Refill the warehouse lot after sorting verification succeeds.
+ * If no line is actively searching, switch immediately to the freshly sorted lot weights;
+ * otherwise keep in-flight search weights intact while refilling remaining lot capacity.
+ */
+export function replenishWarehouseLot(
+  state: FactorySimulationState,
+  sortedReplacement: readonly number[],
+): { state: FactorySimulationState; assignedOrderIds: readonly string[] } {
+  const validated = createWarehouse(sortedReplacement, { allowDuplicates: true })
+  const hasActiveSearch = countSearchingOrders(state.lines, state.orders) > 0
+  if (!hasActiveSearch) {
+    return advanceCompletedLines(state, validated)
+  }
+  const stockLotSize = lotSizeForCapacity(state.weights.length)
+  const refilled: FactorySimulationState = {
+    ...state,
+    stockLotSize,
+    stockRemaining: stockLotSize,
+    stockDepleted: false,
+  }
+  return advanceCompletedLines(refilled)
 }
 
 export function hasClockWork(state: FactorySimulationState, holdNewOrders = false): 'idle' | 'request' | 'weigh' | 'production' {
@@ -575,7 +676,14 @@ export function hasClockWork(state: FactorySimulationState, holdNewOrders = fals
   const weighing = state.scale.active !== null || state.scale.queue.length > 0
   const completed = hasAnyCompletedLine(state)
   if (!producing && !weighing) {
-    if (completed && (!holdNewOrders || allInstalledLinesCompleted(state))) return 'request'
+    if (completed && holdNewOrders && allInstalledLinesCompleted(state)) return 'request'
+    if (completed && !holdNewOrders && availableLotStock(state) > 0) return 'request'
+    const awaitingWorkerIpc = lineIds.some(id => {
+      const line = state.lines[id]
+      if (!line.installed || line.status !== 'WAITING' || !line.currentOrderId) return false
+      return state.orders[line.currentOrderId]?.status === 'SEARCHING'
+    })
+    if (!awaitingWorkerIpc && hasMiningWork(state.mining)) return 'production'
     return 'idle'
   }
   return producing ? 'production' : 'weigh'
@@ -743,9 +851,12 @@ export function tickFactorySimulation(
     totalPower,
   }
 
+  const nextMining = tickMiningSystem(state.mining, state.seed, tick, true)
+
   const nextState: FactorySimulationState = {
     ...state,
     tick,
+    mining: nextMining,
     lines: nextLines,
     orders: syncPendingToOrders(nextOrders, active),
     scale: nextScale,

@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import { BenchmarkScreen } from '../benchmark/BenchmarkScreen'
 import { SortingEditor } from '../sorting/SortingEditor'
@@ -12,9 +12,12 @@ import { FactoryWarehouse } from '../../game/warehouse/FactoryWarehouse'
 import { MapPythonEditor } from '../../game/world-map/MapOperations'
 import { useFactoryGoals } from '../../game/world-map/factoryGoals'
 import { useWindowLayout } from '../../game/workspace/windowLayout'
+import { TitleScreen } from '../../game/title/TitleScreen'
+import { playGameSfx, readAudioMuted, writeAudioMuted } from '../../game/audio/gameAudio'
 
-const mapPath = `${import.meta.env.BASE_URL}map/`
-const manufacturingPath = `${import.meta.env.BASE_URL}prototypes/manufacturing/`
+const basePath = import.meta.env.BASE_URL
+const mapPath = `${basePath}map/`
+const manufacturingPath = `${basePath}prototypes/manufacturing/`
 const MapScreen = memo(WorldMap)
 
 function currentScreen(): keyof typeof titles {
@@ -23,39 +26,119 @@ function currentScreen(): keyof typeof titles {
   return view === 'warehouse' || view === 'benchmark' || view === 'sorting' ? view : 'map'
 }
 
+function isTitleLocation(): boolean {
+  const params = new URLSearchParams(window.location.search)
+  if (params.get('screen') === 'title') return true
+  return window.location.pathname === basePath && !params.has('from') && !params.has('mode')
+}
+
 const titles = { manufacturing: '製造ライン', warehouse: '部品倉庫', benchmark: '性能試験', sorting: '仕分け施設', map: '工場拠点マップ' }
 
-export function FactoryApp() {
+export function FactoryApp({ initialOverlay }: { initialOverlay?: 'title' | 'none' } = {}) {
   const [sortingDraft, setSortingDraft] = usePythonDraft('sorting', initialSortingCode)
   const runtime = useFactoryRuntime(sortingDraft)
   const workspace = useWindowLayout()
   const [screen, setScreen] = useState(currentScreen)
-  const { line, search, lastDelivery, started, metrics, simulation, lineBInstalledAt } = runtime.line
-  const currentDelivery = lastDelivery && lastDelivery.orderId === search?.order.id ? lastDelivery : null
+  const [showTitle, setShowTitle] = useState(() =>
+    initialOverlay === 'title' ? true : initialOverlay === 'none' ? false : isTitleLocation(),
+  )
+  const [audioMuted, setAudioMuted] = useState(readAudioMuted)
+  const pauseRef = useRef(runtime.line.pause)
+  pauseRef.current = runtime.line.pause
+
+  const { line, search, lastDelivery, deliveredBatch, started, metrics, simulation, lineBInstalledAt } = runtime.line
   const goals = useFactoryGoals({
-    started, orderId: currentDelivery?.orderId, measurements: search?.log.length ?? 0,
-    // A verified delivery identifies the first qualifying shelf in the sorted warehouse.
-    linearMeasurements: (currentDelivery?.index ?? -1) + 1, program: runtime.line.program.active,
+    started,
+    deliveries: deliveredBatch,
+    shipped: runtime.line.growth.shipped,
+    capacity: runtime.line.growth.capacity,
+    activeProgram: runtime.line.program.active,
+    firstContractDone: runtime.line.growth.firstContractDone,
+    milestones: runtime.line.growth.milestones,
+    onCompleteFirstContract: () => {
+      const done = runtime.line.growth.completeFirstContract()
+      if (done) playGameSfx('contract', audioMuted)
+    },
+    onRecordMilestone: runtime.line.growth.recordMilestone,
   })
   const inProduction = metrics.lines.filter(item => item.installed && (item.status === 'RECEIVED' || item.status === 'PROCESSING')).length
   const partsDispatched = line.completed + inProduction
   const dashboard = screen === 'map' ? getManufacturingDashboard(line) : undefined
   const lineBJustInstalled = lineBInstalledAt !== null && line.tick - lineBInstalledAt < 8
+  const trackedEvaluation = {
+    ...runtime.evaluation,
+    applyDraft() {
+      const result = runtime.evaluation.applyDraft()
+      if (result.applied) goals.markAppliedIn64()
+      return result
+    },
+    applyVerifiedCode(code: string) {
+      const result = runtime.evaluation.applyVerifiedCode(code)
+      if (result.applied) goals.markAppliedIn64()
+      return result
+    },
+  }
   const warehouseEditor = {
-    draft: runtime.draft, onChange: runtime.setDraft, onApply: () => runtime.line.applyCode(runtime.draft),
-    program: runtime.line.program, report: runtime.line.report, n: runtime.line.warehouseSize,
-    target: search?.order.requiredWeight ?? null, measurements: search?.log ?? [],
+    draft: runtime.draft,
+    onChange: runtime.setDraft,
+    onApply: () => { trackedEvaluation.applyDraft() },
+    program: runtime.line.program,
+    report: runtime.line.report,
+    n: runtime.line.warehouseSize,
+    target: search?.order.requiredWeight ?? null,
+    measurements: search?.log ?? [],
+    evaluation: trackedEvaluation,
   }
 
   useEffect(() => {
-    const onPopState = () => setScreen(currentScreen())
+    const onPopState = () => {
+      setScreen(currentScreen())
+      if (isTitleLocation()) {
+        pauseRef.current()
+        setShowTitle(true)
+      } else {
+        setShowTitle(false)
+      }
+    }
     window.addEventListener('popstate', onPopState)
     return () => window.removeEventListener('popstate', onPopState)
   }, [])
 
   useEffect(() => {
-    document.title = `Brain Forge | ${titles[screen]}`
-  }, [screen])
+    document.title = showTitle ? 'Brain Forge' : `Brain Forge | ${titles[screen]}`
+  }, [screen, showTitle])
+
+  function handleToggleAudio() {
+    setAudioMuted(current => {
+      const next = !current
+      writeAudioMuted(next)
+      return next
+    })
+  }
+
+  function handlePlayFromTitle() {
+    setShowTitle(false)
+    setScreen('map')
+    if (window.location.pathname !== mapPath || window.location.search.includes('screen=title')) {
+      window.history.pushState(null, '', mapPath)
+    }
+  }
+
+  function handleResetAndPlay() {
+    const ok = runtime.line.growth.reset()
+    if (!ok) return false
+    handlePlayFromTitle()
+    return true
+  }
+
+  function handleReturnToTitle() {
+    runtime.line.pause()
+    setShowTitle(true)
+    const targetUrl = `${mapPath}?screen=title`
+    if (window.location.pathname + window.location.search !== targetUrl) {
+      window.history.pushState(null, '', targetUrl)
+    }
+  }
 
   function navigate(event: MouseEvent<HTMLDivElement>) {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -71,6 +154,7 @@ export function FactoryApp() {
     if (url.href === window.location.href) return
     window.history.pushState(null, '', url)
     setScreen(currentScreen())
+    setShowTitle(isTitleLocation())
     window.scrollTo(0, 0)
   }
 
@@ -78,7 +162,14 @@ export function FactoryApp() {
     <div onClick={navigate}>
       {screen === 'manufacturing' ? <ManufacturingPrototype runtime={runtime} />
         : screen === 'warehouse' ? <FactoryWarehouse runtime={runtime} />
-          : screen === 'benchmark' ? <BenchmarkScreen initialCode={runtime.draft} />
+          : screen === 'benchmark' ? (
+            <BenchmarkScreen
+              initialCode={runtime.draft}
+              evaluation={trackedEvaluation}
+              program={runtime.line.program}
+              onDraftChange={runtime.setDraft}
+            />
+          )
           : screen === 'sorting' ? <SortingScreen code={sortingDraft} onChange={setSortingDraft}
             workspace={workspace} warehouseEditor={<MapPythonEditor data={warehouseEditor} />} />
           : <MapScreen measurement={search?.pending} simulation={simulation} scaleActive={simulation?.scale.active ?? null}
@@ -94,7 +185,25 @@ export function FactoryApp() {
             editor={warehouseEditor}
             sortingEditor={<SortingEditor code={sortingDraft} onChange={setSortingDraft} />}
             growthData={runtime.line}
+            inventory={runtime.line.inventory}
+            mining={runtime.line.mining}
+            onReplenish={() => { void runtime.line.replenish() }}
+            onOpenTitle={handleReturnToTitle}
+            audioMuted={audioMuted}
+            onToggleAudio={handleToggleAudio}
             revenue={runtime.line.growth.revenue} revenueRate={metrics.revenueRate} windowTicks={dashboard?.windowTicks ?? metrics.windowTicks} />}
+
+      {showTitle && (
+        <TitleScreen
+          progress={runtime.line.growth.progress}
+          saved={runtime.line.growth.saved}
+          audioMuted={audioMuted}
+          onToggleAudio={handleToggleAudio}
+          onPlay={handlePlayFromTitle}
+          onResetAndPlay={handleResetAndPlay}
+          calibrationHref={`${basePath}?mode=calibration`}
+        />
+      )}
     </div>
   )
 }

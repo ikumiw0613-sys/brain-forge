@@ -209,28 +209,71 @@ it('coalesces edits, saves each facility separately and restores both drafts on 
 
 it('restores the warehouse draft independently of the active and queued factory code', async () => {
   const postMessage = vi.fn()
+  const activeBenchmarkWorkers: {
+    onmessage: ((event: MessageEvent<unknown>) => void) | null
+    lastCommand: { type: 'run'; runId: number; n: number; target: number; code: string } | null
+    replies: { type: string; requestId?: number; weight?: number }[]
+    terminated: boolean
+  }[] = []
+  let benchmarkMode = false
   vi.stubGlobal('Worker', class {
-    onmessage: ((event: MessageEvent<SortingEvent>) => void) | null = null
-    postMessage(message: SortingCommand | { type: 'run' }) {
+    onmessage: ((event: MessageEvent<SortingEvent | unknown>) => void) | null = null
+    lastCommand: { type: 'run'; runId: number; n: number; target: number; code: string } | null = null
+    replies: { type: string; requestId?: number; weight?: number }[] = []
+    terminated = false
+    postMessage(message: SortingCommand | { type: 'run'; runId: number; n: number; target: number; code: string } | { type: 'weighed'; requestId: number; weight: number } | { type: 'prepare' }) {
       if ('input' in message) {
         this.onmessage?.(new MessageEvent('message', { data: { type: 'ready' } }))
         const output = [...message.input].sort((a, b) => a - b)
         this.onmessage?.(new MessageEvent('message', { data: { type: 'finished', samples: [{ ms: 1, output }] } }))
+      } else if (benchmarkMode) {
+        if (message.type === 'run') {
+          this.lastCommand = message
+          activeBenchmarkWorkers.push(this)
+        } else if (message.type === 'weighed') {
+          this.replies.push(message)
+        }
       } else {
         postMessage(message)
       }
     }
-    terminate() {}
+    terminate() { this.terminated = true }
   })
-  const code = '# saved warehouse draft\nresult = 0'
+  const code = `# saved warehouse draft\n${initialPythonCode}`
   window.localStorage.setItem(warehouseKey, JSON.stringify({ version: 1, facilityId: 'warehouse', code }))
   await act(async () => root.render(<FactoryApp />))
   const reservation = () => container.querySelector('.map-editor-queued')?.textContent
   const apply = () => container.querySelector<HTMLButtonElement>('.map-editor-apply')!
   expect(editor('python').state.doc.toString()).toBe(code)
   expect(reservation()).toBe('')
+  // Unverified edited draft cannot be applied before benchmark evaluation passes.
+  expect(apply().disabled).toBe(true)
   await click('.map-run-control')
   expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'run', code: initialPythonCode }))
+
+  // Evaluate draft via benchmark suite so it becomes eligible to apply (isolated from running factory).
+  benchmarkMode = true
+  await click('#workspace-python .scoring-run-btn')
+  while (activeBenchmarkWorkers.some(w => !w.terminated && w.lastCommand)) {
+    const worker = activeBenchmarkWorkers.find(w => !w.terminated && w.lastCommand)!
+    const { runId, n, target } = worker.lastCommand!
+    await act(async () => worker.onmessage?.(new MessageEvent('message', { data: { type: 'ready', runId } })))
+    let lo = 0
+    let hi = n
+    let reqId = 0
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2)
+      reqId += 1
+      await act(async () => worker.onmessage?.(new MessageEvent('message', { data: { type: 'weigh', runId, requestId: reqId, index: mid } })))
+      const reply = worker.replies.at(-1)!
+      if ((reply.weight ?? 0) >= target) hi = mid
+      else lo = mid + 1
+    }
+    await act(async () => worker.onmessage?.(new MessageEvent('message', { data: { type: 'finished', runId, index: lo } })))
+  }
+  benchmarkMode = false
+
+  expect(apply().disabled).toBe(false)
   await click('.map-editor-apply')
   expect(reservation()).toBe('予約中')
   expect(postMessage).toHaveBeenCalledTimes(1)

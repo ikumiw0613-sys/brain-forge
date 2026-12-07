@@ -6,7 +6,7 @@
 | バージョン | 1.0.0 |
 | 作成日 | 2026-12-02 |
 | 対象 | 型システム・自動テスト・CI 品質ハーネス |
-| 関連文書 | [product-design.md](product-design.md) / [roadmap.md](roadmap.md) / [architecture-and-security.md](architecture-and-security.md) / [AGENTS.md](../AGENTS.md) |
+| 関連文書 | [product-design.md](product-design.md) / [roadmap.md](roadmap.md) / [architecture-and-security.md](architecture-and-security.md) / [benchmark-specification.md](benchmark-specification.md) / [benchmark-baseline-results.md](benchmark-baseline-results.md) / [AGENTS.md](../AGENTS.md) |
 
 ## 1. 型システムと契約整合性
 
@@ -24,17 +24,17 @@
 
 | レイヤー | フレームワーク | 現状 | 実行コマンド |
 | --- | --- | --- | --- |
-| フロントエンド（単体・結合） | **Vitest** (`jsdom`) | **導入済み**（25ファイル・242テスト） | `pnpm test:web` |
-| バックエンド（単体・API・DB/RLS） | **pytest** (`TestClient`, `psycopg`, `httpx2.MockTransport`) | **導入済み**（7ファイル・165テスト） | `pnpm test:api` |
+| フロントエンド（単体・結合） | **Vitest** (`jsdom`) | **導入済み**（35ファイル・301テスト） | `pnpm test:web` |
+| バックエンド（単体・API・DB/RLS） | **pytest** (`TestClient`, `psycopg`, `httpx2.MockTransport`) | **導入済み**（7ファイル・157テスト） | `pnpm test:api` |
 | E2E（ブラウザー通し検証） | **Playwright** | **未導入**（第13〜14回で導入予定） | 導入後に `pnpm test:e2e` を定義 |
 
 ## 3. 主なテスト対象と現状カバレッジ（2026-12-02 時点）
 
 | テスト対象 | 現状の検証場所 | 充足度 | 備考・今後の補強点 |
 | --- | --- | --- | --- |
-| アルゴリズムの実行結果 | `sortingCases.test.ts`, `runSortingCase.test.ts`, `test_attempts.py`, `test_judge0.py`, `test_sorting_benchmark.py` | **高** | 正解・不正解・型違反・順序違反・境界ケースをカバー |
-| 工場シミュレーション | `factory.test.ts`（20,000 Tick FIFO保存等）, `conveyor.test.ts`, `manufacturing/engine.test.ts`, `warehouse/engine.test.ts`, `robotMotion.test.ts`, `dispatchMotion.test.ts` | **高** | Tick 遷移、一時停止・速度変更、コンベア保存則をカバー |
-| 生産量・処理コスト・利益の計算 | `factoryGrowthBalance.test.ts`, `benchmarkEngine.test.ts`, `factoryProgress.test.ts`, `ManufacturingPrototype.test.tsx` | **高** | 注文ランク別収益、計量コスト（2 Tick / 10 pt）、拡張購入と残高計算をカバー |
+| アルゴリズムの実行結果 | `scoringSuite.test.ts`, `scoringAndFactoryApply.test.tsx`, `sortingCases.test.ts`, `runSortingCase.test.ts`, `test_attempts.py`, `test_judge0.py`, `test_sorting_benchmark.py` | **高** | `WH-SCORE-v2` 全 24 ケース（境界/中央/非一致/重複/全同一/該当なし/非公開）・異常系（型違反/API違反/操作上限/RE/TLE/無限ループ）・相対コスト採点・80ケース開発者マトリクス・2コード比較・適用ゲートをカバー |
+| 工場シミュレーション | `factory.test.ts`（20,000 Tick FIFO保存等）, `conveyor.test.ts`, `manufacturing/engine.test.ts`, `warehouse/engine.test.ts`, `miningSystem.test.ts`, `factorySimulation.test.ts`, `twoLineFactory.test.tsx`, `robotMotion.test.ts`, `dispatchMotion.test.ts` | **高** | 1 Tick計量・2ライン並列製造・共有FIFO計量機・採掘機（10 Tick生成・入荷順保持・搬送中含む容量制御・満杯停止/消費後再開・一時停止凍結）・Tick遷移・一時停止・速度変更・コンベア保存則をカバー |
+| 生産量・処理コスト・利益・目標進行 | `factoryGrowthBalance.test.ts`, `benchmarkEngine.test.ts`, `scoringSuite.test.ts`, `factoryProgress.test.ts`, `factoryGoals.test.ts`, `scoringAndFactoryApply.test.tsx`, `ManufacturingPrototype.test.tsx` | **高** | 注文ランク別収益、計量コスト（1 Tick / 10 pt）、拡張購入と残高計算、7段階目標と64/256部品効率マイルストーン（5 seed 線形ブロック・二分/指数通過・旧セーブ繰越互換・進行のみ初期化）、線形探索 vs 二分探索の実工場処理コスト差をカバー |
 | API の正常系・異常系 | `test_health.py`, `test_attempts.py`, `test_judge0.py`, `gameApi.test.ts`, `sortingJudgeProxy.test.ts` | **高** | 冪等リトライ、競合(409)、検証エラー(422)、タイムアウト、CORS、プロキシ防御をカバー |
 | データ保存と復元 | `FactoryApp.test.tsx`, `GameLayout.test.tsx`, `windowLayout.test.ts`, `Workspace.test.tsx`, `test_postgres_attempts.py` | **中〜高** | `localStorage` の保存・破損データ復元・保存失敗時ロールバックをカバー。PostgreSQL テストは DB 環境変数設定時のみ実行 |
 | 利用者ごとのアクセス権限 | `test_auth.py`, `test_postgres_attempts.py`（他ユーザー挑戦遮断・RLS検証） | **中〜高** | ユニットモックは常時実行、実 PostgreSQL RLS テストは専用 DB 接続時のみ実行（CI での自動実行は未設定） |
@@ -61,6 +61,11 @@ Pull Request および `main` への Push 時に、以下の 2 ジョブを自�
 
 1. **`web` ジョブ**: Node 24 + pnpm 10 で依存インストール → `lint` → `typecheck` → `test:web` → `build`
 2. **`api` ジョブ**: Python 3.13 + uv で依存同期 → `export_openapi.py --check` → `pytest`
+
+### 4.3 マルチ AI レビュー・Git 自律運用ハーネス
+
+- **読取専用レビューラッパー**: `node scripts/codex-review.mjs --mode proposal|implementation` により OpenAI Codex CLI を常に `--sandbox read-only --ephemeral` で起動し、設計批評および実装差分レビューを `ai-team/REVIEW.md` に記録する。
+- **自律コミット・プッシュ規約**: [AGENTS.md](../AGENTS.md) §11 および [ai-team/PRINCIPLES.md](../ai-team/PRINCIPLES.md) §5 に従い、全検証（`lint` / `typecheck` / `contracts:verify` / `test:web` / `test:api` / `build`）と Codex レビュー通過後、feature ブランチ上で Conventional Commits により自律的にコミット・プッシュを行う（`main` 直接プッシュ・force push・承認なし `main` マージは禁止）。
 
 ## 5. 残存するハーネス課題
 

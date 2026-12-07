@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { KeyboardEvent, PointerEvent, ReactNode } from 'react'
 import { fitWindow, resizeWindow, windowIds, windowRect, workspaceWindows } from './windowLayout'
 import type { Bounds, ResizeDirection, WindowId, WindowRect, WorkspaceLayout, WorkspaceScope } from './windowLayout'
@@ -21,6 +21,8 @@ export function Workspace({
   scope = 'map',
   startMinimized = false,
   drawerMode = false,
+  openWindowRequest = null,
+  stageTone = 'normal',
 }: {
   layout: WorkspaceLayout
   panels: Partial<Record<WindowId, ReactNode>>
@@ -29,6 +31,8 @@ export function Workspace({
   scope?: WorkspaceScope
   startMinimized?: boolean
   drawerMode?: boolean
+  openWindowRequest?: Readonly<{ id: WindowId; nonce: number }> | null
+  stageTone?: 'quiet' | 'sorting' | 'python' | 'normal'
 }) {
   const ids = windowIds.filter(id => id in panels)
   const selectedTab = tabs[scope]
@@ -47,6 +51,23 @@ export function Workspace({
   function selectTab(id: WindowId | null) {
     setTabs(current => ({ ...current, [scope]: id }))
   }
+
+  const lastHandledNonce = useRef(0)
+  useEffect(() => {
+    if (!openWindowRequest || openWindowRequest.nonce === lastHandledNonce.current) return
+    lastHandledNonce.current = openWindowRequest.nonce
+    const { id } = openWindowRequest
+    if (!(id in panels)) return
+    if (desktop) {
+      setMinimized(false)
+      if (drawerMode) {
+        setActiveDrawers(current => new Set([...(current ?? []), id]))
+      }
+      dispatch({ type: 'open', id })
+    } else {
+      setTabs(current => ({ ...current, [scope]: id }))
+    }
+  }, [openWindowRequest, desktop, drawerMode, dispatch, panels, scope, setTabs])
 
   function isWindowVisibleOnDesktop(id: WindowId): boolean {
     if (drawerMode && activeDrawers !== null) {
@@ -72,59 +93,82 @@ export function Workspace({
     return () => observer.disconnect()
   }, [desktop, toolsHidden])
 
+  function renderWindowButton(id: WindowId) {
+    const expanded = desktop ? !toolsHidden && isWindowVisibleOnDesktop(id) : activeTab === id
+    return (
+      <button
+        key={id}
+        data-window-button={id}
+        type="button"
+        aria-controls={frameId(id)}
+        aria-expanded={expanded}
+        onClick={() => {
+          if (desktop) {
+            if (drawerMode) {
+              if (toolsHidden) {
+                setActiveDrawers(new Set([id]))
+                setMinimized(false)
+                dispatch({ type: 'open', id })
+              } else if (expanded) {
+                const next = new Set(activeDrawers ?? ids.filter(key => windows[key].isOpen))
+                next.delete(id)
+                if (next.size === 0) {
+                  setActiveDrawers(null)
+                  setMinimized(true)
+                } else {
+                  setActiveDrawers(next)
+                }
+              } else {
+                const next = new Set(activeDrawers ?? ids.filter(key => windows[key].isOpen))
+                next.add(id)
+                setActiveDrawers(next)
+                dispatch({ type: 'open', id })
+              }
+            } else {
+              setMinimized(false)
+              dispatch({ type: 'open', id })
+            }
+          } else {
+            selectTab(activeTab === id ? null : id)
+          }
+        }}
+      >
+        {workspaceWindows[id]}
+      </button>
+    )
+  }
+
+  const primaryIds = desktop && drawerMode ? ids.filter(id => id === 'python') : ids
+  const secondaryIds = desktop && drawerMode ? ids.filter(id => id !== 'python') : []
+
   return (
     <section
       className="workspace-windows"
       data-desktop={desktop}
       data-drawer-mode={drawerMode || undefined}
+      data-stage-tone={stageTone}
       aria-label="工場の操作ウィンドウ"
     >
       <div ref={toolbar} className="workspace-toolbar" role="group" aria-label="ウィンドウを表示">
-        {ids.map(id => {
-          const expanded = desktop ? !toolsHidden && isWindowVisibleOnDesktop(id) : activeTab === id
-          return (
-            <button
-              key={id}
-              data-window-button={id}
-              type="button"
-              aria-controls={frameId(id)}
-              aria-expanded={expanded}
-              onClick={() => {
-                if (desktop) {
-                  if (drawerMode) {
-                    if (toolsHidden) {
-                      setActiveDrawers(new Set([id]))
-                      setMinimized(false)
-                      dispatch({ type: 'open', id })
-                    } else if (expanded) {
-                      const next = new Set(activeDrawers ?? ids.filter(key => windows[key].isOpen))
-                      next.delete(id)
-                      if (next.size === 0) {
-                        setActiveDrawers(null)
-                        setMinimized(true)
-                      } else {
-                        setActiveDrawers(next)
-                      }
-                    } else {
-                      const next = new Set(activeDrawers ?? ids.filter(key => windows[key].isOpen))
-                      next.add(id)
-                      setActiveDrawers(next)
-                      dispatch({ type: 'open', id })
-                    }
-                  } else {
-                    setMinimized(false)
-                    dispatch({ type: 'open', id })
-                  }
-                } else {
-                  selectTab(activeTab === id ? null : id)
-                }
-              }}
-            >
-              {workspaceWindows[id]}
-            </button>
-          )
-        })}
-        {desktop && (
+        {primaryIds.map(renderWindowButton)}
+        {desktop && drawerMode && secondaryIds.length > 0 && (
+          <details className="workspace-more-tools">
+            <summary>詳細ツール</summary>
+            <div className="workspace-more-popover">
+              {secondaryIds.map(renderWindowButton)}
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveDrawers(null)
+                  resetLayout()
+                }}
+              >
+                配置を初期化
+              </button>
+            </div>
+          </details>
+        )}
+        {desktop && !drawerMode && (
           <button
             type="button"
             onClick={() => {
@@ -135,7 +179,7 @@ export function Workspace({
             配置を初期化
           </button>
         )}
-        {desktop && startMinimized && (
+        {desktop && startMinimized && (!drawerMode || !toolsHidden) && (
           <button
             type="button"
             className="workspace-visibility"
@@ -196,7 +240,13 @@ export function Workspace({
                 } else {
                   selectTab(null)
                 }
-                toolbar.current?.querySelector<HTMLButtonElement>(`[data-window-button=${id}]`)?.focus()
+                const button = toolbar.current?.querySelector<HTMLButtonElement>(`[data-window-button=${id}]`)
+                const hostDetails = button?.closest<HTMLDetailsElement>('details.workspace-more-tools')
+                if (hostDetails && !hostDetails.open) {
+                  hostDetails.querySelector('summary')?.focus()
+                } else {
+                  button?.focus()
+                }
               }}
               onMaximize={() => dispatch({ type: 'maximize', id, restoreRect: rect })}
               onRect={nextRect => dispatch({ type: 'rect', id, rect: nextRect })}

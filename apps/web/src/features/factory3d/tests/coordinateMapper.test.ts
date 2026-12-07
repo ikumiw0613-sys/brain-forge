@@ -14,7 +14,8 @@ import {
 describe('factory3d coordinateMapper', () => {
   it('places every facility inside the factory ground bounds with valid orientations', () => {
     const placements = Object.values(EQUIPMENT_PLACEMENTS)
-    expect(placements).toHaveLength(8)
+    // 9 facilities: miner (BF-MINING-01) + sorting, warehouse, scale, factory-A, factory-B, shipping, analysis, logistics
+    expect(placements).toHaveLength(9)
     for (const eq of placements) {
       expect(Math.abs(eq.position[0])).toBeLessThan(FACTORY_GROUND_SIZE.width / 2)
       expect(Math.abs(eq.position[2])).toBeLessThan(FACTORY_GROUND_SIZE.depth / 2)
@@ -38,6 +39,12 @@ describe('factory3d coordinateMapper', () => {
     expect(toScale.headingY).toBeCloseTo(Math.PI / 2, 5)
     expect(toScale.position[0]).toBeGreaterThan(ROUTE_BY_ID['warehouse-to-scale'].waypoints[0][0])
     expect(toScale.position[0]).toBeLessThan(ROUTE_BY_ID['warehouse-to-scale'].waypoints[1][0])
+
+    // Miner-to-warehouse runs strictly east into the warehouse (+X -> headingY = +PI/2)
+    const fromMiner = sampleRoutePosition(ROUTE_BY_ID['miner-to-warehouse'].waypoints, 0.5)
+    expect(fromMiner.headingY).toBeCloseTo(Math.PI / 2, 5)
+    expect(fromMiner.position[0]).toBeGreaterThan(ROUTE_BY_ID['miner-to-warehouse'].waypoints[0][0])
+    expect(fromMiner.position[0]).toBeLessThan(ROUTE_BY_ID['miner-to-warehouse'].waypoints[1][0])
   })
 
   it('maps 16, 64, and 256 warehouse slots to distinct local coordinates inside the warehouse', () => {

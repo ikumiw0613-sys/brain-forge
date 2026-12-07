@@ -1,0 +1,322 @@
+import {
+  FACILITY_CATALOG,
+  ITEM_IDS,
+  MAP_HEIGHT,
+  MAP_WIDTH,
+  ROBOT_BASE_SPEED,
+  ROBOT_INITIAL_CAPACITY,
+  STARTER_FILES,
+  isItemId,
+} from './config'
+import type { FacilityType, ItemId } from './config'
+import { createInitialFactoryState } from './simulation'
+import type { EfficiencySnapshot, Facility, FactoryState, InventoryMap, ProgramAssignment, Robot } from './types'
+
+export const ROBOT_FACTORY_SAVE_KEY = 'brain-forge:robot-factory:v1'
+const SAVE_VERSION = 1
+
+type PersistedRobot = Readonly<{
+  id: string
+  name: string
+  x: number
+  y: number
+  capacity: number
+  cargo: InventoryMap
+  assignment: ProgramAssignment | null
+  moveTimeSec: number
+  workTimeSec: number
+  waitTimeSec: number
+  idleTimeSec: number
+}>
+
+type PersistedFacility = Readonly<{
+  id: string
+  name: string
+  type: FacilityType
+  x: number
+  y: number
+  fixed: boolean
+  resource?: ItemId
+  maxWorkers: number
+  inputInventory: InventoryMap
+  outputInventory: InventoryMap
+  busy: boolean
+  activeRecipeId: string | null
+  processRemainingSec: number
+  processTotalSec: number
+  busyTimeSec: number
+}>
+
+type PersistedFactorySave = Readonly<{
+  version: number
+  timeSec: number
+  money: number
+  totalRevenue: number
+  robots: readonly PersistedRobot[]
+  facilities: readonly PersistedFacility[]
+  unlockedRecipes: readonly string[]
+  unlockedMilestones: readonly string[]
+  completedAchievements: readonly string[]
+  files: Record<string, string>
+  nextRobotSeq: number
+  nextFacilitySeq: number
+  deliveredTotal: number
+  deliveredByItem: InventoryMap
+  smeltedTotal: number
+  craftedTotal: number
+  multiMaterialCraftedTotal: number
+  maxBulkDelivery: number
+  movedOnce: boolean
+  comparisonBaseline: EfficiencySnapshot | null
+}>
+
+function isFiniteNonNeg(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0
+}
+
+function isNonNegInt(v: unknown): v is number {
+  return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
+}
+
+function sanitizeInventory(raw: unknown): InventoryMap {
+  const out: InventoryMap = {}
+  if (!raw || typeof raw !== 'object') return out
+  for (const id of ITEM_IDS) {
+    const val = (raw as Partial<Record<ItemId, unknown>>)[id]
+    if (isNonNegInt(val) && val > 0) out[id] = val
+  }
+  return out
+}
+
+export function serializeFactoryState(state: FactoryState): string {
+  const payload: PersistedFactorySave = {
+    version: SAVE_VERSION,
+    timeSec: state.timeSec,
+    money: state.money,
+    totalRevenue: state.totalRevenue,
+    robots: state.robots.map(r => ({
+      id: r.id,
+      name: r.name,
+      x: Number(r.x.toFixed(3)),
+      y: Number(r.y.toFixed(3)),
+      capacity: r.capacity,
+      cargo: r.cargo,
+      assignment: r.assignment,
+      moveTimeSec: r.moveTimeSec,
+      workTimeSec: r.workTimeSec,
+      waitTimeSec: r.waitTimeSec,
+      idleTimeSec: r.idleTimeSec,
+    })),
+    facilities: state.facilities.map(f => ({
+      id: f.id,
+      name: f.name,
+      type: f.type,
+      x: f.x,
+      y: f.y,
+      fixed: f.fixed,
+      resource: f.resource,
+      maxWorkers: f.maxWorkers,
+      inputInventory: f.inputInventory,
+      outputInventory: f.outputInventory,
+      busy: f.busy,
+      activeRecipeId: f.activeRecipeId,
+      processRemainingSec: f.processRemainingSec,
+      processTotalSec: f.processTotalSec,
+      busyTimeSec: f.busyTimeSec,
+    })),
+    unlockedRecipes: state.unlockedRecipes,
+    unlockedMilestones: state.unlockedMilestones,
+    completedAchievements: state.completedAchievements,
+    files: state.files,
+    nextRobotSeq: state.nextRobotSeq,
+    nextFacilitySeq: state.nextFacilitySeq,
+    deliveredTotal: state.deliveredTotal,
+    deliveredByItem: state.deliveredByItem,
+    smeltedTotal: state.smeltedTotal,
+    craftedTotal: state.craftedTotal,
+    multiMaterialCraftedTotal: state.multiMaterialCraftedTotal,
+    maxBulkDelivery: state.maxBulkDelivery,
+    movedOnce: state.movedOnce,
+    comparisonBaseline: state.comparisonBaseline,
+  }
+  return JSON.stringify(payload)
+}
+
+export function restoreFactoryState(raw: unknown): FactoryState | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const data = raw as Partial<PersistedFactorySave>
+  if (
+    data.version !== SAVE_VERSION
+    || !isFiniteNonNeg(data.timeSec)
+    || !isNonNegInt(data.money)
+    || !isNonNegInt(data.totalRevenue)
+    || !Array.isArray(data.robots)
+    || !Array.isArray(data.facilities)
+    || data.robots.length === 0
+    || data.facilities.length === 0
+  ) {
+    return null
+  }
+
+  const files: Record<string, string> = {}
+  if (data.files && typeof data.files === 'object') {
+    for (const [name, content] of Object.entries(data.files)) {
+      if (typeof name === 'string' && name.endsWith('.py') && typeof content === 'string') {
+        files[name] = content.slice(0, 20_000)
+      }
+    }
+  }
+  if (Object.keys(files).length === 0) {
+    Object.assign(files, STARTER_FILES)
+  }
+
+  const robots: Robot[] = []
+  const seenRobotIds = new Set<string>()
+  for (const entry of data.robots) {
+    if (!entry || typeof entry !== 'object') return null
+    const r = entry as Partial<PersistedRobot>
+    if (
+      typeof r.id !== 'string'
+      || r.id.length === 0
+      || seenRobotIds.has(r.id)
+      || typeof r.name !== 'string'
+      || !isFiniteNonNeg(r.x)
+      || !isFiniteNonNeg(r.y)
+      || r.x >= MAP_WIDTH
+      || r.y >= MAP_HEIGHT
+    ) {
+      return null
+    }
+    seenRobotIds.add(r.id)
+    const assignment = r.assignment
+      && typeof r.assignment.file === 'string'
+      && typeof r.assignment.func === 'string'
+      ? { file: r.assignment.file, func: r.assignment.func }
+      : null
+    robots.push({
+      id: r.id,
+      name: r.name,
+      x: r.x,
+      y: r.y,
+      facing: 0,
+      speed: ROBOT_BASE_SPEED,
+      capacity: isNonNegInt(r.capacity) && r.capacity > 0 ? r.capacity : ROBOT_INITIAL_CAPACITY,
+      cargo: sanitizeInventory(r.cargo),
+      state: 'idle',
+      currentTaskLabel: assignment ? `復元済 (${assignment.file}:${assignment.func})` : '待機中',
+      assignment,
+      activeAction: null, // Safe restart without half-executed Python coroutine state (Section 19)
+      lastError: null,
+      lastLogs: [],
+      moveTimeSec: isFiniteNonNeg(r.moveTimeSec) ? r.moveTimeSec : 0,
+      workTimeSec: isFiniteNonNeg(r.workTimeSec) ? r.workTimeSec : 0,
+      waitTimeSec: isFiniteNonNeg(r.waitTimeSec) ? r.waitTimeSec : 0,
+      idleTimeSec: isFiniteNonNeg(r.idleTimeSec) ? r.idleTimeSec : 0,
+    })
+  }
+
+  const facilities: Facility[] = []
+  const seenFacIds = new Set<string>()
+  for (const entry of data.facilities) {
+    if (!entry || typeof entry !== 'object') return null
+    const f = entry as Partial<PersistedFacility>
+    if (
+      typeof f.id !== 'string'
+      || f.id.length === 0
+      || seenFacIds.has(f.id)
+      || typeof f.name !== 'string'
+      || typeof f.type !== 'string'
+      || !(f.type in FACILITY_CATALOG)
+      || !isNonNegInt(f.x)
+      || !isNonNegInt(f.y)
+      || f.x >= MAP_WIDTH
+      || f.y >= MAP_HEIGHT
+    ) {
+      return null
+    }
+    seenFacIds.add(f.id)
+    const spec = FACILITY_CATALOG[f.type as FacilityType]
+    facilities.push({
+      id: f.id,
+      name: f.name,
+      type: f.type as FacilityType,
+      x: f.x,
+      y: f.y,
+      fixed: Boolean(f.fixed),
+      resource: isItemId(f.resource) ? f.resource : undefined,
+      maxWorkers: isNonNegInt(f.maxWorkers) ? f.maxWorkers : spec.maxWorkers,
+      activeMineWorkers: [], // Safely cleared on load
+      inputCapacity: spec.inputCapacity,
+      outputCapacity: spec.outputCapacity,
+      inputInventory: sanitizeInventory(f.inputInventory),
+      outputInventory: sanitizeInventory(f.outputInventory),
+      busy: Boolean(f.busy && typeof f.activeRecipeId === 'string' && isFiniteNonNeg(f.processRemainingSec)),
+      activeRecipeId: typeof f.activeRecipeId === 'string' ? f.activeRecipeId : null,
+      processRemainingSec: isFiniteNonNeg(f.processRemainingSec) ? f.processRemainingSec : 0,
+      processTotalSec: isFiniteNonNeg(f.processTotalSec) ? f.processTotalSec : 0,
+      busyTimeSec: isFiniteNonNeg(f.busyTimeSec) ? f.busyTimeSec : 0,
+    })
+  }
+
+  const unlockedRecipes = Array.isArray(data.unlockedRecipes)
+    ? data.unlockedRecipes.filter((x): x is string => typeof x === 'string')
+    : ['iron_ingot']
+  if (!unlockedRecipes.includes('iron_ingot')) unlockedRecipes.unshift('iron_ingot')
+
+  return {
+    timeSec: data.timeSec,
+    money: data.money,
+    totalRevenue: data.totalRevenue,
+    robots,
+    facilities,
+    unlockedRecipes,
+    unlockedMilestones: Array.isArray(data.unlockedMilestones)
+      ? data.unlockedMilestones.filter((x): x is string => typeof x === 'string')
+      : [],
+    completedAchievements: Array.isArray(data.completedAchievements)
+      ? data.completedAchievements.filter((x): x is string => typeof x === 'string')
+      : [],
+    files,
+    nextRobotSeq: isNonNegInt(data.nextRobotSeq) ? Math.max(robots.length + 1, data.nextRobotSeq) : robots.length + 1,
+    nextFacilitySeq: isNonNegInt(data.nextFacilitySeq) ? Math.max(2, data.nextFacilitySeq) : 2,
+    deliveredTotal: isNonNegInt(data.deliveredTotal) ? data.deliveredTotal : 0,
+    deliveredByItem: sanitizeInventory(data.deliveredByItem),
+    smeltedTotal: isNonNegInt(data.smeltedTotal) ? data.smeltedTotal : 0,
+    craftedTotal: isNonNegInt(data.craftedTotal) ? data.craftedTotal : 0,
+    multiMaterialCraftedTotal: isNonNegInt(data.multiMaterialCraftedTotal) ? data.multiMaterialCraftedTotal : 0,
+    maxBulkDelivery: isNonNegInt(data.maxBulkDelivery) ? data.maxBulkDelivery : 0,
+    movedOnce: Boolean(data.movedOnce),
+    recentDeliveries: [],
+    events: [{ timeSec: data.timeSec, text: 'セーブデータを復元しました。プログラムを実行して工場を再開できます。', kind: 'info' }],
+    comparisonBaseline: data.comparisonBaseline ?? null,
+  }
+}
+
+export function loadFactoryState(): { state: FactoryState; restored: boolean } {
+  try {
+    const raw = window.localStorage.getItem(ROBOT_FACTORY_SAVE_KEY)
+    if (!raw) return { state: createInitialFactoryState(), restored: false }
+    const parsed = restoreFactoryState(JSON.parse(raw))
+    if (!parsed) return { state: createInitialFactoryState(), restored: false }
+    return { state: parsed, restored: true }
+  } catch {
+    return { state: createInitialFactoryState(), restored: false }
+  }
+}
+
+export function saveFactoryState(state: FactoryState): boolean {
+  try {
+    window.localStorage.setItem(ROBOT_FACTORY_SAVE_KEY, serializeFactoryState(state))
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function clearFactoryState(): void {
+  try {
+    window.localStorage.removeItem(ROBOT_FACTORY_SAVE_KEY)
+  } catch {
+    // Ignore storage errors in restricted browsing modes.
+  }
+}

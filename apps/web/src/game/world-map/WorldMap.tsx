@@ -4,6 +4,8 @@ import { dashboardWindowTicks, productionTicks } from '../../factory/manufacturi
 import type { MachineStatus } from '../../factory/manufacturing/engine'
 import { lineBPrice } from '../../factory/runtime/factoryProgress'
 import type { ActiveWeighing, FactoryLineMetric, FactoryMetrics, FactorySimulationState, ScaleRequest } from '../../factory/runtime/factorySimulation'
+import { reservedMiningCount } from '../../factory/runtime/miningSystem'
+import type { MiningState } from '../../factory/runtime/miningSystem'
 import type { ProductShipment, WarehousePreparation } from '../../factory/runtime/useManufacturingLine'
 import { ticksPerWeigh } from '../../factory/warehouse/engine'
 import { conveyorSpeeds } from '../../features/game/conveyor'
@@ -17,7 +19,7 @@ import type { FacilityActivity } from './FacilityLabel'
 import { SiteConnections } from './SiteConnections'
 import { SiteScenery } from './SiteScenery'
 import { Workspace } from '../workspace/Workspace'
-import type { WorkspaceLayout } from '../workspace/windowLayout'
+import type { WindowId, WorkspaceLayout } from '../workspace/windowLayout'
 import { WarehouseGrowth } from '../warehouse/WarehouseGrowth'
 import type { WarehouseGrowthData } from '../warehouse/WarehouseGrowth'
 import { FactoryOrderStatus } from '../warehouse/FactoryOrderStatus'
@@ -25,7 +27,10 @@ import type { FactoryOrderStatusData } from '../warehouse/FactoryOrderStatus'
 import { MapEventLog, MapPythonActions, MapPythonEditor } from './MapOperations'
 import type { MapDelivery, MapEditorData } from './MapOperations'
 import { FactoryObjectives } from './FactoryObjectives'
+import { ClearCelebrationModal } from './ClearCelebrationModal'
+import { factoryGoals, isMainCampaignCleared } from './factoryGoals'
 import type { FactoryGoalProgress } from './factoryGoals'
+import { playGameSfx } from '../audio/gameAudio'
 import { narrowSite, wideSite } from './siteLayout'
 import './worldMap.css'
 
@@ -65,8 +70,8 @@ const shipmentFeedbackTicks = 4
 const narrowQuery = '(max-width: 720px)'
 function subscribeToViewport(update: () => void) {
   const media = window.matchMedia?.(narrowQuery)
-  media?.addEventListener('change', update)
-  return () => media?.removeEventListener('change', update)
+  media?.addEventListener?.('change', update)
+  return () => media?.removeEventListener?.('change', update)
 }
 function isNarrowViewport() { return window.matchMedia?.(narrowQuery).matches ?? false }
 
@@ -94,12 +99,18 @@ type MapActivity = {
   elapsedTicks?: number
   completed?: number
   partsDispatched?: number
-  goals?: FactoryGoalProgress & { review: () => void }
+  goals?: FactoryGoalProgress & { review: () => void; acceptFirstContract?: () => void }
   order?: { readonly id: string; readonly requiredWeight: number }
   editor?: MapEditorData
   sortingEditor?: ReactNode
   workspace?: WorkspaceLayout
   growthData?: WarehouseGrowthData & FactoryOrderStatusData
+  inventory?: Readonly<{ lotSize: number; remaining: number; depleted: boolean }>
+  mining?: MiningState
+  onReplenish?: () => void
+  onOpenTitle?: () => void
+  audioMuted?: boolean
+  onToggleAudio?: () => void
 }
 
 function lineStatusDescriptor(line: FactoryLineMetric, running: boolean, started: boolean) {
@@ -128,20 +139,22 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
   speed = 1, onChangeSpeed, onReset,
   running = false, started = false, preparation, onToggleRunning, machineStatus,
   progress = 0, delivery = null, shipment = null, revenue = 0, revenueRate = 0, windowTicks = 0, elapsedTicks,
-  completed, partsDispatched, goals, order, editor, sortingEditor, workspace, growthData }: MapActivity) {
+  completed, partsDispatched, goals, order, editor, sortingEditor, workspace, growthData,
+  inventory, mining, onReplenish, onOpenTitle, audioMuted = false, onToggleAudio }: MapActivity) {
   const narrow = useSyncExternalStore(subscribeToViewport, isNarrowViewport)
   const layout = narrow ? narrowSite : wideSite
   const grid = useId()
   const [orderDetailsOpen, setOrderDetailsOpen] = useState(false)
+  const [openWindowRequest, setOpenWindowRequest] = useState<Readonly<{ id: WindowId; nonce: number }> | null>(null)
   const webglSupported = useMemo(() => isWebGLAvailable(), [])
   const [viewMode, setViewMode] = useState<'3d' | '2d'>(() => (webglSupported && metrics ? '3d' : '2d'))
   const show3D = viewMode === '3d' && webglSupported && Boolean(metrics)
+  const openPythonEditor = () => setOpenWindowRequest(current => ({ id: 'python', nonce: (current?.nonce ?? 0) + 1 }))
+  const openSortingEditor = () => setOpenWindowRequest(current => ({ id: 'sorting', nonce: (current?.nonce ?? 0) + 1 }))
   const preparing = preparation?.status === 'preparing'
   const sortingError = preparation?.status === 'error'
   const searchFailed = editor?.report.status === 'failed' || (editor?.report.status === 'finished' && !editor.report.verified)
   const runState = preparing ? 'preparing' : sortingError || (!running && searchFailed) ? 'error' : running ? 'running' : started ? 'paused' : 'stopped'
-  const changedProgram = Boolean(goals?.first && editor &&
-    (editor.program.queued ?? editor.program.active) !== goals.first.program)
   const sortingActivity = preparation && {
     idle: '仕分け待ち', preparing: '仕分け準備中', ready: '準備完了', error: '仕分けエラー',
   }[preparation.status]
@@ -205,13 +218,15 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
   const shipmentGain = recentShipment && recentShipment.revenueDelta > 0
     ? `+${recentShipment.revenueDelta.toLocaleString('ja-JP')} Cr` : undefined
 
-  // Auto-fading latest event toast pill for non-intrusive status visibility over the 3D scene
+  // Auto-fading latest event toast pill & floating +Cr popup + Web Audio shipment chime
   const [toastText, setToastText] = useState<string | null>(null)
+  const [creditPopup, setCreditPopup] = useState<Readonly<{ key: string; text: string }> | null>(null)
   const lastShipmentKey = useRef<string | null>(null)
   useEffect(() => {
     if (!shipment) {
       lastShipmentKey.current = null
       setToastText(null)
+      setCreditPopup(null)
       return
     }
     const key = `${shipment.tick}:${shipment.orderId}:${shipment.shipped}`
@@ -220,9 +235,96 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
     const lineTag = shipment.lineId ? ` [ライン${shipment.lineId}]` : ''
     const gainTag = shipment.revenueDelta > 0 ? ` +${shipment.revenueDelta.toLocaleString('ja-JP')} Cr` : ''
     setToastText(`✓ 出荷完了 ${shipment.orderId}${lineTag}${gainTag}`)
-    const timer = window.setTimeout(() => setToastText(null), 3200)
+    if (shipment.revenueDelta > 0) {
+      playGameSfx('shipment', audioMuted)
+      if (typeof document === 'undefined' || !document.hidden) {
+        setCreditPopup({ key, text: `+${shipment.revenueDelta.toLocaleString('ja-JP')} Cr` })
+      }
+    }
+    const timer = window.setTimeout(() => {
+      setToastText(null)
+      setCreditPopup(null)
+    }, 3200)
     return () => window.clearTimeout(timer)
-  }, [shipment])
+  }, [shipment, audioMuted])
+
+  // Stage progression derivation (purely from factoryGoals) for stage banners, workspace tone, and clear celebration modal
+  const currentGoalIndex = useMemo(() => {
+    if (!goals) return -1
+    return factoryGoals.findIndex(goal => !goal.achieved({
+      started,
+      completed: completed ?? 0,
+      progress: goals,
+      paused: started && !running,
+      preparing,
+      sortingError,
+      capacity: growthData?.growth.capacity ?? 16,
+      pendingCapacity: growthData?.growth.pending?.capacity,
+      lines: growthData?.growth.lines ?? 1,
+      balance: growthData ? growthData.growth.balance : revenue,
+      scaleUtilization: metrics?.scaleUtilization ?? 0,
+      milestones: growthData?.growth.milestones ?? {},
+      firstContractDone: growthData?.growth.firstContractDone ?? false,
+      replenishCount: growthData?.growth.replenishCount ?? 0,
+      sortingUnlocked: growthData?.growth.sortingUnlocked ?? false,
+      stockRemaining: inventory?.remaining ?? 6,
+      stockLotSize: inventory?.lotSize ?? 6,
+      stockDepleted: inventory?.depleted ?? false,
+      readyToApply: Boolean(
+        editor?.evaluation
+        && !editor.evaluation.scoring.running
+        && editor.evaluation.applyEligibility.reason === 'evaluated-pass',
+      ),
+    }))
+  }, [
+    goals, started, completed, running, preparing, sortingError,
+    growthData, revenue, metrics?.scaleUtilization, inventory, editor?.evaluation,
+  ])
+
+  const workspaceStageTone: 'quiet' | 'sorting' | 'python' | 'normal' = !goals || currentGoalIndex === -1
+    ? 'normal'
+    : currentGoalIndex <= 3
+      ? 'quiet'
+      : currentGoalIndex === 4
+        ? 'sorting'
+        : 'python'
+
+  const mainCleared = isMainCampaignCleared(growthData?.growth.milestones ?? {})
+  const [clearModalOpen, setClearModalOpen] = useState(false)
+  const wasMainCleared = useRef(mainCleared)
+  useEffect(() => {
+    if (!wasMainCleared.current && mainCleared) {
+      setClearModalOpen(true)
+      playGameSfx('clear', audioMuted)
+    }
+    wasMainCleared.current = mainCleared
+  }, [mainCleared, audioMuted])
+
+  const effectiveStageRank = currentGoalIndex === -1 ? factoryGoals.length : currentGoalIndex
+  const prevStageRank = useRef(effectiveStageRank)
+  const [stageBanner, setStageBanner] = useState<string | null>(null)
+  useEffect(() => {
+    if (!started) {
+      prevStageRank.current = effectiveStageRank
+      setStageBanner(null)
+      return
+    }
+    if (effectiveStageRank > prevStageRank.current) {
+      const prevGoal = factoryGoals[prevStageRank.current]
+      const nextGoal = factoryGoals[effectiveStageRank]
+      if (prevGoal && nextGoal) {
+        setStageBanner(`${prevGoal.stageLabel} CLEAR → ${nextGoal.stageLabel}: ${nextGoal.title}`)
+        playGameSfx('stage', audioMuted)
+      }
+    }
+    prevStageRank.current = effectiveStageRank
+  }, [started, effectiveStageRank, audioMuted])
+
+  useEffect(() => {
+    if (!stageBanner) return
+    const timer = window.setTimeout(() => setStageBanner(null), 3500)
+    return () => window.clearTimeout(timer)
+  }, [stageBanner])
 
   const facilityActivities: Record<FacilityKind, FacilityActivity> = {
     warehouse: { ...warehouseState, details: warehouseDetails },
@@ -233,6 +335,24 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
       label: sortingActivity ?? '仕分け待ち' },
     logistics: { state: 'locked', label: '未解放' },
   }
+
+  const activeMining = mining ?? simulation?.mining
+  const miningEnabled = Boolean(activeMining?.enabled)
+  const miningStored = activeMining?.warehouseItems.length ?? 0
+  const miningInTransit = activeMining?.inTransit.length ?? 0
+  const miningCapacity = activeMining?.capacity ?? growthData?.growth.capacity ?? 16
+  const miningReserved = activeMining ? reservedMiningCount(activeMining) : 0
+  const miningFull = miningEnabled && miningReserved >= miningCapacity
+  const miningRunning = miningEnabled && started && running && activeMining?.status === 'MINING'
+  const miningDescriptor = !started
+    ? { icon: '○', label: '停止中', state: 'waiting' as const }
+    : !running
+      ? { icon: 'Ⅱ', label: '一時停止', state: 'paused' as const }
+      : miningFull
+        ? { icon: '■', label: '満杯停止', state: 'waiting' as const }
+        : miningRunning
+          ? { icon: '▶', label: '採掘中', state: 'active' as const }
+          : { icon: '○', label: '待機中', state: 'waiting' as const }
 
   // Collapsible Production Metrics panel (contains factory-wide KPIs + per-line & scale status cards)
   const performance = (
@@ -294,6 +414,39 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
             <span>1回 {ticksPerWeigh} Tick</span>
           </div>
         </div>
+        {miningEnabled && activeMining && (
+          <div
+            className="map-line-card map-mining-card"
+            data-mining-status={activeMining.status}
+            data-mining-full={miningFull}
+          >
+            <div className="map-line-card-head">
+              <strong>採掘機（MN-01）</strong>
+              <span className="map-line-badge" data-state={miningDescriptor.state}>
+                {miningDescriptor.icon} {miningDescriptor.label}
+              </span>
+            </div>
+            <div className="map-line-card-meta">
+              <span>倉庫在庫 {miningStored}/{miningCapacity} 個（入荷順）</span>
+              <span>搬送中 {miningInTransit} 個</span>
+            </div>
+            <progress
+              max={activeMining.intervalTicks}
+              value={activeMining.progressTicks}
+              aria-label="採掘機の採掘進捗"
+            />
+            <div className="map-line-card-stats">
+              <span>周期 {activeMining.progressTicks}/{activeMining.intervalTicks} Tick</span>
+              <span>予約 {miningReserved}/{miningCapacity}</span>
+              <span>累計 {activeMining.totalMined}個</span>
+            </div>
+            {activeMining.warehouseItems.length > 0 && (
+              <p className="map-mining-recent">
+                入荷順: {activeMining.warehouseItems.slice(-4).map(item => `${item.id}(${item.weight}kg)`).join(' → ')}
+              </p>
+            )}
+          </div>
+        )}
       </section>}
 
       {metrics && <div className="map-bottleneck" aria-label="ボトルネック分析">
@@ -343,6 +496,17 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
     </div>
   )
 
+  const appliedCodeInfo = useMemo(() => {
+    const evalState = editor?.evaluation
+    if (!evalState) return null
+    return {
+      revision: evalState.activeHash,
+      score: evalState.appliedEvaluation?.summary.totalScore ?? null,
+      maxScore: evalState.appliedEvaluation?.summary.maxScore ?? null,
+      queuedRevision: evalState.queuedHash,
+    }
+  }, [editor?.evaluation])
+
   const snapshot3D = useMemo(() => {
     if (!show3D || !metrics) return null
     return buildFactory3DSnapshot({
@@ -356,8 +520,10 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
       lastShipment: shipment,
       lineBJustInstalled,
       searchFailed,
+      mining: activeMining ?? null,
+      appliedCodeInfo,
     })
-  }, [show3D, simulation, metrics, preparation, started, running, speed, growthData?.growth.capacity, shipment, lineBJustInstalled, searchFailed])
+  }, [show3D, simulation, metrics, preparation, started, running, speed, growthData?.growth.capacity, shipment, lineBJustInstalled, searchFailed, activeMining, appliedCodeInfo])
 
   const svgMap = (
     <svg className="map-site" viewBox={`0 0 ${layout.width} ${layout.height}`} role="group" aria-label="工場施設">
@@ -424,7 +590,7 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
 
   return (
     <div className="world-map" data-running={running} data-run-state={runState} data-view-mode={show3D ? '3d' : '2d'}>
-      {/* Single compact single-row top game HUD */}
+      {/* Slim game-first top HUD bar */}
       <header className="map-header">
         <div className="map-hud-bar">
           <div className="map-hud-left">
@@ -433,28 +599,47 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
               <strong>Brain Forge</strong>
               <h1 id="map-title" className="map-hud-title">工場拠点マップ</h1>
             </div>
-            <nav className="map-nav" aria-label="工場内ナビゲーション">
-              {navigation.map(({ label, route, icon }) => (
-                <a key={route} href={`${import.meta.env.BASE_URL}${route}`} aria-current={route === routes.map ? 'page' : undefined}>
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d={icon} />
-                  </svg>
-                  <span>{label}</span>
-                </a>
-              ))}
-            </nav>
           </div>
 
-          {partsDispatched !== undefined && (
+          {(partsDispatched !== undefined || miningEnabled) && (
             <dl className="map-home-metrics" aria-label="工場の実績">
-              <div><dt>{balanceLabel}</dt><dd>{displayBalance.toLocaleString('ja-JP')} <small>Cr</small></dd></div>
-              <div><dt>部品出荷</dt><dd>{partsDispatched.toLocaleString('ja-JP')} <small>個</small></dd></div>
-              {metrics && <div><dt>消費電力</dt><dd>{metrics.totalPower.toLocaleString('ja-JP')} <small>pt</small></dd></div>}
-              <div><dt>ライン</dt><dd>{installedLines}<small>/2</small></dd></div>
-              {metrics && (
-                <div data-bottleneck={metrics.scaleUtilization >= 85}>
-                  <dt>計量率</dt>
-                  <dd>{metrics.scaleUtilization.toFixed(0)}<small>%</small></dd>
+              {partsDispatched !== undefined && (
+                <>
+                  <div><dt>{balanceLabel}</dt><dd>{displayBalance.toLocaleString('ja-JP')} <small>Cr</small></dd></div>
+                  <div>
+                    <dt>設備</dt>
+                    <dd>{(growthData?.growth.capacity ?? 16)} <small>部品</small> · {installedLines}<small>/2L</small></dd>
+                  </div>
+                </>
+              )}
+              {miningEnabled && activeMining && (
+                <div data-mining-hud="true" data-mining-status={activeMining.status} data-bottleneck={miningFull}>
+                  <dt>採掘</dt>
+                  <dd>
+                    <span className="map-mining-state-text">{miningDescriptor.label}</span>
+                    {' '}
+                    {miningStored}<small>/{miningCapacity}</small>
+                    {miningInTransit > 0 && <span className="map-mining-transit-tag">搬送 {miningInTransit}</span>}
+                    {miningFull && <span className="map-bottleneck-tag">満杯</span>}
+                  </dd>
+                </div>
+              )}
+              {partsDispatched !== undefined && inventory && (
+                <div data-depleted={inventory.depleted}>
+                  <dt>出荷枠</dt>
+                  <dd>
+                    {inventory.remaining}<small>/{inventory.lotSize}</small>
+                    {inventory.depleted && <span className="map-bottleneck-tag">空</span>}
+                  </dd>
+                </div>
+              )}
+              {partsDispatched !== undefined && metrics && (
+                <div data-bottleneck={metrics.scaleUtilization >= 75}>
+                  <dt>計量負荷</dt>
+                  <dd>
+                    {metrics.scaleUtilization.toFixed(0)}<small>%</small>
+                    {metrics.scaleUtilization >= 75 && <span className="map-bottleneck-tag">混雑</span>}
+                  </dd>
                 </div>
               )}
             </dl>
@@ -464,29 +649,73 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
             <div className="map-header-status">
               {elapsedTicks !== undefined && <span>{elapsedTicks.toLocaleString('ja-JP')} Tick</span>}
               <span className="map-live-status" role="status" data-state={runState}>
-                {preparing || sortingError ? sortingActivity : running ? '稼働中' : searchFailed ? '探索エラー' : started ? '一時停止中' : '停止中'}
+                {preparing || sortingError ? sortingActivity : inventory?.depleted && started ? '補充待ち' : running ? '稼働中' : searchFailed ? '探索エラー' : started ? '一時停止中' : '停止中'}
               </span>
+              {onToggleAudio && (
+                <button
+                  type="button"
+                  className="map-audio-toggle"
+                  aria-pressed={!audioMuted}
+                  aria-label={audioMuted ? '効果音をオンにする' : '効果音をミュートする'}
+                  title={audioMuted ? '効果音 OFF' : '効果音 ON'}
+                  onClick={onToggleAudio}
+                >
+                  {audioMuted ? '🔇' : '🔊'}
+                </button>
+              )}
             </div>
 
-            {webglSupported && metrics && (
-              <div className="map-view-switch" role="group" aria-label="表示モード切替">
-                <button type="button" aria-pressed={viewMode === '3d'} onClick={() => setViewMode('3d')}>3D</button>
-                <button type="button" aria-pressed={viewMode === '2d'} onClick={() => setViewMode('2d')}>2.5D</button>
+            <details className="map-growth">
+              <summary title="設備拡張・エリア移動・表示設定を開く">
+                メニュー
+                {growthData?.growth.pending ? ' · 適用待ち' : ''}
+              </summary>
+              <div className="map-growth-popover" onWheel={event => event.stopPropagation()}>
+                {onOpenTitle && (
+                  <button
+                    type="button"
+                    className="map-menu-title-btn"
+                    onClick={onOpenTitle}
+                  >
+                    タイトル画面へ戻る
+                  </button>
+                )}
+                <nav className="map-nav map-menu-nav" aria-label="工場内ナビゲーション">
+                  {navigation.map(({ label, route, icon }) => (
+                    <a key={route} href={`${import.meta.env.BASE_URL}${route}`} aria-current={route === routes.map ? 'page' : undefined}>
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d={icon} />
+                      </svg>
+                      <span>{label}</span>
+                    </a>
+                  ))}
+                </nav>
+                {webglSupported && metrics && (
+                  <div className="map-menu-view-row">
+                    <span>表示モード</span>
+                    <div className="map-view-switch" role="group" aria-label="表示モード切替">
+                      <button type="button" aria-pressed={viewMode === '3d'} onClick={() => setViewMode('3d')}>3D</button>
+                      <button type="button" aria-pressed={viewMode === '2d'} onClick={() => setViewMode('2d')}>2.5D</button>
+                    </div>
+                  </div>
+                )}
+                {partsDispatched !== undefined && (
+                  <dl className="map-menu-stats" aria-label="詳細実績">
+                    <div><dt>部品出荷</dt><dd>{partsDispatched.toLocaleString('ja-JP')} 個</dd></div>
+                    {metrics && <div><dt>消費電力</dt><dd>{metrics.totalPower.toLocaleString('ja-JP')} pt</dd></div>}
+                  </dl>
+                )}
+                {growthData && (
+                  <>
+                    <p className="map-menu-summary">
+                      {growthData.growth.capacity} 部品 · {growthData.growth.lines} ライン · 所持金 {growthData.growth.balance.toLocaleString('ja-JP')} Cr
+                    </p>
+                    <FactoryOrderStatus {...growthData} />
+                    <WarehouseGrowth {...growthData} allowReset />
+                  </>
+                )}
               </div>
-            )}
-
-            {growthData && (
-              <details className="map-growth">
-                <summary title="設備・倉庫拡張パネルを開閉">
-                  拡張 · {growthData.growth.capacity} 部品 · {growthData.growth.lines} ライン · 所持金 {growthData.growth.balance.toLocaleString('ja-JP')} Cr
-                  {growthData.growth.pending ? ' · 適用待ち' : growthData.growth.history.length || growthData.growth.lines > 1 ? ' · 拡張済み' : ''}
-                </summary>
-                <div className="map-growth-popover" onWheel={event => event.stopPropagation()}>
-                  <FactoryOrderStatus {...growthData} />
-                  <WarehouseGrowth {...growthData} />
-                </div>
-              </details>
-            )}
+            </details>
           </div>
         </div>
       </header>
@@ -496,29 +725,76 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
         <div className="map-scene" data-tools={Boolean(editor && workspace)} data-view-mode={show3D ? '3d' : '2d'}>
           {show3D && snapshot3D ? (
             <Suspense fallback={svgMap}>
-              <Factory3DView snapshot={snapshot3D} fallback={svgMap} />
+              <Factory3DView
+                snapshot={snapshot3D}
+                fallback={svgMap}
+                onOpenCodeEditor={editor && workspace ? openPythonEditor : undefined}
+              />
             </Suspense>
           ) : svgMap}
 
-          {/* Floating top-left compact mission objective pill (collapsible, zero canvas shrink) */}
+          {/* Single unified top-left Goal card */}
           {goals && (
-            <div className="map-hud-objectives" onPointerDown={event => event.stopPropagation()}>
+            <div className="map-hud-objectives" onPointerDown={event => event.stopPropagation()} onWheel={event => event.stopPropagation()}>
               <FactoryObjectives
                 started={started}
                 completed={completed ?? 0}
                 progress={goals}
                 paused={started && !running}
-                changedProgram={changedProgram}
                 preparing={preparing}
-                onReview={goals.review}
+                sortingError={sortingError}
+                capacity={growthData?.growth.capacity ?? 16}
+                pendingCapacity={growthData?.growth.pending?.capacity}
+                lines={growthData?.growth.lines ?? 1}
+                balance={growthData ? growthData.growth.balance : revenue}
+                scaleUtilization={metrics?.scaleUtilization ?? 0}
+                milestones={growthData?.growth.milestones ?? {}}
+                firstContractDone={growthData?.growth.firstContractDone ?? false}
+                replenishCount={growthData?.growth.replenishCount ?? 0}
+                sortingUnlocked={growthData?.growth.sortingUnlocked ?? false}
+                stockRemaining={inventory?.remaining ?? 6}
+                stockLotSize={inventory?.lotSize ?? 6}
+                stockDepleted={inventory?.depleted ?? false}
+                readyToApply={Boolean(
+                  editor?.evaluation
+                  && !editor.evaluation.scoring.running
+                  && editor.evaluation.applyEligibility.reason === 'evaluated-pass',
+                )}
+                progressSaved={growthData?.growth.saved ?? true}
+                onStartFactory={onToggleRunning}
+                onAcceptFirstContract={goals.acceptFirstContract}
+                onReplenish={onReplenish ? () => {
+                  playGameSfx('replenish', audioMuted)
+                  onReplenish()
+                } : undefined}
+                onPurchaseExpansion={growthData ? (cap: number) => {
+                  const ok = growthData.growth.purchase(cap)
+                  if (ok) playGameSfx('upgrade', audioMuted)
+                  return ok
+                } : undefined}
+                onResetProgress={growthData?.growth.reset}
+                onRetrySave={growthData?.growth.retrySave}
+                onOpenWarehouseEditor={editor && workspace ? openPythonEditor : undefined}
+                onOpenSortingEditor={sortingEditor && workspace ? openSortingEditor : undefined}
+                onOpenClearSummary={mainCleared ? () => setClearModalOpen(true) : undefined}
                 warehouseHref={`${import.meta.env.BASE_URL}${routes.warehouse}`}
               />
             </div>
           )}
 
           {/* Floating top-center transient notifications & alerts */}
-          {(lineBJustInstalled || sortingError || (!running && searchFailed) || toastText || preparation?.status === 'ready') && (
+          {(stageBanner || creditPopup || lineBJustInstalled || sortingError || (!running && searchFailed) || toastText || preparation?.status === 'ready') && (
             <div className="map-hud-alerts">
+              {stageBanner && (
+                <p className="map-stage-banner" role="status" aria-live="polite">
+                  <span aria-hidden="true">★</span> {stageBanner}
+                </p>
+              )}
+              {creditPopup && !sortingError && !searchFailed && (
+                <p key={creditPopup.key} className="map-credit-popup" aria-hidden="true">
+                  {creditPopup.text}
+                </p>
+              )}
               {lineBJustInstalled && (
                 <p className="map-line-b-banner" role="status">
                   <span aria-hidden="true">✓</span> 製造ラインBを増設しました（2ライン並列製造・共有計量機で稼働）
@@ -534,6 +810,15 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
                 <p className="map-search-error" role="alert">
                   部品倉庫で warehouse.py を確認し、修正後に工場を再開してください。
                   <a href={`${import.meta.env.BASE_URL}${routes.warehouse}`}>部品倉庫を開く</a>
+                  {editor?.evaluation && editor.evaluation.lastGoodCode !== editor.program.active && (
+                    <button
+                      type="button"
+                      className="map-revert-good-btn"
+                      onClick={editor.evaluation.revertToLastGoodCode}
+                    >
+                      直前の正常コードへ戻す
+                    </button>
+                  )}
                 </p>
               )}
               {toastText && !sortingError && !searchFailed && (
@@ -601,6 +886,8 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
               defaultTab={sortingEditor ? 'sorting' : 'python'}
               startMinimized
               drawerMode
+              stageTone={workspaceStageTone}
+              openWindowRequest={openWindowRequest}
               titleActions={{ python: <MapPythonActions {...editor} /> }}
               panels={{
                 python: <MapPythonEditor data={editor} />,
@@ -611,6 +898,20 @@ export function WorldMap({ measurement = null, simulation = null, scaleActive = 
               }}
             />
           ) : performance}
+
+          {growthData && (
+            <ClearCelebrationModal
+              open={clearModalOpen}
+              milestones={growthData.growth.milestones}
+              shipped={growthData.growth.shipped}
+              balance={growthData.growth.balance}
+              onContinue={() => setClearModalOpen(false)}
+              onReturnToTitle={onOpenTitle ? () => {
+                setClearModalOpen(false)
+                onOpenTitle()
+              } : undefined}
+            />
+          )}
         </div>
 
         {/* 2.5D blueprint legend (only shown in 2.5D mode so 3D viewport keeps full height) */}

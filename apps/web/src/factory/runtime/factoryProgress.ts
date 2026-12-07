@@ -4,6 +4,8 @@ export const initialCapacity = orderTiers[0].capacity
 export const initialLineCount = 1
 export const maxLineCount = 2
 export const lineBPrice = 500
+export const firstContractTarget = 3
+export const firstContractReward = 400
 
 export const warehouseExpansions = [
   { capacity: orderTiers[1].capacity, price: 1_000 },
@@ -12,6 +14,20 @@ export const warehouseExpansions = [
 
 export type Expansion = { capacity: typeof warehouseExpansions[number]['capacity']; price: number; applied: boolean }
 export type LineCount = 1 | 2
+
+export type EfficiencyMilestone = Readonly<{
+  capacity: number
+  orders: number
+  avgMeasurements: number
+  linearAvgMeasurements: number
+  reductionPct: number
+}>
+
+export type FactoryMilestones = Readonly<{
+  improved64?: EfficiencyMilestone
+  improved256?: EfficiencyMilestone
+}>
+
 export type FactoryProgress = {
   revenue: number
   shipped: number
@@ -19,11 +35,39 @@ export type FactoryProgress = {
   lines: LineCount
   run: number
   creditedInRun: number
+  /** Bonus credits from contract rewards (kept separate from shipment revenue). */
+  contractBonus?: number
+  milestones?: FactoryMilestones
+  firstContractDone?: boolean
+  replenishCount?: number
+  sortingUnlocked?: boolean
 }
 type Shipment = Readonly<{ shipped: number; revenueDelta: number }>
 
 export const emptyFactoryProgress: FactoryProgress = {
-  revenue: 0, shipped: 0, expansions: [], lines: initialLineCount, run: 0, creditedInRun: 0,
+  revenue: 0,
+  shipped: 0,
+  expansions: [],
+  lines: initialLineCount,
+  run: 0,
+  creditedInRun: 0,
+  contractBonus: 0,
+  milestones: {},
+  firstContractDone: false,
+  replenishCount: 0,
+  sortingUnlocked: false,
+}
+
+export function hasFactorySaveData(progress: FactoryProgress): boolean {
+  return progress.shipped > 0
+    || progress.revenue > 0
+    || (progress.contractBonus ?? 0) > 0
+    || progress.expansions.length > 0
+    || progress.lines > initialLineCount
+    || Boolean(progress.milestones?.improved64 || progress.milestones?.improved256)
+    || Boolean(progress.firstContractDone)
+    || (progress.replenishCount ?? 0) > 0
+    || Boolean(progress.sortingUnlocked)
 }
 
 export function getFactoryProgress(progress: FactoryProgress) {
@@ -32,12 +76,75 @@ export function getFactoryProgress(progress: FactoryProgress) {
   const warehouseInvested = progress.expansions.reduce((total, expansion) => total + expansion.price, 0)
   const lineInvested = progress.lines > initialLineCount ? lineBPrice : 0
   const invested = warehouseInvested + lineInvested
+  const contractBonus = progress.contractBonus ?? 0
+  const milestones = progress.milestones ?? {}
   return {
-    balance: progress.revenue - invested, revenue: progress.revenue, shipped: progress.shipped, invested,
+    balance: progress.revenue + contractBonus - invested,
+    revenue: progress.revenue,
+    contractBonus,
+    milestones,
+    firstContractDone: Boolean(progress.firstContractDone),
+    replenishCount: progress.replenishCount ?? 0,
+    sortingUnlocked: Boolean(progress.sortingUnlocked),
+    hasSaveData: hasFactorySaveData(progress),
+    shipped: progress.shipped,
+    invested,
     capacity: progress.expansions.filter(expansion => expansion.applied).at(-1)?.capacity ?? initialCapacity,
     lines: progress.lines,
     nextLine: progress.lines < maxLineCount ? { lineId: 'B' as const, count: 2 as const, price: lineBPrice } : undefined,
-    history: progress.expansions, pending, next: warehouseExpansions.at(progress.expansions.length),
+    history: progress.expansions,
+    pending,
+    next: warehouseExpansions.at(progress.expansions.length),
+  }
+}
+
+export function completeFirstContract(progress: FactoryProgress): FactoryProgress {
+  if (progress.firstContractDone) return progress
+  return {
+    ...progress,
+    firstContractDone: true,
+    contractBonus: (progress.contractBonus ?? 0) + firstContractReward,
+  }
+}
+
+export function recordReplenishment(progress: FactoryProgress, capacity: number): FactoryProgress {
+  return {
+    ...progress,
+    replenishCount: (progress.replenishCount ?? 0) + 1,
+    sortingUnlocked: Boolean(progress.sortingUnlocked) || capacity >= warehouseExpansions[0].capacity,
+  }
+}
+
+export function recordEfficiencyMilestone(
+  progress: FactoryProgress,
+  key: keyof FactoryMilestones,
+  milestone: EfficiencyMilestone,
+): FactoryProgress {
+  const existing = progress.milestones ?? {}
+  if (existing[key]) return progress
+  const minCapacity = key === 'improved256' ? 256 : 64
+  const maxAvg = key === 'improved256' ? 16 : 12
+  if (
+    !Number.isSafeInteger(milestone.capacity)
+    || milestone.capacity < minCapacity
+    || !Number.isSafeInteger(milestone.orders)
+    || milestone.orders < 3
+    || !Number.isFinite(milestone.avgMeasurements)
+    || milestone.avgMeasurements < 0
+    || milestone.avgMeasurements > maxAvg
+    || !Number.isFinite(milestone.linearAvgMeasurements)
+    || milestone.linearAvgMeasurements <= 0
+    || !Number.isFinite(milestone.reductionPct)
+    || milestone.reductionPct < 50
+  ) {
+    return progress
+  }
+  return {
+    ...progress,
+    milestones: {
+      ...existing,
+      [key]: milestone,
+    },
   }
 }
 

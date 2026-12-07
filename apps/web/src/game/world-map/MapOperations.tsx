@@ -1,7 +1,9 @@
 import { PythonEditor } from '../../features/weight-search/PythonEditor'
 import type { PythonReport } from '../../factory/python/usePythonSearch'
+import type { FactoryEvaluationState } from '../../factory/runtime/useFactoryRuntime'
 import type { Measurement } from '../../factory/warehouse/engine'
 import type { MachineStatus } from '../../factory/manufacturing/engine'
+import { WarehouseBenchmarkPanel } from '../../features/benchmark/WarehouseBenchmarkPanel'
 
 export type MapEditorData = {
   draft: string
@@ -12,25 +14,52 @@ export type MapEditorData = {
   n: number
   target: number | null
   measurements: readonly Measurement[]
+  evaluation?: FactoryEvaluationState
 }
 
 export type MapDelivery = Pick<Measurement, 'index' | 'weight'> & { readonly orderId: string }
 
-export function MapPythonActions({ draft, program, onApply }: Pick<MapEditorData, 'draft' | 'program' | 'onApply'>) {
+export function MapPythonActions({
+  draft,
+  program,
+  onApply,
+  evaluation,
+}: Pick<MapEditorData, 'draft' | 'program' | 'onApply' | 'evaluation'>) {
   const unchanged = draft === (program.queued ?? program.active)
   return (
     <>
       <span className="map-editor-queued" role="status">{program.queued !== null ? '予約中' : ''}</span>
-      <button className="map-editor-apply" type="button" disabled={unchanged || !draft.trim()} onClick={onApply}>適用</button>
+      {!evaluation && (
+        <button className="map-editor-apply" type="button" disabled={unchanged || !draft.trim()} onClick={onApply}>適用</button>
+      )}
     </>
   )
 }
 
 export function MapPythonEditor({ data }: { data: MapEditorData }) {
+  const factoryError = data.report.status === 'failed'
+    ? data.report.message
+    : data.report.status === 'finished' && !data.report.verified
+      ? (data.report.correct ? '計量結果から論理的に確認できませんでした。' : '探索結果が注文条件を満たしませんでした。')
+      : null
+
   return (
     <div className="map-editor">
       <PythonEditor code={data.draft} report={data.report} n={data.n} target={data.target} busy={false} compact
         label="warehouse.py" onChange={data.onChange} />
+      {data.evaluation && (
+        <div className="map-editor-benchmark">
+          <WarehouseBenchmarkPanel
+            draft={data.draft}
+            program={data.program}
+            evaluation={data.evaluation}
+            compact
+            factoryError={factoryError}
+            onLoadCode={data.onChange}
+            onApply={data.onApply}
+          />
+        </div>
+      )}
     </div>
   )
 }

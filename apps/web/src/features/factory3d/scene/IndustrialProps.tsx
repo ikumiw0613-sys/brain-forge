@@ -273,8 +273,8 @@ export const IndustrialProps = memo(function IndustrialProps({
       <DistributionCabinet position={[-3.2, 0, -0.35]} rotationY={0} materials={materials} />
       <GroundPipeRack position={[-5.1, 0, -0.35]} rotationY={Math.PI / 2} length={2.5} materials={materials} />
 
-      {/* West of Warehouse: compressed-air utility tanks & power feed cabinet */}
-      <group position={[-16.4, 0, -3.8]}>
+      {/* South-west of Warehouse (clear of MN-01 -> WH-01 conveyor): compressed-air utility tanks & power feed cabinet */}
+      <group position={[-16.4, 0, 2.2]}>
         <GroundContactShadow width={2.8} depth={5.2} y={0.02} materials={materials} />
         <mesh position={[0, 0.1, 0]} material={materials.metalDark} receiveShadow>
           <boxGeometry args={[2.3, 0.2, 4.6]} />
@@ -284,7 +284,7 @@ export const IndustrialProps = memo(function IndustrialProps({
         <FlangedPipe position={[0.55, 0.2, 1.7]} height={1.45} radius={0.18} withCap materials={materials} />
         <FlangedPipe position={[-0.35, 0.2, 1.7]} height={1.25} radius={0.18} withCap materials={materials} />
       </group>
-      <GroundPipeRack position={[-14.7, 0, -4.0]} rotationY={Math.PI / 2} length={1.3} materials={materials} />
+      <GroundPipeRack position={[-14.7, 0, 2.2]} rotationY={Math.PI / 2} length={1.3} materials={materials} />
 
       {/* East of Line A/B junction corners: compact junction cabinets & cable conduits */}
       <DistributionCabinet position={[10.8, 0, 0.95]} rotationY={Math.PI} materials={materials} />

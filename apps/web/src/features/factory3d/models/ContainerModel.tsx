@@ -11,6 +11,7 @@ function getContainerLedMaterial(status: ContainerVisualStatus, materials: Share
       return materials.greenEmissive
     case 'queued':
     case 'sorting':
+    case 'mining':
       return materials.amberEmissive
   }
 }

@@ -14,7 +14,7 @@ export function WarehouseGrowth({ growth, preparation, started, lastDelivery, al
   const confirmId = useId()
   const headingRef = useRef<HTMLHeadingElement>(null)
   const confirmationRef = useRef<HTMLDivElement>(null)
-  const { balance, revenue, shipped, invested, capacity, lines, nextLine, next, pending, history, saved } = growth
+  const { balance, revenue, contractBonus, shipped, invested, capacity, lines, nextLine, next, pending, history, saved } = growth
   const latest = history.at(-1)
   const shortfall = next ? Math.max(0, next.price - balance) : 0
   const lineShortfall = nextLine ? Math.max(0, nextLine.price - balance) : 0
@@ -38,6 +38,7 @@ export function WarehouseGrowth({ growth, preparation, started, lastDelivery, al
         <div><dt>倉庫容量</dt><dd>{capacity} 部品</dd></div>
         <div><dt>製造ライン</dt><dd>{lines} ライン</dd></div>
         <div><dt>累計売上</dt><dd>{revenue.toLocaleString('ja-JP')} Cr</dd></div>
+        {contractBonus > 0 && <div><dt>繰越報奨</dt><dd>+{contractBonus.toLocaleString('ja-JP')} Cr</dd></div>}
         <div><dt>累計投資額</dt><dd>{invested.toLocaleString('ja-JP')} Cr</dd></div>
         <div><dt>製品出荷済み</dt><dd>{shipped.toLocaleString('ja-JP')} 個</dd></div>
       </dl>

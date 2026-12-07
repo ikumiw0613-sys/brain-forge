@@ -204,6 +204,7 @@ export function LabelProjector({
       const isFocusedContainer =
         (item.lineId === 'A' && (selectedId === 'factory-A' || hoveredId === 'factory-A')) ||
         (item.lineId === 'B' && (selectedId === 'factory-B' || hoveredId === 'factory-B')) ||
+        (item.status === 'mining' && (selectedId === 'miner' || hoveredId === 'miner' || selectedId === 'warehouse' || hoveredId === 'warehouse')) ||
         ((item.status === 'weighing' || item.status === 'queued') && (selectedId === 'scale' || hoveredId === 'scale'))
       const showItem = labelMode === 'all'
         ? band !== 'far'
