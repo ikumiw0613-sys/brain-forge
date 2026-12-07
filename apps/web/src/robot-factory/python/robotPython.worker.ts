@@ -36,6 +36,7 @@ _SHARED_DATA = {}
 _VIRTUAL_FILES = {}
 _PLAYER_MODULE_NAMES = set()
 _ASYNC_FN_NAMES = set()
+_ACTIVE_ENTRY_FILE = "main.py"
 _SNAPSHOT = {"time": 0, "money": 0, "total_revenue": 0, "recipes": [], "robots": [], "facilities": []}
 _PENDING_FUTURES = {}
 _ROBOT_TASKS = {}
@@ -279,6 +280,8 @@ class _PlayerModuleLoader(importlib.abc.Loader):
         ast.fix_missing_locations(transformed)
         compiled = compile(transformed, self.filename, "exec")
         exec(compiled, module.__dict__, module.__dict__)
+        if self.filename != _ACTIVE_ENTRY_FILE:
+            _js_emit(json.dumps({"type": "crossFileImport", "file": self.filename}, ensure_ascii=False))
 
 class _PlayerModuleFinder(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path, target=None):
@@ -694,25 +697,85 @@ def _cmd_start_all_assigned(assignments_json, files_json, snap_json):
         except Exception as err:
             _js_emit(json.dumps({"type": "robotError", "robotId": rid, "message": f"{type(err).__name__}: {err}"}, ensure_ascii=False))
 
+def _has_top_level_setup(tree):
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "setup":
+            return True
+    return False
+
+def _compile_script_entry(entry_file, code):
+    tree = ast.parse(code, filename=entry_file, mode="exec")
+    _validate_ast(tree, entry_file)
+    wrapper = ast.AsyncFunctionDef(
+        name="__script_entry__",
+        args=ast.arguments(
+            posonlyargs=[],
+            args=[ast.arg(arg="robot"), ast.arg(arg="factory")],
+            kwonlyargs=[],
+            kw_defaults=[],
+            defaults=[],
+        ),
+        body=tree.body if tree.body else [ast.Pass()],
+        decorator_list=[],
+    )
+    module_tree = ast.Module(body=[wrapper], type_ignores=[])
+    transformed = _RobotCodeTransformer(_ASYNC_FN_NAMES | {"__script_entry__"}).visit(module_tree)
+    ast.fix_missing_locations(transformed)
+    ns = {
+        "__builtins__": _SAFE_BUILTINS,
+        "__name__": "__script__",
+        "_source_file": entry_file,
+        "_step_guard": _step_guard,
+        "_maybe_await": _maybe_await,
+    }
+    exec(compile(transformed, entry_file, "exec"), ns, ns)
+    raw_fn = ns["__script_entry__"]
+
+    async def _entry(robot, factory):
+        ns["iron_mine"] = factory.get_facility("mine_iron")
+        ns["delivery"] = factory.deliveries[0] if factory.deliveries else None
+        ns["warehouse"] = factory.warehouses[0] if factory.warehouses else None
+        ns["smelter"] = factory.smelters[0] if factory.smelters else None
+        ns["assembler"] = factory.assemblers[0] if factory.assemblers else None
+        await raw_fn(robot, factory)
+
+    return _entry
+
 def _cmd_run_main(entry_file, files_json, snap_json):
-    global _SNAPSHOT
+    global _SNAPSHOT, _ACTIVE_ENTRY_FILE
     _SNAPSHOT = json.loads(snap_json)
+    _ACTIVE_ENTRY_FILE = entry_file
     try:
-        _reload_virtual_files(json.loads(files_json))
-        mod_name = entry_file[:-3] if entry_file.endswith(".py") else entry_file
-        mod = importlib.import_module(mod_name)
-        pending = {}
-        setup_fn = getattr(mod, "setup", None)
-        if callable(setup_fn):
-            _reset_steps("__main__")
-            token = _CURRENT_ROBOT.set("__main__")
-            try:
-                setup_fn(FactoryProxy(pending))
-            finally:
-                _CURRENT_ROBOT.reset(token)
-        for rid, (file_name, func_name, fn) in pending.items():
-            _launch_robot_task(rid, file_name, func_name, fn)
-        _js_emit(json.dumps({"type": "mainResult", "ok": True, "assignedCount": len(pending), "error": None}, ensure_ascii=False))
+        files_dict = json.loads(files_json)
+        _reload_virtual_files(files_dict)
+        code = files_dict.get(entry_file, "")
+        parsed = ast.parse(code, filename=entry_file, mode="exec")
+        _validate_ast(parsed, entry_file)
+
+        if _has_top_level_setup(parsed):
+            mod_name = entry_file[:-3] if entry_file.endswith(".py") else entry_file
+            mod = importlib.import_module(mod_name)
+            pending = {}
+            setup_fn = getattr(mod, "setup", None)
+            if callable(setup_fn):
+                _reset_steps("__main__")
+                token = _CURRENT_ROBOT.set("__main__")
+                try:
+                    setup_fn(FactoryProxy(pending))
+                finally:
+                    _CURRENT_ROBOT.reset(token)
+            for rid, (file_name, func_name, fn) in pending.items():
+                _launch_robot_task(rid, file_name, func_name, fn)
+            _js_emit(json.dumps({"type": "mainResult", "ok": True, "assignedCount": len(pending), "error": None}, ensure_ascii=False))
+        else:
+            # 1-line / beginner script mode: execute top-level statements directly on R-1
+            robots = _SNAPSHOT.get("robots") or []
+            if not robots:
+                raise _SandboxError("実行対象のロボットが見つかりません")
+            target_rid = robots[0]["id"]
+            script_fn = _compile_script_entry(entry_file, code)
+            _launch_robot_task(target_rid, entry_file, "<script>", script_fn)
+            _js_emit(json.dumps({"type": "mainResult", "ok": True, "assignedCount": 1, "error": None}, ensure_ascii=False))
     except SyntaxError as err:
         _js_emit(json.dumps({"type": "mainResult", "ok": False, "assignedCount": 0, "error": f"構文エラー ({err.filename}:{err.lineno}): {err.msg}"}, ensure_ascii=False))
     except Exception as err:

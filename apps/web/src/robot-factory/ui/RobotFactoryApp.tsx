@@ -1,11 +1,13 @@
 import { lazy, Suspense, useMemo, useState } from 'react'
 import { isWebGLAvailable } from '../../features/factory3d/adapters/webglSupport'
 import { FACILITY_CATALOG, SPEED_OPTIONS } from '../engine/config'
+import { ONBOARDING_STEPS } from '../engine/onboarding'
 import { computeMetrics } from '../engine/simulation'
 import type { RobotPythonRuntime, RobotRuntimeCallbacks } from '../python/robotPythonRuntime'
 import { RobotFactory2DFallback } from '../scene3d/RobotFactory2DFallback'
 import type { MapSelection, PlacementIntent } from '../scene3d/RobotFactory3D'
 import { CodeWorkspace } from './CodeWorkspace'
+import { OnboardingGuide } from './OnboardingGuide'
 import { SidePanels } from './SidePanels'
 import type { SideTab } from './SidePanels'
 import { useRobotFactory } from './useRobotFactory'
@@ -33,9 +35,21 @@ export function RobotFactoryApp({
   const [sideTab, setSideTab] = useState<SideTab>('robots')
   const [editorOpen, setEditorOpen] = useState(true)
   const [confirmReset, setConfirmReset] = useState(false)
+  const [externalCodeNonce, setExternalCodeNonce] = useState(0)
 
   const metrics = computeMetrics(game.state)
   const latestEvent = game.state.events.at(-1) ?? null
+  const activeStepSpec = game.state.onboarding.status === 'active'
+    ? ONBOARDING_STEPS.find(s => s.step === game.state.onboarding.step) ?? null
+    : null
+  const highlightUi = activeStepSpec?.highlightUi ?? []
+  const highlight3d = activeStepSpec?.highlight3d ?? []
+
+  const handleApplyTutorialExample = (code: string) => {
+    game.saveFile('main.py', code)
+    setExternalCodeNonce(n => n + 1)
+    setEditorOpen(true)
+  }
 
   const handlePlaceCell = (x: number, y: number) => {
     if (placement.mode === 'build') {
@@ -79,7 +93,7 @@ export function RobotFactoryApp({
         </div>
 
         <dl className="rf-top-kpis" aria-label="工場サマリー">
-          <div>
+          <div data-tutorial-highlight={highlightUi.includes('money-kpi') || undefined}>
             <dt>所持金</dt>
             <dd data-testid="rf-money">{metrics.money.toLocaleString('ja-JP')} <small>Cr</small></dd>
           </div>
@@ -122,6 +136,11 @@ export function RobotFactoryApp({
             ))}
           </div>
 
+          {game.state.onboarding.status === 'paused' && (
+            <button type="button" className="rf-btn rf-btn-primary" onClick={game.resumeOnboarding}>
+              🎓 チュートリアル再開 (STEP {game.state.onboarding.step}/9)
+            </button>
+          )}
           <button type="button" className="rf-btn" onClick={() => setEditorOpen(open => !open)}>
             {editorOpen ? 'エディターを隠す' : 'コードエディター'}
           </button>
@@ -171,6 +190,17 @@ export function RobotFactoryApp({
         </div>
       )}
 
+      {/* Interactive Conversational Onboarding Guide (when active) */}
+      {game.state.onboarding.status === 'active' && (
+        <OnboardingGuide
+          state={game.state}
+          onApplyExample={handleApplyTutorialExample}
+          onPause={game.pauseOnboarding}
+          onSkip={game.skipOnboarding}
+          onComplete={game.completeOnboarding}
+        />
+      )}
+
       {/* Main Layout: Left (3D Map + Collapsible Code Editor) + Right Management Panel */}
       <div className="rf-workspace">
         <div className="rf-left-col">
@@ -181,6 +211,7 @@ export function RobotFactoryApp({
                   state={game.state}
                   selection={selection}
                   placement={placement}
+                  highlightedIds={highlight3d}
                   onSelect={handleSelect}
                   onPlaceCell={handlePlaceCell}
                 />
@@ -202,6 +233,8 @@ export function RobotFactoryApp({
               pythonStatus={game.pythonStatus}
               pythonError={game.pythonError}
               mainError={game.mainError}
+              highlightUi={highlightUi}
+              externalCodeNonce={externalCodeNonce}
               onSaveFile={game.saveFile}
               onCreateFile={game.createFile}
               onDeleteFile={game.deleteFile}
@@ -219,6 +252,7 @@ export function RobotFactoryApp({
           state={game.state}
           selection={selection}
           placement={placement}
+          highlightUi={highlightUi}
           onSelect={handleSelect}
           onSetPlacement={setPlacement}
           onBuyRobot={game.buyRobot}
@@ -227,6 +261,8 @@ export function RobotFactoryApp({
           onStartRobot={game.startRobot}
           onStopRobot={game.stopRobot}
           onCaptureBaseline={game.captureBaseline}
+          onResumeOnboarding={game.resumeOnboarding}
+          onRestartOnboarding={game.restartOnboarding}
         />
       </div>
     </div>

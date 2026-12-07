@@ -62,6 +62,10 @@ export type RobotWorkerEvent =
       robotId: string
     }>
   | Readonly<{
+      type: 'crossFileImport'
+      file: string
+    }>
+  | Readonly<{
       type: 'mainResult'
       ok: boolean
       assignedCount: number

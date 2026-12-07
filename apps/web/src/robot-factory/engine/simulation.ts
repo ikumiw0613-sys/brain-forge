@@ -19,6 +19,8 @@ import {
   isItemId,
 } from './config'
 import type { BuildableFacilityType, FacilityType, ItemId, RecipeDefinition } from './config'
+import { createInitialOnboardingState, syncOnboardingProgress } from './onboarding'
+import type { OnboardingStatus } from './onboarding'
 import { computeRobotPath } from './pathfinding'
 import type {
   ActionResult,
@@ -140,7 +142,6 @@ export function createInitialFactoryState(): FactoryState {
   const warehouse = createFacility('warehouse_1', '倉庫 #1', 'warehouse', 8, 9)
   const delivery = createFacility('delivery_1', '納品所 #1', 'delivery', 12, 10)
   const robot1 = createRobot(1, 11, 10)
-  robot1.assignment = { file: 'tasks.py', func: 'mine_and_deliver' }
 
   const initialRecipes = RECIPES.filter(r => r.purchaseCost === 0 && r.unlockRevenue <= 0).map(r => r.id)
 
@@ -164,8 +165,9 @@ export function createInitialFactoryState(): FactoryState {
     maxBulkDelivery: 0,
     movedOnce: false,
     recentDeliveries: [],
-    events: [{ timeSec: 0, text: '自律工場を起動しました。「main.py を実行」またはロボットへ関数を割り当てて動かそう！', kind: 'info' }],
+    events: [{ timeSec: 0, text: '自律工場を起動しました。ガイドに従って「▶ main.py を実行」で R-1 を動かそう！', kind: 'info' }],
     comparisonBaseline: null,
+    onboarding: createInitialOnboardingState('active'),
   }
 }
 
@@ -193,6 +195,7 @@ export function cloneFactoryState(state: FactoryState): FactoryState {
     recentDeliveries: [...state.recentDeliveries],
     events: [...state.events],
     comparisonBaseline: state.comparisonBaseline ? { ...state.comparisonBaseline } : null,
+    onboarding: { ...state.onboarding },
   }
 }
 
@@ -338,6 +341,49 @@ export function assignRobotProgram(
   robot.lastError = null
   robot.state = 'idle'
   robot.currentTaskLabel = assignment ? `${assignment.file}:${assignment.func}` : '未割当'
+  syncOnboardingProgress(next)
+  return next
+}
+
+export function resetOnboardingRunCounter(state: FactoryState): FactoryState {
+  const next = cloneFactoryState(state)
+  next.onboarding.deliveriesInCurrentRun = 0
+  return next
+}
+
+export function recordOnboardingCrossFileImport(state: FactoryState): FactoryState {
+  if (state.onboarding.usedCrossFileImport) return state
+  const next = cloneFactoryState(state)
+  next.onboarding.usedCrossFileImport = true
+  syncOnboardingProgress(next)
+  return next
+}
+
+export function updateOnboardingStatus(
+  state: FactoryState,
+  status: OnboardingStatus,
+  restartFromBeginning = false,
+): FactoryState {
+  const next = cloneFactoryState(state)
+  if (restartFromBeginning) {
+    next.onboarding = {
+      ...createInitialOnboardingState('active'),
+      step: 1,
+    }
+    pushEvent(next, 'チュートリアルを STEP 1 から再スタートしました（資金・設備・コードは保持されます）', 'info')
+  } else {
+    next.onboarding.status = status
+    if (status === 'completed') {
+      next.onboarding.step = 9
+      pushEvent(next, 'チュートリアル完了！自由な自律工場運営をスタートしました。', 'achievement')
+    } else if (status === 'skipped') {
+      pushEvent(next, 'チュートリアルをスキップしました（ガイドタブからいつでも再開できます）', 'info')
+    } else if (status === 'paused') {
+      pushEvent(next, 'チュートリアルを一時中断しました（上部の再開ボタンから続けられます）', 'info')
+    } else if (status === 'active') {
+      syncOnboardingProgress(next)
+    }
+  }
   return next
 }
 
@@ -452,6 +498,14 @@ export function beginRobotAction(
         robot.currentTaskLabel = `${targetLabel} に到着`
         robot.activeAction = null
         next.movedOnce = true
+        const ironMine = next.facilities.find(f => f.id === 'mine_iron')
+        if (ironMine && dist2D(robot.x, robot.y, ironMine.x, ironMine.y) <= ROBOT_INTERACT_RANGE) {
+          next.onboarding.arrivedAtIronMine = true
+        }
+        if (next.onboarding.usedCrossFileImport) {
+          next.onboarding.crossFileImportActionDone = true
+        }
+        syncOnboardingProgress(next)
         return { state: next, immediateResult: { ok: true, reason: 'ok', item: null, count: 0 } }
       }
       robot.state = 'moving'
@@ -463,6 +517,7 @@ export function beginRobotAction(
         waypointIndex: 0,
         targetLabel,
       }
+      syncOnboardingProgress(next)
       return { state: next, immediateResult: null }
     }
 
@@ -724,6 +779,13 @@ export function advanceFactory(
       }
       if (arrived) {
         next.movedOnce = true
+        const ironMine = next.facilities.find(f => f.id === 'mine_iron')
+        if (ironMine && dist2D(robot.x, robot.y, ironMine.x, ironMine.y) <= ROBOT_INTERACT_RANGE) {
+          next.onboarding.arrivedAtIronMine = true
+        }
+        if (next.onboarding.usedCrossFileImport) {
+          next.onboarding.crossFileImportActionDone = true
+        }
         robot.activeAction = null
         robot.state = 'idle'
         robot.currentTaskLabel = `${action.targetLabel} に到着`
@@ -778,6 +840,12 @@ export function advanceFactory(
         result = failResult('full')
       } else {
         addInventory(robot.cargo, mine.resource, 1)
+        if (mine.resource === 'iron_ore') {
+          next.onboarding.minedIronCount += 1
+        }
+        if (next.onboarding.usedCrossFileImport) {
+          next.onboarding.crossFileImportActionDone = true
+        }
         robot.currentTaskLabel = `${ITEMS[mine.resource].label} を採掘`
         result = { ok: true, reason: 'ok', item: mine.resource, count: 1 }
       }
@@ -811,6 +879,16 @@ export function advanceFactory(
           const qty = removeInventory(robot.cargo, targetItem, action.count)
           commitDelivery(next, targetItem, qty)
           if (qty > next.maxBulkDelivery) next.maxBulkDelivery = qty
+          next.onboarding.deliveriesInCurrentRun += 1
+          if (next.onboarding.deliveriesInCurrentRun > next.onboarding.maxDeliveriesInSingleRun) {
+            next.onboarding.maxDeliveriesInSingleRun = next.onboarding.deliveriesInCurrentRun
+          }
+          if (robot.assignment && robot.assignment.func !== '<script>') {
+            next.onboarding.namedFunctionDelivered = true
+          }
+          if (next.onboarding.usedCrossFileImport) {
+            next.onboarding.crossFileImportActionDone = true
+          }
           robot.currentTaskLabel = `${ITEMS[targetItem].label} ×${qty} 納品`
           result = { ok: true, reason: 'ok', item: targetItem, count: qty }
         } else {
@@ -863,6 +941,16 @@ export function advanceFactory(
         } else {
           commitDelivery(next, action.item, qty)
           if (qty > next.maxBulkDelivery) next.maxBulkDelivery = qty
+          next.onboarding.deliveriesInCurrentRun += 1
+          if (next.onboarding.deliveriesInCurrentRun > next.onboarding.maxDeliveriesInSingleRun) {
+            next.onboarding.maxDeliveriesInSingleRun = next.onboarding.deliveriesInCurrentRun
+          }
+          if (robot.assignment && robot.assignment.func !== '<script>') {
+            next.onboarding.namedFunctionDelivered = true
+          }
+          if (next.onboarding.usedCrossFileImport) {
+            next.onboarding.crossFileImportActionDone = true
+          }
           robot.currentTaskLabel = `${ITEMS[action.item].label} ×${qty} 納品`
           result = { ok: true, reason: 'ok', item: action.item, count: qty }
         }
@@ -881,6 +969,16 @@ export function advanceFactory(
           result = failResult('empty')
         } else {
           if (totalDelivered > next.maxBulkDelivery) next.maxBulkDelivery = totalDelivered
+          next.onboarding.deliveriesInCurrentRun += 1
+          if (next.onboarding.deliveriesInCurrentRun > next.onboarding.maxDeliveriesInSingleRun) {
+            next.onboarding.maxDeliveriesInSingleRun = next.onboarding.deliveriesInCurrentRun
+          }
+          if (robot.assignment && robot.assignment.func !== '<script>') {
+            next.onboarding.namedFunctionDelivered = true
+          }
+          if (next.onboarding.usedCrossFileImport) {
+            next.onboarding.crossFileImportActionDone = true
+          }
           robot.currentTaskLabel = `合計 ${totalDelivered} 個を納品`
           result = { ok: true, reason: 'ok', item: lastDeliveredItem, count: totalDelivered }
         }
@@ -1050,6 +1148,9 @@ function syncProgressUnlocksAndAchievements(state: FactoryState): void {
       pushEvent(state, `実績達成「${ach.title}」！`, 'achievement')
     }
   }
+
+  // 3. Onboarding behavioral progression
+  syncOnboardingProgress(state)
 }
 
 export function buildPythonSnapshot(state: FactoryState): PythonFactorySnapshot {

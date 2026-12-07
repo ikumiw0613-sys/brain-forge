@@ -11,8 +11,11 @@ import {
   purchaseFacility,
   purchaseRecipe,
   purchaseRobot,
+  recordOnboardingCrossFileImport,
   removeFacility,
+  resetOnboardingRunCounter,
   stopRobotAction,
+  updateOnboardingStatus,
 } from '../engine/simulation'
 import type { FactoryState, ProgramAssignment } from '../engine/types'
 import { clearFactoryState, loadFactoryState, saveFactoryState } from '../engine/storage'
@@ -102,6 +105,13 @@ export function useRobotFactory(runtimeFactory?: (callbacks: RobotRuntimeCallbac
         stateRef.current = next
         setState(next)
       },
+      onCrossFileImport() {
+        const next = recordOnboardingCrossFileImport(stateRef.current)
+        if (next !== stateRef.current) {
+          stateRef.current = next
+          setState(next)
+        }
+      },
       onMainResult(ok, assignedCount, error) {
         if (!ok) {
           setMainError(error ?? 'main.py の実行に失敗しました。')
@@ -182,8 +192,9 @@ export function useRobotFactory(runtimeFactory?: (callbacks: RobotRuntimeCallbac
   const runMain = useCallback((filesOverride?: Record<string, string>) => {
     if (!runtimeRef.current) return
     const files = filesOverride ?? stateRef.current.files
-    const current = filesOverride ? { ...stateRef.current, files } : stateRef.current
-    if (filesOverride) commit(current, true)
+    const base = filesOverride ? { ...stateRef.current, files } : stateRef.current
+    const current = resetOnboardingRunCounter(base)
+    commit(current, Boolean(filesOverride))
     setMainError(null)
     if (speed === 0) setSpeed(1)
     runtimeRef.current.runMain('main.py', files, buildPythonSnapshot(current))
@@ -302,6 +313,26 @@ export function useRobotFactory(runtimeFactory?: (callbacks: RobotRuntimeCallbac
     flashNotice('現在の効率をベースラインとして記録しました')
   }, [commit, flashNotice])
 
+  const pauseOnboarding = useCallback(() => {
+    commit(updateOnboardingStatus(stateRef.current, 'paused'), true)
+  }, [commit])
+
+  const resumeOnboarding = useCallback(() => {
+    commit(updateOnboardingStatus(stateRef.current, 'active'), true)
+  }, [commit])
+
+  const skipOnboarding = useCallback(() => {
+    commit(updateOnboardingStatus(stateRef.current, 'skipped'), true)
+  }, [commit])
+
+  const completeOnboarding = useCallback(() => {
+    commit(updateOnboardingStatus(stateRef.current, 'completed'), true)
+  }, [commit])
+
+  const restartOnboarding = useCallback(() => {
+    commit(updateOnboardingStatus(stateRef.current, 'active', true), true)
+  }, [commit])
+
   const manualSave = useCallback(() => {
     const ok = saveFactoryState(stateRef.current)
     flashNotice(ok ? '進行状況とPythonファイルを保存しました' : '保存に失敗しました')
@@ -344,6 +375,11 @@ export function useRobotFactory(runtimeFactory?: (callbacks: RobotRuntimeCallbac
     demolishFacility,
     buyRecipe,
     captureBaseline,
+    pauseOnboarding,
+    resumeOnboarding,
+    skipOnboarding,
+    completeOnboarding,
+    restartOnboarding,
     manualSave,
     resetGame,
   }

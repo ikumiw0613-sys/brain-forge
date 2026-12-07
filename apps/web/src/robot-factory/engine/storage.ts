@@ -9,6 +9,8 @@ import {
   isItemId,
 } from './config'
 import type { FacilityType, ItemId } from './config'
+import { createInitialOnboardingState } from './onboarding'
+import type { OnboardingState, OnboardingStatus } from './onboarding'
 import { createInitialFactoryState } from './simulation'
 import type { EfficiencySnapshot, Facility, FactoryState, InventoryMap, ProgramAssignment, Robot } from './types'
 
@@ -68,6 +70,7 @@ type PersistedFactorySave = Readonly<{
   maxBulkDelivery: number
   movedOnce: boolean
   comparisonBaseline: EfficiencySnapshot | null
+  onboarding?: OnboardingState
 }>
 
 function isFiniteNonNeg(v: unknown): v is number {
@@ -138,6 +141,7 @@ export function serializeFactoryState(state: FactoryState): string {
     maxBulkDelivery: state.maxBulkDelivery,
     movedOnce: state.movedOnce,
     comparisonBaseline: state.comparisonBaseline,
+    onboarding: state.onboarding,
   }
   return JSON.stringify(payload)
 }
@@ -289,6 +293,31 @@ export function restoreFactoryState(raw: unknown): FactoryState | null {
     recentDeliveries: [],
     events: [{ timeSec: data.timeSec, text: 'セーブデータを復元しました。プログラムを実行して工場を再開できます。', kind: 'info' }],
     comparisonBaseline: data.comparisonBaseline ?? null,
+    onboarding: sanitizeOnboarding(data.onboarding, isNonNegInt(data.deliveredTotal) ? data.deliveredTotal : 0),
+  }
+}
+
+function sanitizeOnboarding(raw: unknown, deliveredTotal: number): OnboardingState {
+  if (!raw || typeof raw !== 'object') {
+    return createInitialOnboardingState(deliveredTotal > 0 ? 'completed' : 'active')
+  }
+  const o = raw as Partial<OnboardingState>
+  const validStatus: OnboardingStatus =
+    o.status === 'active' || o.status === 'paused' || o.status === 'skipped' || o.status === 'completed'
+      ? o.status
+      : 'active'
+  const step = isNonNegInt(o.step) && o.step >= 1 && o.step <= 9 ? o.step : 1
+  return {
+    status: validStatus,
+    step,
+    arrivedAtIronMine: Boolean(o.arrivedAtIronMine),
+    minedIronCount: isNonNegInt(o.minedIronCount) ? o.minedIronCount : 0,
+    deliveriesInCurrentRun: 0,
+    maxDeliveriesInSingleRun: isNonNegInt(o.maxDeliveriesInSingleRun) ? o.maxDeliveriesInSingleRun : 0,
+    namedFunctionDelivered: Boolean(o.namedFunctionDelivered),
+    concurrentRobotsSeen: isNonNegInt(o.concurrentRobotsSeen) ? o.concurrentRobotsSeen : 0,
+    usedCrossFileImport: Boolean(o.usedCrossFileImport),
+    crossFileImportActionDone: Boolean(o.crossFileImportActionDone),
   }
 }
 

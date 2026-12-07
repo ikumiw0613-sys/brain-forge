@@ -1,4 +1,5 @@
 import type { FacilityType, ItemId } from './config'
+import type { OnboardingState } from './onboarding'
 
 export type InventoryMap = Partial<Record<ItemId, number>>
 
@@ -165,6 +166,7 @@ export type FactoryState = {
   recentDeliveries: DeliverySample[]
   events: FactoryEvent[]
   comparisonBaseline: EfficiencySnapshot | null
+  onboarding: OnboardingState
 }
 
 export type FactoryMetricsSummary = Readonly<{

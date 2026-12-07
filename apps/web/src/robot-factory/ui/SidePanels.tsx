@@ -4,15 +4,15 @@ import {
   ITEMS,
   ITEM_IDS,
   RECIPES,
-  TUTORIAL_STEPS,
   UNLOCK_MILESTONES,
   getNextRobotPrice,
 } from '../engine/config'
 import type { BuildableFacilityType } from '../engine/config'
+import { ONBOARDING_STEPS, isOnboardingStepComplete } from '../engine/onboarding'
+import type { OnboardingHighlightUi } from '../engine/onboarding'
 import {
   computeMetrics,
   getAchievementProgress,
-  getTutorialCompletion,
   inventoryTotal,
   isFacilityTypeUnlocked,
 } from '../engine/simulation'
@@ -43,6 +43,7 @@ export function SidePanels({
   state,
   selection,
   placement,
+  highlightUi = [],
   onSelect,
   onSetPlacement,
   onBuyRobot,
@@ -51,12 +52,15 @@ export function SidePanels({
   onStartRobot,
   onStopRobot,
   onCaptureBaseline,
+  onResumeOnboarding,
+  onRestartOnboarding,
 }: {
   tab: SideTab
   onChangeTab: (tab: SideTab) => void
   state: FactoryState
   selection: MapSelection
   placement: PlacementIntent
+  highlightUi?: readonly OnboardingHighlightUi[]
   onSelect: (sel: MapSelection) => void
   onSetPlacement: (intent: PlacementIntent) => void
   onBuyRobot: () => void
@@ -65,10 +69,11 @@ export function SidePanels({
   onStartRobot: (robotId: string, assignment: ProgramAssignment) => void
   onStopRobot: (robotId: string) => void
   onCaptureBaseline: (label?: string) => void
+  onResumeOnboarding: () => void
+  onRestartOnboarding: () => void
 }) {
   const metrics = computeMetrics(state)
   const callableFns = listPlayerFunctions(state.files)
-  const tutorialDone = getTutorialCompletion(state)
   const nextRobotPrice = getNextRobotPrice(state.robots.length)
   const selectedFacility = selection?.kind === 'facility'
     ? state.facilities.find(f => f.id === selection.id) ?? null
@@ -79,20 +84,21 @@ export function SidePanels({
       <nav className="rf-side-tabs" role="tablist" aria-label="管理カテゴリ">
         {(
           [
-            ['robots', 'ロボット'],
-            ['shop', 'ショップ'],
-            ['metrics', '分析'],
-            ['achievements', '実績'],
-            ['tutorial', 'ガイド'],
-            ['api', 'API'],
+            ['robots', 'ロボット', 'robots-tab'],
+            ['shop', 'ショップ', 'shop-tab'],
+            ['metrics', '分析', 'metrics-tab'],
+            ['achievements', '実績', null],
+            ['tutorial', 'ガイド', null],
+            ['api', 'API', null],
           ] as const
-        ).map(([id, label]) => (
+        ).map(([id, label, hl]) => (
           <button
             key={id}
             type="button"
             role="tab"
             aria-selected={tab === id}
             className="rf-side-tab"
+            data-tutorial-highlight={(hl && highlightUi.includes(hl)) || undefined}
             onClick={() => onChangeTab(id)}
           >
             {label}
@@ -441,15 +447,38 @@ export function SidePanels({
         {/* TAB: TUTORIAL */}
         {tab === 'tutorial' && (
           <div className="rf-stack">
-            <h3>工場構築ガイド ({tutorialDone.filter(Boolean).length} / {TUTORIAL_STEPS.length})</h3>
-            {TUTORIAL_STEPS.map((item, idx) => (
-              <div key={item.step} className="rf-card" data-done={tutorialDone[idx] || undefined}>
-                <div className="rf-card-head">
-                  <strong>{tutorialDone[idx] ? '✓' : `${item.step}.`} {item.title}</strong>
-                </div>
-                <p className="rf-muted">{item.hint}</p>
+            <div className="rf-section-head">
+              <h3>初回チュートリアル ({ONBOARDING_STEPS.filter(s => isOnboardingStepComplete(state, s.step)).length} / {ONBOARDING_STEPS.length})</h3>
+              <div className="rf-reset-group">
+                {state.onboarding.status !== 'active' && (
+                  <button type="button" className="rf-btn rf-btn-xs rf-btn-primary" onClick={onResumeOnboarding}>
+                    再開
+                  </button>
+                )}
+                <button type="button" className="rf-btn rf-btn-xs" onClick={onRestartOnboarding}>
+                  最初から再受講
+                </button>
               </div>
-            ))}
+            </div>
+            <p className="rf-muted">
+              状態: {state.onboarding.status === 'active' ? `進行中 (STEP ${state.onboarding.step})`
+                : state.onboarding.status === 'paused' ? `一時中断中 (STEP ${state.onboarding.step})`
+                  : state.onboarding.status === 'skipped' ? 'スキップ済み'
+                    : '完了済み'}（再受講しても資金・設備・コードは消えません）
+            </p>
+            {ONBOARDING_STEPS.map(item => {
+              const done = isOnboardingStepComplete(state, item.step)
+              const current = state.onboarding.status === 'active' && state.onboarding.step === item.step
+              return (
+                <div key={item.step} className="rf-card" data-done={done || undefined} data-selected={current || undefined}>
+                  <div className="rf-card-head">
+                    <strong>{done ? '✓' : `STEP ${item.step}.`} {item.title}</strong>
+                    <span className="rf-pill">{item.topic}</span>
+                  </div>
+                  <p className="rf-muted">{item.goalText}</p>
+                </div>
+              )
+            })}
           </div>
         )}
 

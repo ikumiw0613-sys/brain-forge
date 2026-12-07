@@ -11,6 +11,7 @@ export type RobotRuntimeCallbacks = Readonly<{
   onRobotLog: (robotId: string, line: string) => void
   onRobotError: (robotId: string, message: string) => void
   onRobotFinished: (robotId: string) => void
+  onCrossFileImport?: (file: string) => void
   onMainResult: (ok: boolean, assignedCount: number, error: string | null) => void
 }>
 
@@ -88,6 +89,9 @@ export class RobotPythonRuntime {
             break
           case 'robotFinished':
             this.callbacks.onRobotFinished(data.robotId)
+            break
+          case 'crossFileImport':
+            this.callbacks.onCrossFileImport?.(data.file)
             break
           case 'mainResult':
             this.callbacks.onMainResult(data.ok, data.assignedCount, data.error)

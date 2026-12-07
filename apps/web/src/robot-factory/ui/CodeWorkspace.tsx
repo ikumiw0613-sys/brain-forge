@@ -1,8 +1,34 @@
 import { useEffect, useState } from 'react'
 import { PythonCodeEditor } from '../../factory/python/PythonCodeEditor'
+import type { PythonCompletionItem } from '../../factory/python/PythonCodeEditor'
+import type { OnboardingHighlightUi } from '../engine/onboarding'
 import type { FactoryState, ProgramAssignment } from '../engine/types'
 import { listPlayerFunctions } from '../python/robotPythonRuntime'
 import type { RobotPythonStatus } from '../python/robotPythonRuntime'
+
+const ROBOT_API_COMPLETIONS: readonly PythonCompletionItem[] = [
+  { label: 'robot.move_to', apply: 'robot.move_to(iron_mine)', detail: '設備・座標へ移動', info: 'robot.move_to(target): 指定した設備または (x, y) へ自動経路で移動します。', type: 'method' },
+  { label: 'robot.mine', apply: 'robot.mine(iron_mine)', detail: '採掘所で鉱石を掘る', info: 'robot.mine(mine): 採掘所で鉱石を1個掘り、ActionResult(ok, reason) を返します。', type: 'method' },
+  { label: 'robot.deliver', apply: 'robot.deliver(delivery)', detail: '納品所へ納品して資金獲得', info: 'robot.deliver(delivery): 積載物を納品所へ渡し資金を獲得します。', type: 'method' },
+  { label: 'robot.take', apply: 'robot.take(warehouse)', detail: '設備から物資を取得', info: 'robot.take(facility, item=None, count=1): 倉庫・精錬所・製造所から取得します。', type: 'method' },
+  { label: 'robot.put', apply: 'robot.put(warehouse)', detail: '設備へ物資を搬入', info: 'robot.put(facility, item=None, count=1): 設備の入力在庫へ搬入します。', type: 'method' },
+  { label: 'robot.start', apply: 'robot.start(smelter)', detail: '精錬所・製造所を起動', info: 'robot.start(facility, recipe=None): 設備をロボットとは独立に稼働開始します。', type: 'method' },
+  { label: 'robot.wait', apply: 'robot.wait(0.5)', detail: '指定秒数待機', info: 'robot.wait(seconds): 指定秒数だけ待機します。', type: 'method' },
+  { label: 'robot.is_full', apply: 'robot.is_full()', detail: '積載が満杯か判定', info: '積載数 >= 容量 のとき True を返します。', type: 'method' },
+  { label: 'robot.is_empty', apply: 'robot.is_empty()', detail: '積載が空か判定', info: '積載数が 0 のとき True を返します。', type: 'method' },
+  { label: 'robot.cargo_count', apply: 'robot.cargo_count()', detail: '積載個数を取得', info: 'robot.cargo_count(item=None): 積載中の総数または指定資源の個数を返します。', type: 'method' },
+  { label: 'factory.assign', apply: 'factory.assign(robot, )', detail: 'ロボットに関数を割当', info: 'factory.assign(robot, fn): 指定ロボットに作業関数を割り当てて起動します。', type: 'method' },
+  { label: 'factory.robots', detail: '所有ロボット一覧', type: 'property' },
+  { label: 'factory.mines', detail: '採掘所一覧', type: 'property' },
+  { label: 'factory.deliveries', detail: '納品所一覧', type: 'property' },
+  { label: 'factory.warehouses', detail: '倉庫一覧', type: 'property' },
+  { label: 'factory.smelters', detail: '精錬所一覧', type: 'property' },
+  { label: 'factory.assemblers', detail: '製造所一覧', type: 'property' },
+  { label: 'factory.shared', detail: '全ロボット共有辞書', type: 'property' },
+  { label: 'iron_mine', detail: '鉄鉱山（ショートカット）', info: '1行スクリプト用の鉄鉱山オブジェクトです。', type: 'variable' },
+  { label: 'delivery', detail: '納品所 #1（ショートカット）', info: '1行スクリプト用の納品所オブジェクトです。', type: 'variable' },
+  { label: 'warehouse', detail: '倉庫 #1（ショートカット）', info: '1行スクリプト用の倉庫オブジェクトです。', type: 'variable' },
+]
 
 export function CodeWorkspace({
   state,
@@ -10,6 +36,8 @@ export function CodeWorkspace({
   pythonStatus,
   pythonError,
   mainError,
+  highlightUi = [],
+  externalCodeNonce = 0,
   onSaveFile,
   onCreateFile,
   onDeleteFile,
@@ -23,6 +51,8 @@ export function CodeWorkspace({
   pythonStatus: RobotPythonStatus
   pythonError: string | null
   mainError: string | null
+  highlightUi?: readonly OnboardingHighlightUi[]
+  externalCodeNonce?: number
   onSaveFile: (name: string, content: string) => void
   onCreateFile: (name: string) => { ok: boolean; name?: string; error?: string }
   onDeleteFile: (name: string) => boolean
@@ -53,6 +83,13 @@ export function CodeWorkspace({
       setActiveFile(nextNames[0] ?? 'main.py')
     }
   }, [state.files, activeFile])
+
+  useEffect(() => {
+    if (externalCodeNonce > 0) {
+      setDrafts({ ...state.files })
+      setActiveFile('main.py')
+    }
+  }, [externalCodeNonce, state.files])
 
   useEffect(() => {
     if (selectedRobotId && state.robots.some(r => r.id === selectedRobotId)) {
@@ -99,9 +136,18 @@ export function CodeWorkspace({
   const selectedRobot = state.robots.find(r => r.id === quickRobotId) ?? state.robots[0] ?? null
 
   return (
-    <section className="rf-code-workspace" aria-label="Python コードエディター">
+    <section
+      className="rf-code-workspace"
+      aria-label="Python コードエディター"
+      data-tutorial-highlight={highlightUi.includes('editor') || undefined}
+    >
       <div className="rf-code-toolbar">
-        <div className="rf-file-tabs" role="tablist" aria-label="Pythonファイル一覧">
+        <div
+          className="rf-file-tabs"
+          role="tablist"
+          aria-label="Pythonファイル一覧"
+          data-tutorial-highlight={highlightUi.includes('file-tabs') || undefined}
+        >
           {fileNames.map(name => {
             const dirty = drafts[name] !== undefined && drafts[name] !== state.files[name]
             return (
@@ -159,9 +205,10 @@ export function CodeWorkspace({
           <button
             type="button"
             className="rf-btn rf-btn-primary"
+            data-tutorial-highlight={highlightUi.includes('run-btn') || undefined}
             disabled={pythonStatus === 'loading'}
             onClick={() => onRunMain(mergedFiles)}
-            title="全ファイルを保存し main.py の setup(factory) を実行します"
+            title="全ファイルを保存し main.py を実行します（1行スクリプト・setup() どちらも対応）"
           >
             ▶ main.py を実行
           </button>
@@ -195,10 +242,14 @@ export function CodeWorkspace({
           code={currentCode}
           onChange={nextCode => setDrafts(prev => ({ ...prev, [activeFile]: nextCode }))}
           label={`${activeFile} の Python コード`}
+          completions={ROBOT_API_COMPLETIONS}
         />
       </div>
 
-      <div className="rf-assign-bar">
+      <div
+        className="rf-assign-bar"
+        data-tutorial-highlight={highlightUi.includes('assign-bar') || undefined}
+      >
         <span>個別割当:</span>
         <select
           aria-label="対象ロボット"

@@ -400,21 +400,11 @@ def smelt_and_deliver(robot, factory):
         else:
             robot.wait(0.5)
 `,
-  'main.py': `# メイン制御ファイル (main.py)
-# 「main.py を実行」を押すと、工場内のロボットへ役割を自動割り当てします。
-# tasks.py の関数を書き換えたり、新しい .py ファイルを作って自由に拡張できます！
+  'main.py': `# Brain Forge — まずは1行のコードでロボット R-1 を動かそう！
+# 下の「▶ main.py を実行」ボタンを押すと、R-1 が鉄鉱山へ向かいます。
+# 使える設備: iron_mine（鉄鉱山）, delivery（納品所）, warehouse（倉庫）
+# ステップが進んだら def setup(factory): や from tasks import ... で複数ロボットを制御できます。
 
-from tasks import mine_and_deliver, bulk_mine_iron, smelt_and_deliver
-
-def setup(factory):
-    # 例: ロボットの台数や設備に応じて役割を自動で割り当てる
-    for i, robot in enumerate(factory.robots):
-        if i == 0:
-            # まずは 1 個ずつ運ぶ基本プログラム（bulk_mine_iron に変えると効率UP！）
-            factory.assign(robot, mine_and_deliver)
-        elif factory.smelters:
-            factory.assign(robot, smelt_and_deliver)
-        else:
-            factory.assign(robot, bulk_mine_iron)
+robot.move_to(iron_mine)
 `,
 }

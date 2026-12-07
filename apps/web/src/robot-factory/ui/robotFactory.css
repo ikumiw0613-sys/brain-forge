@@ -656,3 +656,205 @@
   color: #98e6ff;
   font-family: Consolas, monospace;
 }
+
+/* === Onboarding Conversational Guide Card === */
+.rf-guide-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 14px;
+  background: linear-gradient(135deg, #13253a 0%, #162a3d 100%);
+  border-bottom: 2px solid #48b8a0;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.32);
+}
+
+.rf-guide-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rf-guide-speaker {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.rf-guide-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: #1b4d5c;
+  border: 2px solid #58e6d9;
+  font-size: 1.15rem;
+  flex: none;
+}
+
+.rf-guide-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.9rem;
+}
+
+.rf-guide-step-pill {
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: #1c6b5a;
+  color: #d6fff4;
+  font: 700 0.76rem Consolas, monospace;
+}
+
+.rf-guide-topic {
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: #2b3f57;
+  color: #b7daf5;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.rf-guide-speech {
+  margin: 3px 0 0;
+  font-size: 0.86rem;
+  color: #e6f4ff;
+  line-height: 1.45;
+}
+
+.rf-guide-actions {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+
+.rf-guide-progress {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.rf-guide-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #1a2d40;
+  border: 1px solid #35526d;
+  color: #9cb8cf;
+  font: 700 0.72rem Consolas, monospace;
+}
+
+.rf-guide-dot[data-done="true"] {
+  background: #1c6652;
+  border-color: #58e6b7;
+  color: #e6fff6;
+}
+
+.rf-guide-dot[data-current="true"] {
+  background: #b56c1e;
+  border-color: #ffd166;
+  color: #fff;
+  box-shadow: 0 0 0 2px rgba(255, 209, 102, 0.35);
+}
+
+.rf-guide-body {
+  display: grid;
+  grid-template-columns: minmax(260px, 1.25fr) minmax(240px, 1fr);
+  gap: 10px 14px;
+  align-items: start;
+}
+
+.rf-guide-goal-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rf-guide-goal {
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgba(88, 212, 183, 0.14);
+  border-left: 3px solid #58e6d9;
+  font-size: 0.84rem;
+  color: #e8fff9;
+}
+
+.rf-guide-api {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgba(11, 20, 31, 0.65);
+  border: 1px solid #2b455e;
+  font-size: 0.79rem;
+  color: #c3ddf0;
+}
+
+.rf-guide-api code {
+  color: #9be8ff;
+  font: 700 0.82rem Consolas, monospace;
+}
+
+.rf-guide-api small {
+  color: #95b5ce;
+  font-size: 0.74rem;
+}
+
+.rf-guide-example,
+.rf-guide-hints-box,
+.rf-guide-finish {
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgba(10, 18, 28, 0.75);
+  border: 1px solid #2c4760;
+  font-size: 0.8rem;
+}
+
+.rf-guide-example-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.rf-guide-example pre,
+.rf-guide-spoiler pre {
+  margin: 4px 0 0;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: #0b131e;
+  color: #b8e8ff;
+  font: 600 0.78rem/1.4 Consolas, monospace;
+  overflow-x: auto;
+}
+
+.rf-guide-hints {
+  margin: 4px 0 6px;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: #cfe4f5;
+}
+
+.rf-guide-spoiler summary {
+  cursor: pointer;
+  color: #9ed5f7;
+  font-weight: 650;
+}
+
+/* Pulsing tutorial highlight for active UI targets */
+[data-tutorial-highlight="true"] {
+  outline: 2px solid #ffd166 !important;
+  outline-offset: 1px;
+  box-shadow: 0 0 0 3px rgba(255, 209, 102, 0.28);
+}

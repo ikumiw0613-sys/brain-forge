@@ -91,7 +91,17 @@ describe('RobotFactoryApp UI integration test', () => {
     expect(container.textContent).toContain('並列稼働の幕開け')
 
     await clickTab('ガイド')
-    expect(container.textContent).toContain('ロボットを移動させる')
+    expect(container.textContent).toContain('初回チュートリアル')
+    expect(container.textContent).toContain('鉄鉱山へ移動')
+
+    // Onboarding starts active on first launch and supports pause -> resume -> skip without overwriting user code
+    expect(container.querySelector('[aria-label="初回チュートリアルガイド"]')).not.toBeNull()
+    const pauseGuideBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.trim() === '一時中断')!
+    await act(async () => pauseGuideBtn.click())
+    expect(container.querySelector('[aria-label="初回チュートリアルガイド"]')).toBeNull()
+    const resumeGuideBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('チュートリアル再開'))!
+    await act(async () => resumeGuideBtn.click())
+    expect(container.querySelector('[aria-label="初回チュートリアルガイド"]')).not.toBeNull()
 
     await clickTab('API')
     expect(container.textContent).toContain('robot.move_to(target)')
