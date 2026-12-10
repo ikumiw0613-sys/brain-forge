@@ -90,6 +90,7 @@ export function createRobot(seq: number, x: number, y: number): Robot {
     cargo: {},
     state: 'idle',
     currentTaskLabel: '待機中',
+    groupId: null,
     assignment: null,
     activeAction: null,
     lastError: null,
@@ -349,7 +350,39 @@ export function deleteFacilityGroup(
   if (!existing) return { state, error: '対象のグループが見つかりません。' }
   const next = cloneFactoryState(state)
   next.facilityGroups = next.facilityGroups.filter(g => g.id !== groupId)
+  for (const robot of next.robots) {
+    if (robot.groupId === groupId) {
+      robot.groupId = null
+    }
+  }
   pushEvent(next, `設備グループ「${existing.name}」を削除しました`, 'info')
+  return { state: next, error: null }
+}
+
+export function assignRobotGroup(
+  state: FactoryState,
+  robotId: string,
+  groupId: string | null,
+): { state: FactoryState; error: string | null } {
+  const existingRobot = state.robots.find(r => r.id === robotId)
+  if (!existingRobot) return { state, error: '対象のロボットが見つかりません。' }
+  const targetGroup = groupId !== null
+    ? state.facilityGroups.find(g => g.id === groupId) ?? null
+    : null
+  if (groupId !== null && !targetGroup) {
+    return { state, error: '対象のグループが見つかりません。' }
+  }
+  if (existingRobot.groupId === groupId) {
+    return { state, error: null }
+  }
+  const next = cloneFactoryState(state)
+  const robot = next.robots.find(r => r.id === robotId)!
+  robot.groupId = groupId
+  if (targetGroup) {
+    pushEvent(next, `${robot.name} をグループ「${targetGroup.name}」に所属させました`, 'info')
+  } else {
+    pushEvent(next, `${robot.name} のグループ所属を解除しました`, 'info')
+  }
   return { state: next, error: null }
 }
 
@@ -1318,6 +1351,7 @@ export function buildPythonSnapshot(state: FactoryState): PythonFactorySnapshot 
       capacity: r.capacity,
       cargo: Object.fromEntries(Object.entries(r.cargo).filter(([, v]) => (v ?? 0) > 0) as [string, number][]),
       state: r.state,
+      group_id: r.groupId && state.facilityGroups.some(g => g.id === r.groupId) ? r.groupId : null,
       assignment: r.assignment ? `${r.assignment.file}:${r.assignment.func}` : null,
     })),
     facilities: state.facilities.map(f => {
@@ -1348,6 +1382,16 @@ export function buildPythonSnapshot(state: FactoryState): PythonFactorySnapshot 
       state.facilityGroups.map(g => [
         g.name,
         g.facilityIds.filter(fid => state.facilities.some(f => f.id === fid)),
+      ]),
+    ),
+    groups_by_id: Object.fromEntries(
+      state.facilityGroups.map(g => [
+        g.id,
+        {
+          id: g.id,
+          name: g.name,
+          facility_ids: g.facilityIds.filter(fid => state.facilities.some(f => f.id === fid)),
+        },
       ]),
     ),
   }

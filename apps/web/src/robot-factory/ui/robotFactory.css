@@ -906,9 +906,29 @@
 }
 
 /* === Facility Groups Panel & Map Highlight === */
-.rf-3d-tag[data-group-member="true"] {
+.rf-3d-tag[data-group-member="true"],
+.rf-3d-robot-tag[data-group-member="true"] {
   border-color: #38e8b0;
   box-shadow: 0 0 10px rgba(56, 232, 176, 0.45);
+}
+
+.rf-robot-group-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 0.78rem;
+}
+
+.rf-robot-group-row select {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 6px;
+  border-radius: 4px;
+  border: 1px solid #304b66;
+  background: #0d1723;
+  color: #dcf2ff;
+  font-size: 0.78rem;
 }
 
 .rf-3d-group-badge {

@@ -37,7 +37,7 @@ _VIRTUAL_FILES = {}
 _PLAYER_MODULE_NAMES = set()
 _ASYNC_FN_NAMES = set()
 _ACTIVE_ENTRY_FILE = "main.py"
-_SNAPSHOT = {"time": 0, "money": 0, "total_revenue": 0, "recipes": [], "robots": [], "facilities": [], "groups": {}}
+_SNAPSHOT = {"time": 0, "money": 0, "total_revenue": 0, "recipes": [], "robots": [], "facilities": [], "groups": {}, "groups_by_id": {}}
 _PENDING_FUTURES = {}
 _ROBOT_TASKS = {}
 _NEXT_CALL_ID = 1
@@ -436,6 +436,56 @@ def _nearest_facility_id(robot_id, ftype):
             best = f["id"]
     return best
 
+class GroupProxy:
+    def __init__(self, robot_id):
+        self._robot_id = robot_id
+    def _group_data(self):
+        rb = next((r for r in _SNAPSHOT["robots"] if r["id"] == self._robot_id), None)
+        if not rb:
+            return None
+        gid = rb.get("group_id")
+        if not gid:
+            return None
+        return _SNAPSHOT.get("groups_by_id", {}).get(gid)
+    def _member_facilities(self, ftype=None):
+        g = self._group_data()
+        if not g:
+            return []
+        fac_by_id = {f["id"]: f for f in _SNAPSHOT["facilities"]}
+        out = []
+        for fid in g.get("facility_ids", []):
+            f = fac_by_id.get(fid)
+            if f is not None and (ftype is None or f["type"] == ftype):
+                out.append(FacilityProxy(fid))
+        return out
+    @property
+    def name(self):
+        g = self._group_data()
+        return g["name"] if g else ""
+    @property
+    def facilities(self):
+        return self._member_facilities()
+    @property
+    def mines(self):
+        return self._member_facilities("mine")
+    @property
+    def smelters(self):
+        return self._member_facilities("smelter")
+    @property
+    def warehouses(self):
+        return self._member_facilities("warehouse")
+    @property
+    def assemblers(self):
+        return self._member_facilities("assembler")
+    @property
+    def deliveries(self):
+        return self._member_facilities("delivery")
+    def __bool__(self):
+        return self._group_data() is not None
+    def __repr__(self):
+        g = self._group_data()
+        return f"Group({g['name']!r}, facilities={len(self.facilities)})" if g else "Group(None)"
+
 class RobotProxy:
     def __init__(self, robot_id):
         self._id = robot_id
@@ -470,6 +520,9 @@ class RobotProxy:
     def state(self):
         d = self._data()
         return d["state"] if d else "idle"
+    @property
+    def group(self):
+        return GroupProxy(self._id)
     def cargo_count(self, item=None):
         c = self.cargo
         return c.get(item, 0) if item else sum(c.values())

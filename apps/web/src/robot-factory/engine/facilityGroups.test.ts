@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   addFacilityToGroup,
+  assignRobotGroup,
   buildPythonSnapshot,
   createFacilityGroup,
   createInitialFactoryState,
@@ -104,6 +105,49 @@ describe('Facility group management and persistence', () => {
     const restored = restoreFactoryState(raw)
     expect(restored).not.toBeNull()
     expect(restored!.facilityGroups[0].facilityIds).toEqual([s1.facility!.id])
+
+    clearFactoryState()
+  })
+
+  it('assigns robots to at most one group by ID, survives rename, clears on group delete, and persists/restores safely', () => {
+    clearFactoryState()
+    let state = createInitialFactoryState()
+    const g1 = createFacilityGroup(state, 'iron_line')
+    state = g1.state
+    const g2 = createFacilityGroup(state, 'copper_line')
+    state = g2.state
+
+    // Assign robot_1 to g1
+    const assigned1 = assignRobotGroup(state, 'robot_1', g1.group!.id)
+    expect(assigned1.error).toBeNull()
+    state = assigned1.state
+    expect(state.robots[0].groupId).toBe(g1.group!.id)
+
+    // Rename g1 -> robot_1 stays assigned via ID and snapshot reflects new name
+    state = renameFacilityGroup(state, g1.group!.id, 'iron_main').state
+    expect(state.robots[0].groupId).toBe(g1.group!.id)
+    const snap = buildPythonSnapshot(state)
+    expect(snap.robots[0].group_id).toBe(g1.group!.id)
+    expect(snap.groups_by_id[g1.group!.id].name).toBe('iron_main')
+
+    // Moving robot_1 to g2 replaces g1 (max 1 group per robot)
+    state = assignRobotGroup(state, 'robot_1', g2.group!.id).state
+    expect(state.robots[0].groupId).toBe(g2.group!.id)
+
+    // Save & restore preserves robot groupId; dangling groupId in JSON is sanitized to null
+    expect(saveFactoryState(state)).toBe(true)
+    const loaded = loadFactoryState()
+    expect(loaded.state.robots[0].groupId).toBe(g2.group!.id)
+
+    const raw = JSON.parse(serializeFactoryState(state)) as { robots: Array<Record<string, unknown>> }
+    raw.robots[0].groupId = 'nonexistent_group'
+    const sanitized = restoreFactoryState(raw)
+    expect(sanitized!.robots[0].groupId).toBeNull()
+
+    // Deleting g2 automatically unassigns robot_1
+    state = deleteFacilityGroup(state, g2.group!.id).state
+    expect(state.robots[0].groupId).toBeNull()
+    expect(buildPythonSnapshot(state).robots[0].group_id).toBeNull()
 
     clearFactoryState()
   })

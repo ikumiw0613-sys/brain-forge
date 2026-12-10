@@ -78,6 +78,7 @@ export type Robot = {
   cargo: InventoryMap
   state: RobotStateKind
   currentTaskLabel: string
+  groupId: string | null
   assignment: ProgramAssignment | null
   activeAction: ActiveRobotAction | null
   lastError: string | null
@@ -221,6 +222,7 @@ export type PythonFactorySnapshot = Readonly<{
     capacity: number
     cargo: Record<string, number>
     state: RobotStateKind
+    group_id: string | null
     assignment: string | null
   }[]
   facilities: readonly {
@@ -242,4 +244,5 @@ export type PythonFactorySnapshot = Readonly<{
     recipe: string | null
   }[]
   groups: Readonly<Record<string, readonly string[]>>
+  groups_by_id: Readonly<Record<string, Readonly<{ id: string; name: string; facility_ids: readonly string[] }>>>
 }>

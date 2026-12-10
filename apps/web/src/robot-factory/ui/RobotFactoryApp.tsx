@@ -55,7 +55,11 @@ export function RobotFactoryApp({
     ? (game.state.facilityGroups.find(g => g.id === selectedGroupId) ?? game.state.facilityGroups[0] ?? null)
     : null
   const groupHighlight: GroupHighlight = activeGroup
-    ? { groupName: activeGroup.name, facilityIds: activeGroup.facilityIds }
+    ? {
+        groupName: activeGroup.name,
+        facilityIds: activeGroup.facilityIds,
+        robotIds: game.state.robots.filter(r => r.groupId === activeGroup.id).map(r => r.id),
+      }
     : null
 
   // Auto-open the relevant side tab when entering guided steps that introduce it
@@ -310,6 +314,7 @@ export function RobotFactoryApp({
             onDeleteGroup={game.deleteGroup}
             onAddFacility={game.addFacilityToGroup}
             onRemoveFacility={game.removeFacilityFromGroup}
+            onAssignRobotGroup={game.assignRobotGroup}
             onClose={() => setGroupsOpen(false)}
           />
         ) : visibility.showSidePanel && (
@@ -328,6 +333,7 @@ export function RobotFactoryApp({
             onDemolishFacility={game.demolishFacility}
             onStartRobot={game.startRobot}
             onStopRobot={game.stopRobot}
+            onAssignRobotGroup={game.assignRobotGroup}
             onCaptureBaseline={game.captureBaseline}
             onResumeOnboarding={game.resumeOnboarding}
             onRestartOnboarding={game.restartOnboarding}

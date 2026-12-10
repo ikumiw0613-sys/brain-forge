@@ -88,6 +88,16 @@ export function RobotFactory2DFallback({
     for (const r of state.robots) {
       const cx = (r.x + 0.5) * CELL
       const cy = (r.y + 0.5) * CELL
+      const inGroup = Boolean(groupHighlight && groupHighlight.robotIds.includes(r.id))
+      if (inGroup) {
+        ctx.save()
+        ctx.strokeStyle = '#38e8b0'
+        ctx.lineWidth = 2.5
+        ctx.beginPath()
+        ctx.arc(cx, cy, 12, 0, Math.PI * 2)
+        ctx.stroke()
+        ctx.restore()
+      }
       ctx.fillStyle = r.state === 'error' ? '#ff5f6d' : '#58e6d9'
       ctx.beginPath()
       ctx.arc(cx, cy, 9, 0, Math.PI * 2)

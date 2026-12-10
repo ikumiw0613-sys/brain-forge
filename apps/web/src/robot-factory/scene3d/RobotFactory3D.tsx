@@ -28,6 +28,7 @@ export type MapSelection =
 export type GroupHighlight = Readonly<{
   groupName: string
   facilityIds: readonly string[]
+  robotIds: readonly string[]
 }> | null
 
 const CENTER_X = (MAP_WIDTH - 1) / 2
@@ -217,11 +218,13 @@ function RobotMesh({
   robot,
   selected,
   highlighted,
+  groupName,
   onSelect,
 }: {
   robot: Robot
   selected: boolean
   highlighted: boolean
+  groupName: string | null
   onSelect: () => void
 }) {
   const groupRef = useRef<THREE.Group>(null)
@@ -297,15 +300,21 @@ function RobotMesh({
         </mesh>
       ))}
 
-      {(selected || highlighted) && (
+      {(selected || highlighted || groupName) && (
         <mesh position={[0, 0.035, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[0.42, highlighted ? 0.6 : 0.52, 24]} />
-          <meshBasicMaterial color={highlighted && !selected ? '#ffd166' : '#7ef5ff'} />
+          <ringGeometry args={[0.42, groupName ? 0.64 : highlighted ? 0.6 : 0.52, 24]} />
+          <meshBasicMaterial color={groupName ? '#38e8b0' : highlighted && !selected ? '#ffd166' : '#7ef5ff'} />
         </mesh>
       )}
 
       <Html position={[0, 0.85, 0]} center distanceFactor={18} style={{ pointerEvents: 'none' }}>
-        <div className="rf-3d-robot-tag" data-state={robot.state} data-selected={selected || undefined}>
+        <div
+          className="rf-3d-robot-tag"
+          data-state={robot.state}
+          data-selected={selected || undefined}
+          data-group-member={Boolean(groupName) || undefined}
+        >
+          {groupName && <span className="rf-3d-group-badge">⊞ {groupName}</span>}
           <span>{stateIcon} {robot.name}</span>
           {cargoItems.length > 0 && <small>{cargoItems.length}/{robot.capacity}</small>}
         </div>
@@ -449,6 +458,7 @@ export function RobotFactory3D({
             robot={robot}
             selected={selection?.kind === 'robot' && selection.id === robot.id}
             highlighted={highlightedIds.includes(robot.id)}
+            groupName={groupHighlight && groupHighlight.robotIds.includes(robot.id) ? groupHighlight.groupName : null}
             onSelect={() => onSelect({ kind: 'robot', id: robot.id })}
           />
         ))}

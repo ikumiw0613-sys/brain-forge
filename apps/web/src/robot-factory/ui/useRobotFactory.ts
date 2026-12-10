@@ -4,6 +4,7 @@ import type { FeatureTutorialId } from '../engine/onboarding'
 import {
   addFacilityToGroup as addFacilityToGroupState,
   advanceFactory,
+  assignRobotGroup as assignRobotGroupState,
   assignRobotProgram,
   beginRobotAction,
   buildPythonSnapshot,
@@ -365,6 +366,15 @@ export function useRobotFactory(runtimeFactory?: (callbacks: RobotRuntimeCallbac
     return { ok: true as const, error: null }
   }, [commit])
 
+  const assignRobotGroup = useCallback((robotId: string, groupId: string | null) => {
+    const res = assignRobotGroupState(stateRef.current, robotId, groupId)
+    if (res.error) return { ok: false as const, error: res.error }
+    setActionError(null)
+    commit(res.state, true)
+    runtimeRef.current?.syncSnapshot(buildPythonSnapshot(res.state))
+    return { ok: true as const, error: null }
+  }, [commit])
+
   const captureBaseline = useCallback((label = '変更前ベースライン') => {
     const snapshot = createEfficiencySnapshot(stateRef.current, label)
     commit({ ...stateRef.current, comparisonBaseline: snapshot }, true)
@@ -445,6 +455,7 @@ export function useRobotFactory(runtimeFactory?: (callbacks: RobotRuntimeCallbac
     deleteGroup,
     addFacilityToGroup,
     removeFacilityFromGroup,
+    assignRobotGroup,
     captureBaseline,
     pauseOnboarding,
     resumeOnboarding,

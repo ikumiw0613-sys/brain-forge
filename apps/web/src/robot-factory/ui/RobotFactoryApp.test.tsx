@@ -119,6 +119,7 @@ describe('RobotFactoryApp UI integration test', () => {
 
     await clickTab('API')
     expect(container.textContent).toContain('robot.move_to(target)')
+    expect(container.textContent).toContain('robot.group')
     expect(container.textContent).toContain('factory.get_group(name)')
     expect(container.textContent).toContain('factory.shared')
 
@@ -141,16 +142,31 @@ describe('RobotFactoryApp UI integration test', () => {
     expect(container.textContent).toContain('iron_smelters')
     expect(container.textContent).toContain('factory.get_group("iron_smelters")')
 
-    // Toggle first facility into the group and verify non-color-only membership badge updates
+    // Toggle first facility and first robot into the group and verify non-color-only membership badge updates
     const firstCheckbox = container.querySelector<HTMLInputElement>('.rf-group-facility-list input[type="checkbox"]')!
     expect(firstCheckbox.checked).toBe(false)
     await act(async () => firstCheckbox.click())
     expect(firstCheckbox.checked).toBe(true)
     expect(container.textContent).toContain('✓ 所属中')
 
-    // Close panel returns to normal side panel
+    const robotCheckbox = container.querySelector<HTMLInputElement>('ul[aria-label="所属ロボット一覧"] input[type="checkbox"]')!
+    expect(robotCheckbox.checked).toBe(false)
+    await act(async () => robotCheckbox.click())
+    expect(robotCheckbox.checked).toBe(true)
+    expect(container.textContent).toContain('robot.group')
+
+    // Close panel -> Robots tab shows assigned group selector and allows unassigning
     const closeGroupsBtn = container.querySelector<HTMLButtonElement>('button[aria-label="設備グループ管理を閉じる"]')!
     await act(async () => closeGroupsBtn.click())
     expect(container.querySelector('[aria-label="設備グループ管理"]')).toBeNull()
+
+    await clickTab('ロボット')
+    const robotGroupSelect = container.querySelector<HTMLSelectElement>('select[aria-label="R-1 の所属グループ"]')!
+    expect(robotGroupSelect.value).not.toBe('')
+    await act(async () => {
+      robotGroupSelect.value = ''
+      robotGroupSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(robotGroupSelect.value).toBe('')
   })
 })

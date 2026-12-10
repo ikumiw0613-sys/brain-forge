@@ -11,26 +11,38 @@ function buildGroupPythonSnippet(group: FacilityGroup, facilities: readonly Faci
 
   if (members.some(f => f.type === 'smelter')) {
     return [
-      `smelters = factory.get_group(${safeName})`,
-      'for sme in smelters:',
+      '# 所属グループから精錬所だけを取得（グループ名不要）',
+      'for sme in robot.group.smelters:',
       '    if not sme.busy:',
       '        robot.move_to(sme)',
       '        robot.start(sme, "iron_ingot")',
+      `# 名前指定: factory.get_group(${safeName})`,
     ].join('\n')
   }
   if (members.some(f => f.type === 'assembler')) {
     return [
-      `assemblers = factory.get_group(${safeName})`,
-      'for asm in assemblers:',
+      '# 所属グループから製造所だけを取得（グループ名不要）',
+      'for asm in robot.group.assemblers:',
       '    if not asm.busy:',
       '        robot.move_to(asm)',
       '        robot.start(asm, "gear")',
+      `# 名前指定: factory.get_group(${safeName})`,
+    ].join('\n')
+  }
+  if (members.some(f => f.type === 'mine')) {
+    return [
+      '# 所属グループから採掘所だけを取得',
+      'for mine in robot.group.mines:',
+      '    robot.move_to(mine)',
+      '    robot.mine(mine)',
+      `# 名前指定: factory.get_group(${safeName})`,
     ].join('\n')
   }
   return [
-    `targets = factory.get_group(${safeName})`,
-    'for fac in targets:',
+    '# 所属グループの設備を種類別に取得（グループ名不要）',
+    'for fac in robot.group.facilities:',
     '    robot.move_to(fac)',
+    `# 名前指定: factory.get_group(${safeName})`,
   ].join('\n')
 }
 
@@ -67,6 +79,7 @@ export function FacilityGroupsPanel({
   onDeleteGroup,
   onAddFacility,
   onRemoveFacility,
+  onAssignRobotGroup,
   onClose,
 }: {
   state: FactoryState
@@ -77,6 +90,7 @@ export function FacilityGroupsPanel({
   onDeleteGroup: (groupId: string) => { ok: boolean; error: string | null }
   onAddFacility: (groupId: string, facilityId: string) => { ok: boolean; error: string | null }
   onRemoveFacility: (groupId: string, facilityId: string) => { ok: boolean; error: string | null }
+  onAssignRobotGroup: (robotId: string, groupId: string | null) => { ok: boolean; error: string | null }
   onClose: () => void
 }) {
   const [creating, setCreating] = useState(false)
@@ -158,6 +172,20 @@ export function FacilityGroupsPanel({
     }
   }
 
+  const handleToggleRobot = (robotId: string, currentlyMember: boolean) => {
+    if (!selectedGroup) return
+    const res = onAssignRobotGroup(robotId, currentlyMember ? null : selectedGroup.id)
+    if (!res.ok) {
+      setFormError(res.error ?? 'ロボットの所属を更新できませんでした。')
+    } else {
+      setFormError(null)
+    }
+  }
+
+  const assignedRobotsCount = selectedGroup
+    ? state.robots.filter(r => r.groupId === selectedGroup.id).length
+    : 0
+
   const snippet = selectedGroup ? buildGroupPythonSnippet(selectedGroup, state.facilities) : ''
 
   return (
@@ -210,7 +238,9 @@ export function FacilityGroupsPanel({
                     <span className="rf-group-item-name">
                       {isSelected ? '▶ ' : ''}{group.name}
                     </span>
-                    <small className="rf-group-item-count">{group.facilityIds.length}台</small>
+                    <small className="rf-group-item-count">
+                      設備 {group.facilityIds.length} · ロボ {state.robots.filter(r => r.groupId === group.id).length}
+                    </small>
                   </button>
                 )
               })
@@ -383,6 +413,50 @@ export function FacilityGroupsPanel({
                 </ul>
               </div>
 
+              <div className="rf-card rf-group-robots-card">
+                <div className="rf-card-head">
+                  <strong>所属するロボット ({assignedRobotsCount})</strong>
+                  <span className="rf-muted">最大1グループ（チェックで切替）</span>
+                </div>
+                <ul className="rf-group-facility-list" aria-label="所属ロボット一覧">
+                  {state.robots.map(robot => {
+                    const isMember = robot.groupId === selectedGroup.id
+                    const otherGroup = !isMember && robot.groupId
+                      ? state.facilityGroups.find(g => g.id === robot.groupId) ?? null
+                      : null
+                    const active = robot.state === 'moving' || robot.state === 'working'
+                    const stateLabel = robot.state === 'moving' ? '移動中'
+                      : robot.state === 'working' ? '作業中'
+                        : robot.state === 'waiting' ? '待機中'
+                          : robot.state === 'error' ? 'エラー'
+                            : '停止'
+                    return (
+                      <li key={robot.id} className="rf-group-facility-row" data-member={isMember || undefined}>
+                        <label className="rf-group-facility-label">
+                          <input
+                            type="checkbox"
+                            checked={isMember}
+                            onChange={() => handleToggleRobot(robot.id, isMember)}
+                          />
+                          <span className="rf-group-fac-main">
+                            <span>🤖 {robot.name}</span>
+                            <small className="rf-muted">{robot.currentTaskLabel}</small>
+                          </span>
+                          <span className="rf-group-fac-badges">
+                            <span className="rf-pill" data-member-badge={isMember || undefined}>
+                              {isMember ? '✓ 所属中' : otherGroup ? `別: ${otherGroup.name}` : '未所属'}
+                            </span>
+                            <span className="rf-group-status-pill" data-active={active || undefined}>
+                              {stateLabel}
+                            </span>
+                          </span>
+                        </label>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </div>
+
               <div className="rf-guide-example">
                 <div className="rf-guide-example-head">
                   <strong>&lt;/&gt; Pythonで使う</strong>
@@ -402,7 +476,7 @@ export function FacilityGroupsPanel({
               </div>
 
               <p className="rf-groups-live-note">
-                ℹ グループ構成の変更は稼働中の工場にも反映されます（空・未定義のグループは空リスト <code>[]</code> を返します）。
+                ℹ 所属ロボット・設備構成の変更は稼働中の工場にも反映されます（未所属や空グループでも <code>robot.group.*</code> は安全に <code>[]</code> を返します）。
               </p>
             </>
           )}

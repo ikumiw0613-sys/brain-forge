@@ -24,6 +24,7 @@ type PersistedRobot = Readonly<{
   y: number
   capacity: number
   cargo: InventoryMap
+  groupId?: string | null
   assignment: ProgramAssignment | null
   moveTimeSec: number
   workTimeSec: number
@@ -112,6 +113,7 @@ export function serializeFactoryState(state: FactoryState): string {
       y: Number(r.y.toFixed(3)),
       capacity: r.capacity,
       cargo: r.cargo,
+      groupId: r.groupId,
       assignment: r.assignment,
       moveTimeSec: r.moveTimeSec,
       workTimeSec: r.workTimeSec,
@@ -222,6 +224,7 @@ export function restoreFactoryState(raw: unknown): FactoryState | null {
       cargo: sanitizeInventory(r.cargo),
       state: 'idle',
       currentTaskLabel: assignment ? `復元済 (${assignment.file}:${assignment.func})` : '待機中',
+      groupId: typeof r.groupId === 'string' && r.groupId.length > 0 ? r.groupId : null,
       assignment,
       activeAction: null, // Safe restart without half-executed Python coroutine state (Section 19)
       lastError: null,
@@ -307,6 +310,14 @@ export function restoreFactoryState(raw: unknown): FactoryState | null {
         }
       }
       facilityGroups.push({ id: g.id, name: trimmedName, facilityIds: memberIds })
+    }
+  }
+
+  // Ensure every robot's groupId references an existing restored group
+  const validGroupIds = new Set(facilityGroups.map(g => g.id))
+  for (const robot of robots) {
+    if (robot.groupId && !validGroupIds.has(robot.groupId)) {
+      robot.groupId = null
     }
   }
 

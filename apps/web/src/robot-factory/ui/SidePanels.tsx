@@ -74,6 +74,7 @@ export function SidePanels({
   onDemolishFacility,
   onStartRobot,
   onStopRobot,
+  onAssignRobotGroup,
   onCaptureBaseline,
   onResumeOnboarding,
   onRestartOnboarding,
@@ -93,6 +94,7 @@ export function SidePanels({
   onDemolishFacility: (facilityId: string) => void
   onStartRobot: (robotId: string, assignment: ProgramAssignment) => void
   onStopRobot: (robotId: string) => void
+  onAssignRobotGroup: (robotId: string, groupId: string | null) => void
   onCaptureBaseline: (label?: string) => void
   onResumeOnboarding: () => void
   onRestartOnboarding: () => void
@@ -306,6 +308,21 @@ export function SidePanels({
                       停止
                     </button>
                   </div>
+                  {state.facilityGroups.length > 0 && (
+                    <div className="rf-robot-group-row" onClick={e => e.stopPropagation()}>
+                      <span className="rf-muted">所属グループ:</span>
+                      <select
+                        aria-label={`${robot.name} の所属グループ`}
+                        value={robot.groupId ?? ''}
+                        onChange={e => onAssignRobotGroup(robot.id, e.target.value || null)}
+                      >
+                        <option value="">-- 未所属 --</option>
+                        {state.facilityGroups.map(g => (
+                          <option key={g.id} value={g.id}>⊞ {g.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                   {robot.lastError && (
                     <div className="rf-inline-error" role="alert">⚠ {robot.lastError}</div>
                   )}
@@ -588,6 +605,7 @@ export function SidePanels({
             <h3>ロボット・工場参照 API</h3>
             <ul>
               <li><code>robot.x, robot.y, robot.cargo, robot.capacity, robot.cargo_count(item), robot.is_full(), robot.is_empty()</code></li>
+              <li><code>robot.group</code> — 所属グループ（<code>.name</code> / <code>.facilities</code> / <code>.mines</code> / <code>.smelters</code> / <code>.warehouses</code> / <code>.assemblers</code> / <code>.deliveries</code>、未所属時は空リスト）</li>
               <li><code>factory.mines / warehouses / smelters / assemblers / deliveries / robots / recipes</code></li>
               <li><code>factory.get_group(name)</code> — 設備グループに所属する設備リストを取得（空・未定義なら <code>[]</code>）</li>
               <li><code>factory.money, factory.total_revenue, factory.time</code>（秒）</li>
