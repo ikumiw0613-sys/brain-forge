@@ -187,6 +187,15 @@ Antigravity と OpenAI Codex CLI の連携開発（共有管理ディレクト�
 - コミット前に Lint・型チェック・契約検証・テスト・ビルドの通過を確認する（テスト失敗を無視して完了扱いにしない）。
 - 実装差分に対して Codex（`--sandbox read-only`）によるレビューを実施し、重大な問題が解消された段階で自律的にコミットし GitHub へプッシュする（feature ブランチへのコミット・プッシュのたびに人間の承認を求める必要はない）。
 
+## WebMCP利用方針
+
+- 通常の開発では既存の自動テストを優先する。
+- WebMCPは自動テストで再現できない問題や、複数機能を横断する動作検証に限定する。
+- 工場全体の状態を毎回取得せず、調査対象に必要な情報だけ取得する。
+- 不要なポーリングや同一操作の繰り返しを避ける。
+- 再現・検証したシナリオは可能な限り自動テストとして残す。
+- 網羅的な自律プレイテストは明示的に指示された場合のみ実施する。
+
 ### コミット規約（Conventional Commits）
 - `feat:` / `fix:` / `refactor:` / `test:` / `docs:` / `chore:` 等の Conventional Commits 形式を使用する。
   - 例：`feat: add production contract system`、`fix: resolve concurrent code revision mismatch`、`docs: update product design and AI discussion records`
