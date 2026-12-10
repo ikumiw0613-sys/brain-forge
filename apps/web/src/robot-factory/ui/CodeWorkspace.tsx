@@ -18,6 +18,7 @@ const ROBOT_API_COMPLETIONS: readonly PythonCompletionItem[] = [
   { label: 'robot.is_empty', apply: 'robot.is_empty()', detail: '積載が空か判定', info: '積載数が 0 のとき True を返します。', type: 'method' },
   { label: 'robot.cargo_count', apply: 'robot.cargo_count()', detail: '積載個数を取得', info: 'robot.cargo_count(item=None): 積載中の総数または指定資源の個数を返します。', type: 'method' },
   { label: 'factory.assign', apply: 'factory.assign(robot, )', detail: 'ロボットに関数を割当', info: 'factory.assign(robot, fn): 指定ロボットに作業関数を割り当てて起動します。', type: 'method' },
+  { label: 'factory.get_group', apply: 'factory.get_group("iron_smelters")', detail: '設備グループを取得', info: 'factory.get_group(name): 指定した設備グループに所属する設備リストを返します（未定義・空の場合は空リスト）。', type: 'method' },
   { label: 'factory.robots', detail: '所有ロボット一覧', type: 'property' },
   { label: 'factory.mines', detail: '採掘所一覧', type: 'property' },
   { label: 'factory.deliveries', detail: '納品所一覧', type: 'property' },

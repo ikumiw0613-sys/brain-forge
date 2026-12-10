@@ -119,6 +119,38 @@ describe('RobotFactoryApp UI integration test', () => {
 
     await clickTab('API')
     expect(container.textContent).toContain('robot.move_to(target)')
+    expect(container.textContent).toContain('factory.get_group(name)')
     expect(container.textContent).toContain('factory.shared')
+
+    // 3. Facility Groups panel opens only on demand, supports create/toggle/rename/delete & Python snippet
+    expect(container.querySelector('[aria-label="設備グループ管理"]')).toBeNull()
+    const openGroupsBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('設備グループ'))!
+    await act(async () => openGroupsBtn.click())
+    expect(container.querySelector('[aria-label="設備グループ管理"]')).not.toBeNull()
+
+    const createGroupToggle = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('+ グループ作成'))!
+    await act(async () => createGroupToggle.click())
+    const groupInput = container.querySelector<HTMLInputElement>('input[aria-label="新しいグループ名"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(groupInput, 'iron_smelters')
+      groupInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const confirmGroupBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.rf-groups-inline-actions button')).find(b => b.textContent?.trim() === '作成')!
+    await act(async () => confirmGroupBtn.click())
+    expect(container.textContent).toContain('iron_smelters')
+    expect(container.textContent).toContain('factory.get_group("iron_smelters")')
+
+    // Toggle first facility into the group and verify non-color-only membership badge updates
+    const firstCheckbox = container.querySelector<HTMLInputElement>('.rf-group-facility-list input[type="checkbox"]')!
+    expect(firstCheckbox.checked).toBe(false)
+    await act(async () => firstCheckbox.click())
+    expect(firstCheckbox.checked).toBe(true)
+    expect(container.textContent).toContain('✓ 所属中')
+
+    // Close panel returns to normal side panel
+    const closeGroupsBtn = container.querySelector<HTMLButtonElement>('button[aria-label="設備グループ管理を閉じる"]')!
+    await act(async () => closeGroupsBtn.click())
+    expect(container.querySelector('[aria-label="設備グループ管理"]')).toBeNull()
   })
 })

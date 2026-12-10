@@ -110,6 +110,12 @@ export type Facility = {
   busyTimeSec: number
 }
 
+export type FacilityGroup = {
+  readonly id: string
+  name: string
+  facilityIds: string[]
+}
+
 export type ActionResult = Readonly<{
   ok: boolean
   reason: string
@@ -149,12 +155,14 @@ export type FactoryState = {
   totalRevenue: number
   robots: Robot[]
   facilities: Facility[]
+  facilityGroups: FacilityGroup[]
   unlockedRecipes: string[]
   unlockedMilestones: string[]
   completedAchievements: string[]
   files: Record<string, string>
   nextRobotSeq: number
   nextFacilitySeq: number
+  nextGroupSeq: number
   // Counters for achievements & tutorial tracking
   deliveredTotal: number
   deliveredByItem: Partial<Record<ItemId, number>>
@@ -233,4 +241,5 @@ export type PythonFactorySnapshot = Readonly<{
     progress: number
     recipe: string | null
   }[]
+  groups: Readonly<Record<string, readonly string[]>>
 }>

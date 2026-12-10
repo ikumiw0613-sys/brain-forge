@@ -589,6 +589,7 @@ export function SidePanels({
             <ul>
               <li><code>robot.x, robot.y, robot.cargo, robot.capacity, robot.cargo_count(item), robot.is_full(), robot.is_empty()</code></li>
               <li><code>factory.mines / warehouses / smelters / assemblers / deliveries / robots / recipes</code></li>
+              <li><code>factory.get_group(name)</code> — 設備グループに所属する設備リストを取得（空・未定義なら <code>[]</code>）</li>
               <li><code>factory.money, factory.total_revenue, factory.time</code>（秒）</li>
               <li><code>factory.shared</code> — 全ロボット共有の辞書（独自の役割分担・予約・キューに利用可）</li>
               <li><code>factory.assign(robot, fn)</code> — Python からロボットへ関数を割り当て</li>

@@ -25,6 +25,11 @@ export type MapSelection =
   | Readonly<{ kind: 'facility'; id: string }>
   | null
 
+export type GroupHighlight = Readonly<{
+  groupName: string
+  facilityIds: readonly string[]
+}> | null
+
 const CENTER_X = (MAP_WIDTH - 1) / 2
 const CENTER_Z = (MAP_HEIGHT - 1) / 2
 
@@ -43,11 +48,13 @@ function FacilityMesh({
   facility,
   selected,
   highlighted,
+  groupName,
   onSelect,
 }: {
   facility: Facility
   selected: boolean
   highlighted: boolean
+  groupName: string | null
   onSelect: () => void
 }) {
   const [wx, wz] = toWorld(facility.x, facility.y)
@@ -165,15 +172,21 @@ function FacilityMesh({
         </group>
       )}
 
-      {(selected || highlighted) && (
+      {(selected || highlighted || groupName) && (
         <mesh position={[0, 0.035, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[0.52, highlighted ? 0.72 : 0.64, 24]} />
-          <meshBasicMaterial color={highlighted && !selected ? '#ffd166' : '#7ef5ff'} />
+          <ringGeometry args={[0.52, groupName ? 0.76 : highlighted ? 0.72 : 0.64, 24]} />
+          <meshBasicMaterial color={groupName ? '#38e8b0' : highlighted && !selected ? '#ffd166' : '#7ef5ff'} />
         </mesh>
       )}
 
       <Html position={[0, 1.25, 0]} center distanceFactor={18} style={{ pointerEvents: 'none' }}>
-        <div className="rf-3d-tag" data-busy={facility.busy || undefined} data-selected={selected || undefined}>
+        <div
+          className="rf-3d-tag"
+          data-busy={facility.busy || undefined}
+          data-selected={selected || undefined}
+          data-group-member={Boolean(groupName) || undefined}
+        >
+          {groupName && <span className="rf-3d-group-badge">⊞ {groupName}</span>}
           <span>{spec.icon} {facility.name}</span>
           <small>{statusText}</small>
         </div>
@@ -383,6 +396,7 @@ export function RobotFactory3D({
   selection,
   placement,
   highlightedIds = [],
+  groupHighlight = null,
   onSelect,
   onPlaceCell,
 }: {
@@ -390,6 +404,7 @@ export function RobotFactory3D({
   selection: MapSelection
   placement: PlacementIntent
   highlightedIds?: readonly string[]
+  groupHighlight?: GroupHighlight
   onSelect: (sel: MapSelection) => void
   onPlaceCell: (x: number, y: number) => void
 }) {
@@ -419,6 +434,7 @@ export function RobotFactory3D({
             facility={fac}
             selected={selection?.kind === 'facility' && selection.id === fac.id}
             highlighted={highlightedIds.includes(fac.id)}
+            groupName={groupHighlight && groupHighlight.facilityIds.includes(fac.id) ? groupHighlight.groupName : null}
             onSelect={() => onSelect({ kind: 'facility', id: fac.id })}
           />
         ))}

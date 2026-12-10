@@ -37,7 +37,7 @@ _VIRTUAL_FILES = {}
 _PLAYER_MODULE_NAMES = set()
 _ASYNC_FN_NAMES = set()
 _ACTIVE_ENTRY_FILE = "main.py"
-_SNAPSHOT = {"time": 0, "money": 0, "total_revenue": 0, "recipes": [], "robots": [], "facilities": []}
+_SNAPSHOT = {"time": 0, "money": 0, "total_revenue": 0, "recipes": [], "robots": [], "facilities": [], "groups": {}}
 _PENDING_FUTURES = {}
 _ROBOT_TASKS = {}
 _NEXT_CALL_ID = 1
@@ -581,6 +581,14 @@ class FactoryProxy:
     def get_facility(self, id_or_name):
         fid = _resolve_facility_id(id_or_name)
         return FacilityProxy(fid) if fid else None
+    def get_group(self, name):
+        if not isinstance(name, str):
+            return []
+        ids = _SNAPSHOT.get("groups", {}).get(name)
+        if not ids:
+            return []
+        existing = {f["id"] for f in _SNAPSHOT["facilities"]}
+        return [FacilityProxy(fid) for fid in ids if fid in existing]
     def distance(self, a, b):
         return math.hypot(a.x - b.x, a.y - b.y)
     def assign(self, robot, fn):

@@ -2,12 +2,15 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { BuildableFacilityType, GameSpeed } from '../engine/config'
 import type { FeatureTutorialId } from '../engine/onboarding'
 import {
+  addFacilityToGroup as addFacilityToGroupState,
   advanceFactory,
   assignRobotProgram,
   beginRobotAction,
   buildPythonSnapshot,
   createEfficiencySnapshot,
+  createFacilityGroup,
   createInitialFactoryState,
+  deleteFacilityGroup,
   dismissFeatureTutorial,
   moveFacility,
   openFeatureTutorial,
@@ -16,6 +19,8 @@ import {
   purchaseRobot,
   recordOnboardingCrossFileImport,
   removeFacility,
+  removeFacilityFromGroup as removeFacilityFromGroupState,
+  renameFacilityGroup,
   resetOnboardingRunCounter,
   stopRobotAction,
   updateOnboardingStatus,
@@ -315,6 +320,51 @@ export function useRobotFactory(runtimeFactory?: (callbacks: RobotRuntimeCallbac
     return true
   }, [commit])
 
+  const createGroup = useCallback((name: string) => {
+    const res = createFacilityGroup(stateRef.current, name)
+    if (res.error) return { ok: false as const, group: null, error: res.error }
+    setActionError(null)
+    commit(res.state, true)
+    runtimeRef.current?.syncSnapshot(buildPythonSnapshot(res.state))
+    return { ok: true as const, group: res.group, error: null }
+  }, [commit])
+
+  const renameGroup = useCallback((groupId: string, name: string) => {
+    const res = renameFacilityGroup(stateRef.current, groupId, name)
+    if (res.error) return { ok: false as const, error: res.error }
+    setActionError(null)
+    commit(res.state, true)
+    runtimeRef.current?.syncSnapshot(buildPythonSnapshot(res.state))
+    return { ok: true as const, error: null }
+  }, [commit])
+
+  const deleteGroup = useCallback((groupId: string) => {
+    const res = deleteFacilityGroup(stateRef.current, groupId)
+    if (res.error) return { ok: false as const, error: res.error }
+    setActionError(null)
+    commit(res.state, true)
+    runtimeRef.current?.syncSnapshot(buildPythonSnapshot(res.state))
+    return { ok: true as const, error: null }
+  }, [commit])
+
+  const addFacilityToGroup = useCallback((groupId: string, facilityId: string) => {
+    const res = addFacilityToGroupState(stateRef.current, groupId, facilityId)
+    if (res.error) return { ok: false as const, error: res.error }
+    setActionError(null)
+    commit(res.state, true)
+    runtimeRef.current?.syncSnapshot(buildPythonSnapshot(res.state))
+    return { ok: true as const, error: null }
+  }, [commit])
+
+  const removeFacilityFromGroup = useCallback((groupId: string, facilityId: string) => {
+    const res = removeFacilityFromGroupState(stateRef.current, groupId, facilityId)
+    if (res.error) return { ok: false as const, error: res.error }
+    setActionError(null)
+    commit(res.state, true)
+    runtimeRef.current?.syncSnapshot(buildPythonSnapshot(res.state))
+    return { ok: true as const, error: null }
+  }, [commit])
+
   const captureBaseline = useCallback((label = '変更前ベースライン') => {
     const snapshot = createEfficiencySnapshot(stateRef.current, label)
     commit({ ...stateRef.current, comparisonBaseline: snapshot }, true)
@@ -390,6 +440,11 @@ export function useRobotFactory(runtimeFactory?: (callbacks: RobotRuntimeCallbac
     relocateFacility,
     demolishFacility,
     buyRecipe,
+    createGroup,
+    renameGroup,
+    deleteGroup,
+    addFacilityToGroup,
+    removeFacilityFromGroup,
     captureBaseline,
     pauseOnboarding,
     resumeOnboarding,

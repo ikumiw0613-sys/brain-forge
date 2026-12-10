@@ -5,8 +5,9 @@ import { FEATURE_TUTORIALS, ONBOARDING_STEPS, computeUiVisibility } from '../eng
 import { computeMetrics } from '../engine/simulation'
 import type { RobotPythonRuntime, RobotRuntimeCallbacks } from '../python/robotPythonRuntime'
 import { RobotFactory2DFallback } from '../scene3d/RobotFactory2DFallback'
-import type { MapSelection, PlacementIntent } from '../scene3d/RobotFactory3D'
+import type { GroupHighlight, MapSelection, PlacementIntent } from '../scene3d/RobotFactory3D'
 import { CodeWorkspace } from './CodeWorkspace'
+import { FacilityGroupsPanel } from './FacilityGroupsPanel'
 import { FeatureTutorialBanner, OnboardingGuide } from './OnboardingGuide'
 import { SidePanels } from './SidePanels'
 import type { SideTab } from './SidePanels'
@@ -34,6 +35,8 @@ export function RobotFactoryApp({
   const [placement, setPlacement] = useState<PlacementIntent>({ mode: 'none' })
   const [sideTab, setSideTab] = useState<SideTab>('robots')
   const [editorOpen, setEditorOpen] = useState(true)
+  const [groupsOpen, setGroupsOpen] = useState(false)
+  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null)
   const [confirmReset, setConfirmReset] = useState(false)
   const [externalCodeNonce, setExternalCodeNonce] = useState(0)
 
@@ -48,6 +51,12 @@ export function RobotFactoryApp({
     : null
   const highlightUi = activeStepSpec?.highlightUi ?? activeFeatureSpec?.highlightUi ?? []
   const highlight3d = activeStepSpec?.highlight3d ?? []
+  const activeGroup = groupsOpen
+    ? (game.state.facilityGroups.find(g => g.id === selectedGroupId) ?? game.state.facilityGroups[0] ?? null)
+    : null
+  const groupHighlight: GroupHighlight = activeGroup
+    ? { groupName: activeGroup.name, facilityIds: activeGroup.facilityIds }
+    : null
 
   // Auto-open the relevant side tab when entering guided steps that introduce it
   useEffect(() => {
@@ -89,6 +98,7 @@ export function RobotFactoryApp({
       state={game.state}
       selection={selection}
       placement={placement}
+      groupHighlight={groupHighlight}
       onSelect={handleSelect}
       onPlaceCell={handlePlaceCell}
     />
@@ -164,6 +174,14 @@ export function RobotFactoryApp({
 
           {visibility.showTopUtilities && (
             <>
+              <button
+                type="button"
+                className={`rf-btn ${groupsOpen ? 'rf-btn-primary' : ''}`}
+                aria-pressed={groupsOpen}
+                onClick={() => setGroupsOpen(open => !open)}
+              >
+                ⊞ 設備グループ{game.state.facilityGroups.length > 0 ? ` (${game.state.facilityGroups.length})` : ''}
+              </button>
               <button type="button" className="rf-btn" onClick={() => setEditorOpen(open => !open)}>
                 {editorOpen ? 'エディターを隠す' : 'コードエディター'}
               </button>
@@ -182,6 +200,8 @@ export function RobotFactoryApp({
                       game.resetGame()
                       setSelection({ kind: 'robot', id: 'robot_1' })
                       setPlacement({ mode: 'none' })
+                      setGroupsOpen(false)
+                      setSelectedGroupId(null)
                       setConfirmReset(false)
                     }}
                   >
@@ -242,6 +262,7 @@ export function RobotFactoryApp({
                   selection={selection}
                   placement={placement}
                   highlightedIds={highlight3d}
+                  groupHighlight={groupHighlight}
                   onSelect={handleSelect}
                   onPlaceCell={handlePlaceCell}
                 />
@@ -279,7 +300,19 @@ export function RobotFactoryApp({
           )}
         </div>
 
-        {visibility.showSidePanel && (
+        {groupsOpen ? (
+          <FacilityGroupsPanel
+            state={game.state}
+            selectedGroupId={selectedGroupId}
+            onSelectGroup={setSelectedGroupId}
+            onCreateGroup={game.createGroup}
+            onRenameGroup={game.renameGroup}
+            onDeleteGroup={game.deleteGroup}
+            onAddFacility={game.addFacilityToGroup}
+            onRemoveFacility={game.removeFacilityFromGroup}
+            onClose={() => setGroupsOpen(false)}
+          />
+        ) : visibility.showSidePanel && (
           <SidePanels
             tab={sideTab}
             onChangeTab={setSideTab}

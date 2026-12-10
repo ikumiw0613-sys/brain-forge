@@ -27,6 +27,7 @@ import type {
   CompletedRobotCall,
   EfficiencySnapshot,
   Facility,
+  FacilityGroup,
   FactoryEvent,
   FactoryMetricsSummary,
   FactoryState,
@@ -151,12 +152,14 @@ export function createInitialFactoryState(): FactoryState {
     totalRevenue: 0,
     robots: [robot1],
     facilities: [...initialMines, warehouse, delivery],
+    facilityGroups: [],
     unlockedRecipes: initialRecipes,
     unlockedMilestones: [],
     completedAchievements: [],
     files: { ...STARTER_FILES },
     nextRobotSeq: 2,
     nextFacilitySeq: 2,
+    nextGroupSeq: 1,
     deliveredTotal: 0,
     deliveredByItem: {},
     smeltedTotal: 0,
@@ -186,6 +189,10 @@ export function cloneFactoryState(state: FactoryState): FactoryState {
       activeMineWorkers: [...f.activeMineWorkers],
       inputInventory: { ...f.inputInventory },
       outputInventory: { ...f.outputInventory },
+    })),
+    facilityGroups: state.facilityGroups.map(g => ({
+      ...g,
+      facilityIds: [...g.facilityIds],
     })),
     unlockedRecipes: [...state.unlockedRecipes],
     unlockedMilestones: [...state.unlockedMilestones],
@@ -274,8 +281,112 @@ export function removeFacility(
   const next = cloneFactoryState(state)
   const refund = FACILITY_CATALOG[existing.type].cost
   next.facilities = next.facilities.filter(f => f.id !== facilityId)
+  for (const group of next.facilityGroups) {
+    if (group.facilityIds.includes(facilityId)) {
+      group.facilityIds = group.facilityIds.filter(id => id !== facilityId)
+    }
+  }
   next.money += refund
   pushEvent(next, `${existing.name} を撤去しました（+${refund} Cr 返金）`, 'info')
+  return { state: next, error: null }
+}
+
+const MAX_GROUP_NAME_LEN = 40
+
+function normalizeGroupName(rawName: string): { name: string | null; error: string | null } {
+  const name = rawName.trim()
+  if (!name) return { name: null, error: 'グループ名を入力してください。' }
+  if (name.length > MAX_GROUP_NAME_LEN) {
+    return { name: null, error: `グループ名は ${MAX_GROUP_NAME_LEN} 文字以内にしてください。` }
+  }
+  return { name, error: null }
+}
+
+export function createFacilityGroup(
+  state: FactoryState,
+  rawName: string,
+): { state: FactoryState; group: FacilityGroup | null; error: string | null } {
+  const { name, error } = normalizeGroupName(rawName)
+  if (!name) return { state, group: null, error }
+  if (state.facilityGroups.some(g => g.name === name)) {
+    return { state, group: null, error: `グループ「${name}」はすでに存在します。` }
+  }
+  const next = cloneFactoryState(state)
+  const seq = next.nextGroupSeq
+  next.nextGroupSeq += 1
+  const created: FacilityGroup = { id: `group_${seq}`, name, facilityIds: [] }
+  next.facilityGroups.push(created)
+  pushEvent(next, `設備グループ「${created.name}」を作成しました`, 'info')
+  return { state: next, group: created, error: null }
+}
+
+export function renameFacilityGroup(
+  state: FactoryState,
+  groupId: string,
+  rawName: string,
+): { state: FactoryState; error: string | null } {
+  const existing = state.facilityGroups.find(g => g.id === groupId)
+  if (!existing) return { state, error: '対象のグループが見つかりません。' }
+  const { name, error } = normalizeGroupName(rawName)
+  if (!name) return { state, error }
+  if (existing.name === name) return { state, error: null }
+  if (state.facilityGroups.some(g => g.id !== groupId && g.name === name)) {
+    return { state, error: `グループ「${name}」はすでに存在します。` }
+  }
+  const next = cloneFactoryState(state)
+  const target = next.facilityGroups.find(g => g.id === groupId)!
+  const prevName = target.name
+  target.name = name
+  pushEvent(next, `設備グループ「${prevName}」を「${name}」に変更しました`, 'info')
+  return { state: next, error: null }
+}
+
+export function deleteFacilityGroup(
+  state: FactoryState,
+  groupId: string,
+): { state: FactoryState; error: string | null } {
+  const existing = state.facilityGroups.find(g => g.id === groupId)
+  if (!existing) return { state, error: '対象のグループが見つかりません。' }
+  const next = cloneFactoryState(state)
+  next.facilityGroups = next.facilityGroups.filter(g => g.id !== groupId)
+  pushEvent(next, `設備グループ「${existing.name}」を削除しました`, 'info')
+  return { state: next, error: null }
+}
+
+export function addFacilityToGroup(
+  state: FactoryState,
+  groupId: string,
+  facilityId: string,
+): { state: FactoryState; error: string | null } {
+  const existingGroup = state.facilityGroups.find(g => g.id === groupId)
+  if (!existingGroup) return { state, error: '対象のグループが見つかりません。' }
+  if (!state.facilities.some(f => f.id === facilityId)) {
+    return { state, error: '対象の設備が見つかりません。' }
+  }
+  if (existingGroup.facilityIds.includes(facilityId)) {
+    return { state, error: null }
+  }
+  const next = cloneFactoryState(state)
+  const target = next.facilityGroups.find(g => g.id === groupId)!
+  target.facilityIds.push(facilityId)
+  pushEvent(next, `設備グループ「${target.name}」を更新しました（${target.facilityIds.length}台）`, 'info')
+  return { state: next, error: null }
+}
+
+export function removeFacilityFromGroup(
+  state: FactoryState,
+  groupId: string,
+  facilityId: string,
+): { state: FactoryState; error: string | null } {
+  const existingGroup = state.facilityGroups.find(g => g.id === groupId)
+  if (!existingGroup) return { state, error: '対象のグループが見つかりません。' }
+  if (!existingGroup.facilityIds.includes(facilityId)) {
+    return { state, error: null }
+  }
+  const next = cloneFactoryState(state)
+  const target = next.facilityGroups.find(g => g.id === groupId)!
+  target.facilityIds = target.facilityIds.filter(id => id !== facilityId)
+  pushEvent(next, `設備グループ「${target.name}」を更新しました（${target.facilityIds.length}台）`, 'info')
   return { state: next, error: null }
 }
 
@@ -1233,5 +1344,11 @@ export function buildPythonSnapshot(state: FactoryState): PythonFactorySnapshot 
         recipe: f.activeRecipeId,
       }
     }),
+    groups: Object.fromEntries(
+      state.facilityGroups.map(g => [
+        g.name,
+        g.facilityIds.filter(fid => state.facilities.some(f => f.id === fid)),
+      ]),
+    ),
   }
 }

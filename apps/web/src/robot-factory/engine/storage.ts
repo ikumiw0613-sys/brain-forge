@@ -12,7 +12,7 @@ import type { FacilityType, ItemId } from './config'
 import { FEATURE_TUTORIALS, createInitialOnboardingState } from './onboarding'
 import type { FeatureTutorialId, OnboardingState, OnboardingStatus } from './onboarding'
 import { createInitialFactoryState } from './simulation'
-import type { EfficiencySnapshot, Facility, FactoryState, InventoryMap, ProgramAssignment, Robot } from './types'
+import type { EfficiencySnapshot, Facility, FacilityGroup, FactoryState, InventoryMap, ProgramAssignment, Robot } from './types'
 
 export const ROBOT_FACTORY_SAVE_KEY = 'brain-forge:robot-factory:v1'
 const SAVE_VERSION = 1
@@ -49,6 +49,12 @@ type PersistedFacility = Readonly<{
   busyTimeSec: number
 }>
 
+type PersistedFacilityGroup = Readonly<{
+  id: string
+  name: string
+  facilityIds: readonly string[]
+}>
+
 type PersistedFactorySave = Readonly<{
   version: number
   timeSec: number
@@ -56,12 +62,14 @@ type PersistedFactorySave = Readonly<{
   totalRevenue: number
   robots: readonly PersistedRobot[]
   facilities: readonly PersistedFacility[]
+  facilityGroups?: readonly PersistedFacilityGroup[]
   unlockedRecipes: readonly string[]
   unlockedMilestones: readonly string[]
   completedAchievements: readonly string[]
   files: Record<string, string>
   nextRobotSeq: number
   nextFacilitySeq: number
+  nextGroupSeq?: number
   deliveredTotal: number
   deliveredByItem: InventoryMap
   smeltedTotal: number
@@ -127,12 +135,18 @@ export function serializeFactoryState(state: FactoryState): string {
       processTotalSec: f.processTotalSec,
       busyTimeSec: f.busyTimeSec,
     })),
+    facilityGroups: state.facilityGroups.map(g => ({
+      id: g.id,
+      name: g.name,
+      facilityIds: g.facilityIds,
+    })),
     unlockedRecipes: state.unlockedRecipes,
     unlockedMilestones: state.unlockedMilestones,
     completedAchievements: state.completedAchievements,
     files: state.files,
     nextRobotSeq: state.nextRobotSeq,
     nextFacilitySeq: state.nextFacilitySeq,
+    nextGroupSeq: state.nextGroupSeq,
     deliveredTotal: state.deliveredTotal,
     deliveredByItem: state.deliveredByItem,
     smeltedTotal: state.smeltedTotal,
@@ -262,6 +276,40 @@ export function restoreFactoryState(raw: unknown): FactoryState | null {
     })
   }
 
+  const facilityGroups: FacilityGroup[] = []
+  if (Array.isArray(data.facilityGroups)) {
+    const seenGroupIds = new Set<string>()
+    const seenGroupNames = new Set<string>()
+    for (const entry of data.facilityGroups) {
+      if (!entry || typeof entry !== 'object') continue
+      const g = entry as Partial<PersistedFacilityGroup>
+      const trimmedName = typeof g.name === 'string' ? g.name.trim() : ''
+      if (
+        typeof g.id !== 'string'
+        || g.id.length === 0
+        || seenGroupIds.has(g.id)
+        || trimmedName.length === 0
+        || trimmedName.length > 40
+        || seenGroupNames.has(trimmedName)
+      ) {
+        continue
+      }
+      seenGroupIds.add(g.id)
+      seenGroupNames.add(trimmedName)
+      const memberIds: string[] = []
+      const seenMemberIds = new Set<string>()
+      if (Array.isArray(g.facilityIds)) {
+        for (const fid of g.facilityIds) {
+          if (typeof fid === 'string' && seenFacIds.has(fid) && !seenMemberIds.has(fid)) {
+            seenMemberIds.add(fid)
+            memberIds.push(fid)
+          }
+        }
+      }
+      facilityGroups.push({ id: g.id, name: trimmedName, facilityIds: memberIds })
+    }
+  }
+
   const unlockedRecipes = Array.isArray(data.unlockedRecipes)
     ? data.unlockedRecipes.filter((x): x is string => typeof x === 'string')
     : ['iron_ingot']
@@ -273,6 +321,7 @@ export function restoreFactoryState(raw: unknown): FactoryState | null {
     totalRevenue: data.totalRevenue,
     robots,
     facilities,
+    facilityGroups,
     unlockedRecipes,
     unlockedMilestones: Array.isArray(data.unlockedMilestones)
       ? data.unlockedMilestones.filter((x): x is string => typeof x === 'string')
@@ -283,6 +332,7 @@ export function restoreFactoryState(raw: unknown): FactoryState | null {
     files,
     nextRobotSeq: isNonNegInt(data.nextRobotSeq) ? Math.max(robots.length + 1, data.nextRobotSeq) : robots.length + 1,
     nextFacilitySeq: isNonNegInt(data.nextFacilitySeq) ? Math.max(2, data.nextFacilitySeq) : 2,
+    nextGroupSeq: isNonNegInt(data.nextGroupSeq) ? Math.max(facilityGroups.length + 1, data.nextGroupSeq) : facilityGroups.length + 1,
     deliveredTotal: isNonNegInt(data.deliveredTotal) ? data.deliveredTotal : 0,
     deliveredByItem: sanitizeInventory(data.deliveredByItem),
     smeltedTotal: isNonNegInt(data.smeltedTotal) ? data.smeltedTotal : 0,
