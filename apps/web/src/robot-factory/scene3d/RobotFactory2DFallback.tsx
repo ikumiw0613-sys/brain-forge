@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import type { MouseEvent } from 'react'
 import { FACILITY_CATALOG, FIXED_MINES, MAP_HEIGHT, MAP_WIDTH } from '../engine/config'
 import type { FactoryState } from '../engine/types'
-import type { MapSelection, PlacementIntent } from './RobotFactory3D'
+import type { GroupHighlight, MapSelection, PlacementIntent } from './RobotFactory3D'
 
 const CELL = 32
 const W = MAP_WIDTH * CELL
@@ -12,12 +12,14 @@ export function RobotFactory2DFallback({
   state,
   selection,
   placement,
+  groupHighlight = null,
   onSelect,
   onPlaceCell,
 }: {
   state: FactoryState
   selection: MapSelection
   placement: PlacementIntent
+  groupHighlight?: GroupHighlight
   onSelect: (sel: MapSelection) => void
   onPlaceCell: (x: number, y: number) => void
 }) {
@@ -53,8 +55,17 @@ export function RobotFactory2DFallback({
 
     for (const f of state.facilities) {
       const spec = FACILITY_CATALOG[f.type]
+      const inGroup = Boolean(groupHighlight && groupHighlight.facilityIds.includes(f.id))
       ctx.fillStyle = spec.color
       ctx.fillRect(f.x * CELL + 2, f.y * CELL + 2, CELL - 4, CELL - 4)
+      if (inGroup) {
+        ctx.save()
+        ctx.strokeStyle = '#38e8b0'
+        ctx.lineWidth = 2.5
+        ctx.setLineDash([4, 2])
+        ctx.strokeRect(f.x * CELL + 1, f.y * CELL + 1, CELL - 2, CELL - 2)
+        ctx.restore()
+      }
       if (selection?.kind === 'facility' && selection.id === f.id) {
         ctx.strokeStyle = '#7ef5ff'
         ctx.lineWidth = 2.5
@@ -65,11 +76,28 @@ export function RobotFactory2DFallback({
       ctx.textAlign = 'center'
       ctx.textBaseline = 'middle'
       ctx.fillText(spec.icon, f.x * CELL + CELL / 2, f.y * CELL + CELL / 2)
+      if (inGroup) {
+        ctx.fillStyle = '#0c2c24'
+        ctx.fillRect(f.x * CELL + CELL - 12, f.y * CELL + 2, 10, 10)
+        ctx.fillStyle = '#38e8b0'
+        ctx.font = 'bold 8px Consolas, monospace'
+        ctx.fillText('G', f.x * CELL + CELL - 7, f.y * CELL + 7)
+      }
     }
 
     for (const r of state.robots) {
       const cx = (r.x + 0.5) * CELL
       const cy = (r.y + 0.5) * CELL
+      const inGroup = Boolean(groupHighlight && groupHighlight.robotIds.includes(r.id))
+      if (inGroup) {
+        ctx.save()
+        ctx.strokeStyle = '#38e8b0'
+        ctx.lineWidth = 2.5
+        ctx.beginPath()
+        ctx.arc(cx, cy, 12, 0, Math.PI * 2)
+        ctx.stroke()
+        ctx.restore()
+      }
       ctx.fillStyle = r.state === 'error' ? '#ff5f6d' : '#58e6d9'
       ctx.beginPath()
       ctx.arc(cx, cy, 9, 0, Math.PI * 2)
@@ -80,7 +108,7 @@ export function RobotFactory2DFallback({
       ctx.textBaseline = 'middle'
       ctx.fillText(r.name, cx, cy)
     }
-  }, [state, selection])
+  }, [state, selection, groupHighlight])
 
   const handleClick = (event: MouseEvent<HTMLCanvasElement>) => {
     const canvas = ref.current

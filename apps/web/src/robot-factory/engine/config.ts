@@ -8,6 +8,7 @@ export const INITIAL_MONEY = 180
 export const ROBOT_BASE_SPEED = 4.5 // グリッド/秒
 export const ROBOT_INITIAL_CAPACITY = 3
 export const ROBOT_INTERACT_RANGE = 1.65 // 設備中心からの作業可能距離（グリッド単位）
+export const MAX_ROBOT_PYTHON_SOURCE_LENGTH = 20_000
 
 // 各基本動作の作業時間（ゲーム内秒）
 export const ACTION_DURATIONS = {
@@ -327,94 +328,5 @@ export const TUTORIAL_STEPS: readonly TutorialStepSpec[] = [
 ]
 
 export const STARTER_FILES: Readonly<Record<string, string>> = {
-  'tasks.py': `# 再利用可能な作業関数ライブラリ (tasks.py)
-# main.py から import したり、UIから直接ロボットへ割り当てられます。
-
-def mine_and_deliver(robot, factory):
-    """鉄鉱石を1個ずつ採掘して納品するシンプルな基本ループ"""
-    mine = factory.mines[0]
-    depot = factory.deliveries[0]
-    while True:
-        robot.move_to(mine)
-        res = robot.mine(mine)
-        if not res.ok:
-            # 鉱山が満員(mine_full)などの場合は少し待つ
-            robot.wait(0.5)
-            continue
-        robot.move_to(depot)
-        robot.deliver(depot)
-
-
-def bulk_mine_iron(robot, factory):
-    """積載容量(3個)いっぱいまで採掘してからまとめて納品する高効率ループ"""
-    mine = factory.mines[0]
-    depot = factory.deliveries[0]
-    while True:
-        robot.move_to(mine)
-        while not robot.is_full():
-            res = robot.mine(mine)
-            if not res.ok:
-                robot.wait(0.4)
-                break
-        if robot.cargo_count() > 0:
-            robot.move_to(depot)
-            robot.deliver(depot)
-        else:
-            robot.wait(0.5)
-
-
-def smelt_and_deliver(robot, factory):
-    """精錬所がある場合に鉄鉱石を精錬→独立稼働中に次の採掘を行うパイプライン例"""
-    mine = factory.mines[0]
-    depot = factory.deliveries[0]
-    while True:
-        if not factory.smelters:
-            robot.wait(1.0)
-            continue
-        smelter = factory.smelters[0]
-        # 1. 完成品があれば先に回収して納品
-        if smelter.output_count() > 0:
-            robot.move_to(smelter)
-            while not robot.is_full():
-                taken = robot.take(smelter, "iron_ingot")
-                if not taken.ok:
-                    break
-            if robot.cargo_count() > 0:
-                robot.move_to(depot)
-                robot.deliver(depot)
-            continue
-        # 2. 鉄鉱石を採掘して精錬所へ投入＆起動
-        robot.move_to(mine)
-        while not robot.is_full():
-            res = robot.mine(mine)
-            if not res.ok:
-                robot.wait(0.4)
-                break
-        robot.move_to(smelter)
-        while robot.cargo_count("iron_ore") > 0:
-            put_res = robot.put(smelter, "iron_ore")
-            if not put_res.ok:
-                break
-        if not smelter.busy:
-            robot.start(smelter, "iron_ingot")
-        else:
-            robot.wait(0.5)
-`,
-  'main.py': `# メイン制御ファイル (main.py)
-# 「main.py を実行」を押すと、工場内のロボットへ役割を自動割り当てします。
-# tasks.py の関数を書き換えたり、新しい .py ファイルを作って自由に拡張できます！
-
-from tasks import mine_and_deliver, bulk_mine_iron, smelt_and_deliver
-
-def setup(factory):
-    # 例: ロボットの台数や設備に応じて役割を自動で割り当てる
-    for i, robot in enumerate(factory.robots):
-        if i == 0:
-            # まずは 1 個ずつ運ぶ基本プログラム（bulk_mine_iron に変えると効率UP！）
-            factory.assign(robot, mine_and_deliver)
-        elif factory.smelters:
-            factory.assign(robot, smelt_and_deliver)
-        else:
-            factory.assign(robot, bulk_mine_iron)
-`,
+  'main.py': '',
 }

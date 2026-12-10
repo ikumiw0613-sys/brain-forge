@@ -1,24 +1,47 @@
+import { useState } from 'react'
 import {
   ACHIEVEMENTS,
   FACILITY_CATALOG,
   ITEMS,
   ITEM_IDS,
   RECIPES,
-  TUTORIAL_STEPS,
   UNLOCK_MILESTONES,
   getNextRobotPrice,
 } from '../engine/config'
 import type { BuildableFacilityType } from '../engine/config'
 import {
+  FEATURE_TUTORIALS,
+  ONBOARDING_STEPS,
+  isFeatureTutorialComplete,
+  isFeatureTutorialUnlocked,
+  isOnboardingStepComplete,
+} from '../engine/onboarding'
+import type { FeatureTutorialId, OnboardingHighlightUi } from '../engine/onboarding'
+import {
   computeMetrics,
   getAchievementProgress,
-  getTutorialCompletion,
   inventoryTotal,
   isFacilityTypeUnlocked,
 } from '../engine/simulation'
-import type { FactoryState, ProgramAssignment } from '../engine/types'
+import type { Facility, FactoryState, ProgramAssignment } from '../engine/types'
 import { listPlayerFunctions } from '../python/robotPythonRuntime'
 import type { MapSelection, PlacementIntent } from '../scene3d/RobotFactory3D'
+import type { BulkActionFeedback } from './useRobotFactory'
+
+function buildFacilityUsageSnippet(fac: Facility): string {
+  switch (fac.type) {
+    case 'mine':
+      return `mine = factory.get_facility("${fac.id}")\nrobot.move_to(mine)\nres = robot.mine(mine)`
+    case 'warehouse':
+      return `wh = factory.get_facility("${fac.id}")\nrobot.move_to(wh)\nrobot.put(wh, "iron_ore")   # 預ける\nrobot.take(wh, "iron_ore")  # 取り出す`
+    case 'smelter':
+      return `sm = factory.get_facility("${fac.id}")\nrobot.move_to(sm)\nrobot.put(sm, "iron_ore")\nrobot.start(sm, "iron_ingot")  # 独立稼働\n# 完成後に robot.take(sm, "iron_ingot")`
+    case 'assembler':
+      return `asm = factory.get_facility("${fac.id}")\nrobot.move_to(asm)\nrobot.put(asm, "iron_ingot", 2)\nrobot.start(asm, "gear")  # 購入済みレシピ\n# 完成後に robot.take(asm, "gear")`
+    case 'delivery':
+      return `depot = factory.get_facility("${fac.id}")\nrobot.move_to(depot)\nrobot.deliver(depot)`
+  }
+}
 
 export type SideTab = 'robots' | 'shop' | 'metrics' | 'achievements' | 'tutorial' | 'api'
 
@@ -43,6 +66,8 @@ export function SidePanels({
   state,
   selection,
   placement,
+  visibleTabs,
+  highlightUi = [],
   onSelect,
   onSetPlacement,
   onBuyRobot,
@@ -50,13 +75,23 @@ export function SidePanels({
   onDemolishFacility,
   onStartRobot,
   onStopRobot,
+  onAssignRobotGroup,
+  onBulkAssignRobotGroup,
+  onBulkAssignRobotProgram,
+  onStartRobots,
+  onStopRobots,
   onCaptureBaseline,
+  onResumeOnboarding,
+  onRestartOnboarding,
+  onOpenFeatureGuide,
 }: {
   tab: SideTab
   onChangeTab: (tab: SideTab) => void
   state: FactoryState
   selection: MapSelection
   placement: PlacementIntent
+  visibleTabs: ReadonlySet<SideTab>
+  highlightUi?: readonly OnboardingHighlightUi[]
   onSelect: (sel: MapSelection) => void
   onSetPlacement: (intent: PlacementIntent) => void
   onBuyRobot: () => void
@@ -64,35 +99,117 @@ export function SidePanels({
   onDemolishFacility: (facilityId: string) => void
   onStartRobot: (robotId: string, assignment: ProgramAssignment) => void
   onStopRobot: (robotId: string) => void
+  onAssignRobotGroup: (robotId: string, groupId: string | null) => void
+  onBulkAssignRobotGroup: (robotIds: readonly string[], groupId: string | null) => BulkActionFeedback
+  onBulkAssignRobotProgram: (robotIds: readonly string[], assignment: ProgramAssignment | null) => BulkActionFeedback
+  onStartRobots: (robotIds: readonly string[]) => BulkActionFeedback
+  onStopRobots: (robotIds: readonly string[]) => BulkActionFeedback
   onCaptureBaseline: (label?: string) => void
+  onResumeOnboarding: () => void
+  onRestartOnboarding: () => void
+  onOpenFeatureGuide: (id: FeatureTutorialId) => void
 }) {
+  const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [robotFilter, setRobotFilter] = useState<string>('all')
+  const [bulkSelectedIds, setBulkSelectedIds] = useState<readonly string[]>([])
+  const [bulkGroupId, setBulkGroupId] = useState<string>('')
+  const [bulkFnKey, setBulkFnKey] = useState<string>('')
+  const [bulkFeedback, setBulkFeedback] = useState<BulkActionFeedback | null>(null)
   const metrics = computeMetrics(state)
   const callableFns = listPlayerFunctions(state.files)
-  const tutorialDone = getTutorialCompletion(state)
+  const activeRobotFilter = robotFilter === 'all' || robotFilter === 'unassigned'
+    || state.facilityGroups.some(g => `group:${g.id}` === robotFilter)
+    ? robotFilter
+    : 'all'
+  const visibleRobots = state.robots.filter(robot => {
+    if (activeRobotFilter === 'all') return true
+    if (activeRobotFilter === 'unassigned') return !robot.groupId
+    if (activeRobotFilter.startsWith('group:')) {
+      return robot.groupId === activeRobotFilter.slice(6)
+    }
+    return true
+  })
+  const visibleRobotIdSet = new Set(visibleRobots.map(r => r.id))
+  const effectiveSelectedIds = bulkSelectedIds.filter(id => visibleRobotIdSet.has(id))
+  const allVisibleSelected = visibleRobots.length > 0 && effectiveSelectedIds.length === visibleRobots.length
+  const effectiveBulkFnKey = callableFns.some(fn => `${fn.file}::${fn.func}` === bulkFnKey)
+    ? bulkFnKey
+    : (callableFns[0] ? `${callableFns[0].file}::${callableFns[0].func}` : '')
+
+  const handleToggleBulkRobot = (robotId: string) => {
+    setBulkSelectedIds(prev => (
+      prev.includes(robotId)
+        ? prev.filter(id => id !== robotId)
+        : [...prev, robotId]
+    ))
+  }
+
+  const handleToggleSelectAllVisible = () => {
+    if (allVisibleSelected) {
+      setBulkSelectedIds([])
+    } else {
+      setBulkSelectedIds(visibleRobots.map(r => r.id))
+    }
+  }
+
+  const handleChangeRobotFilter = (nextFilter: string) => {
+    setRobotFilter(nextFilter)
+    const nextVisibleIds = new Set(
+      state.robots
+        .filter(robot => {
+          if (nextFilter === 'all') return true
+          if (nextFilter === 'unassigned') return !robot.groupId
+          if (nextFilter.startsWith('group:')) return robot.groupId === nextFilter.slice(6)
+          return true
+        })
+        .map(r => r.id),
+    )
+    setBulkSelectedIds(prev => prev.filter(id => nextVisibleIds.has(id)))
+  }
   const nextRobotPrice = getNextRobotPrice(state.robots.length)
   const selectedFacility = selection?.kind === 'facility'
     ? state.facilities.find(f => f.id === selection.id) ?? null
     : null
+  const activeTab: SideTab = visibleTabs.has(tab)
+    ? tab
+    : (Array.from(visibleTabs)[0] ?? 'robots')
+  const tabList = (
+    [
+      ['robots', 'ロボット', 'robots-tab'],
+      ['shop', 'ショップ', 'shop-tab'],
+      ['metrics', '分析', 'metrics-tab'],
+      ['achievements', '実績', null],
+      ['tutorial', 'ガイド', null],
+      ['api', 'API', null],
+    ] as const
+  ).filter(([id]) => visibleTabs.has(id))
 
   return (
-    <aside className="rf-sidepanel" aria-label="工場管理パネル">
-      <nav className="rf-side-tabs" role="tablist" aria-label="管理カテゴリ">
-        {(
-          [
-            ['robots', 'ロボット'],
-            ['shop', 'ショップ'],
-            ['metrics', '分析'],
-            ['achievements', '実績'],
-            ['tutorial', 'ガイド'],
-            ['api', 'API'],
-          ] as const
-        ).map(([id, label]) => (
+    <aside
+      className="rf-sidepanel"
+      aria-label="工場管理パネル"
+      data-tutorial-highlight={
+        highlightUi.includes('shop-tab')
+        || highlightUi.includes('robots-tab')
+        || highlightUi.includes('metrics-tab')
+          ? 'true'
+          : undefined
+      }
+    >
+      <nav
+        className="rf-side-tabs"
+        role="tablist"
+        aria-label="管理カテゴリ"
+        style={{ gridTemplateColumns: `repeat(${Math.max(1, tabList.length)}, 1fr)` }}
+      >
+        {tabList.map(([id, label, hl]) => (
           <button
             key={id}
             type="button"
             role="tab"
-            aria-selected={tab === id}
+            aria-selected={activeTab === id}
             className="rf-side-tab"
+            data-tutorial-highlight={(hl && highlightUi.includes(hl)) || undefined}
             onClick={() => onChangeTab(id)}
           >
             {label}
@@ -102,7 +219,7 @@ export function SidePanels({
 
       <div className="rf-side-body">
         {/* Selected facility quick inspector card (shown across Robots/Shop tabs when selected) */}
-        {selectedFacility && (tab === 'robots' || tab === 'shop') && (
+        {selectedFacility && (activeTab === 'robots' || activeTab === 'shop') && (
           <div className="rf-card rf-selected-card">
             <div className="rf-card-head">
               <strong>{FACILITY_CATALOG[selectedFacility.type].icon} {selectedFacility.name}</strong>
@@ -158,11 +275,29 @@ export function SidePanels({
                 </button>
               </div>
             )}
+            <div className="rf-guide-example">
+              <div className="rf-guide-example-head">
+                <strong>Pythonでの使い方</strong>
+                <button
+                  type="button"
+                  className="rf-btn rf-btn-xs"
+                  onClick={() => {
+                    const snippet = buildFacilityUsageSnippet(selectedFacility)
+                    void navigator.clipboard?.writeText(snippet).catch(() => {})
+                    setCopiedId(selectedFacility.id)
+                    window.setTimeout(() => setCopiedId(curr => (curr === selectedFacility.id ? null : curr)), 1600)
+                  }}
+                >
+                  {copiedId === selectedFacility.id ? '✓ コピー済' : 'コピー'}
+                </button>
+              </div>
+              <pre>{buildFacilityUsageSnippet(selectedFacility)}</pre>
+            </div>
           </div>
         )}
 
         {/* TAB: ROBOTS */}
-        {tab === 'robots' && (
+        {activeTab === 'robots' && (
           <div className="rf-stack">
             <div className="rf-section-head">
               <h3>所有ロボット ({state.robots.length} 台)</h3>
@@ -175,19 +310,171 @@ export function SidePanels({
                 + ロボット購入 ({nextRobotPrice} Cr)
               </button>
             </div>
-            {state.robots.map(robot => {
+
+            {/* Filter & select-all bar */}
+            <div className="rf-robot-list-controls">
+              <div className="rf-robot-filter-row">
+                <label className="rf-muted" htmlFor="rf-robot-filter-select">絞り込み:</label>
+                <select
+                  id="rf-robot-filter-select"
+                  aria-label="ロボット一覧の絞り込み"
+                  value={activeRobotFilter}
+                  onChange={e => handleChangeRobotFilter(e.target.value)}
+                >
+                  <option value="all">すべて ({state.robots.length})</option>
+                  <option value="unassigned">
+                    未所属 ({state.robots.filter(r => !r.groupId).length})
+                  </option>
+                  {state.facilityGroups.map(g => (
+                    <option key={g.id} value={`group:${g.id}`}>
+                      ⊞ {g.name} ({state.robots.filter(r => r.groupId === g.id).length})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="rf-robot-select-row">
+                <button
+                  type="button"
+                  className="rf-btn rf-btn-xs"
+                  disabled={visibleRobots.length === 0}
+                  onClick={handleToggleSelectAllVisible}
+                >
+                  {allVisibleSelected ? '全選択解除' : '全選択'}
+                </button>
+                <span className="rf-muted" data-testid="rf-bulk-count">
+                  選択中: {effectiveSelectedIds.length} / {visibleRobots.length}台
+                </span>
+              </div>
+            </div>
+
+            {/* Contextual bulk action toolbar (visible ONLY when >= 1 robot is checked) */}
+            {effectiveSelectedIds.length > 0 && (
+              <div className="rf-card rf-bulk-toolbar" role="region" aria-label="ロボット一括操作">
+                <div className="rf-card-head">
+                  <strong>☑ {effectiveSelectedIds.length}台を一括操作</strong>
+                  <button
+                    type="button"
+                    className="rf-btn rf-btn-xs"
+                    onClick={() => {
+                      setBulkSelectedIds([])
+                      setBulkFeedback(null)
+                    }}
+                  >
+                    選択解除
+                  </button>
+                </div>
+
+                <div className="rf-bulk-row">
+                  <select
+                    aria-label="一括設定するグループ"
+                    value={bulkGroupId}
+                    onChange={e => setBulkGroupId(e.target.value)}
+                  >
+                    <option value="">-- 所属解除 --</option>
+                    {state.facilityGroups.map(g => (
+                      <option key={g.id} value={g.id}>⊞ {g.name}</option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="rf-btn rf-btn-xs"
+                    disabled={effectiveSelectedIds.length === 0}
+                    onClick={() => setBulkFeedback(onBulkAssignRobotGroup(effectiveSelectedIds, bulkGroupId || null))}
+                  >
+                    所属適用
+                  </button>
+                </div>
+
+                <div className="rf-bulk-row">
+                  <select
+                    aria-label="一括割り当てするプログラム"
+                    value={effectiveBulkFnKey}
+                    onChange={e => setBulkFnKey(e.target.value)}
+                  >
+                    {callableFns.length === 0 && <option value="">関数が見つかりません</option>}
+                    {callableFns.map(fn => (
+                      <option key={`${fn.file}::${fn.func}`} value={`${fn.file}::${fn.func}`}>
+                        {fn.file} : {fn.func}()
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="rf-btn rf-btn-xs"
+                    disabled={effectiveSelectedIds.length === 0 || !effectiveBulkFnKey}
+                    onClick={() => {
+                      const [file, func] = effectiveBulkFnKey.split('::')
+                      if (!file || !func) return
+                      setBulkFeedback(onBulkAssignRobotProgram(effectiveSelectedIds, { file, func }))
+                    }}
+                  >
+                    割当適用
+                  </button>
+                </div>
+
+                <div className="rf-bulk-actions">
+                  <button
+                    type="button"
+                    className="rf-btn rf-btn-xs rf-btn-primary"
+                    disabled={effectiveSelectedIds.length === 0}
+                    onClick={() => setBulkFeedback(onStartRobots(effectiveSelectedIds))}
+                  >
+                    ▶ 一括起動
+                  </button>
+                  <button
+                    type="button"
+                    className="rf-btn rf-btn-xs rf-btn-danger"
+                    disabled={effectiveSelectedIds.length === 0}
+                    onClick={() => setBulkFeedback(onStopRobots(effectiveSelectedIds))}
+                  >
+                    ■ 一括停止
+                  </button>
+                </div>
+
+                {bulkFeedback && (
+                  <div className="rf-bulk-feedback" role="status">
+                    <span>{bulkFeedback.summary}</span>
+                    {bulkFeedback.failed.length > 0 && (
+                      <ul className="rf-bulk-fail-list">
+                        {bulkFeedback.failed.map(item => (
+                          <li key={item.robotId}>⚠ {item.reason}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {visibleRobots.length === 0 && (
+              <p className="rf-muted">該当するロボットがありません。</p>
+            )}
+
+            {visibleRobots.map(robot => {
               const isSelected = selection?.kind === 'robot' && selection.id === robot.id
+              const isBulkChecked = effectiveSelectedIds.includes(robot.id)
               const currentKey = robot.assignment ? `${robot.assignment.file}::${robot.assignment.func}` : ''
               return (
                 <div
                   key={robot.id}
                   className="rf-card rf-robot-card"
                   data-selected={isSelected || undefined}
+                  data-bulk-selected={isBulkChecked || undefined}
                   data-state={robot.state}
                   onClick={() => onSelect({ kind: 'robot', id: robot.id })}
                 >
                   <div className="rf-card-head">
-                    <strong>{robot.name} <small>({robot.id})</small></strong>
+                    <div className="rf-robot-title-group">
+                      <input
+                        type="checkbox"
+                        aria-label={`${robot.name} を一括選択`}
+                        checked={isBulkChecked}
+                        onClick={e => e.stopPropagation()}
+                        onChange={() => handleToggleBulkRobot(robot.id)}
+                      />
+                      <strong>{robot.name} <small>({robot.id})</small></strong>
+                      {isBulkChecked && <span className="rf-pill" data-member-badge="true">✓ 選択中</span>}
+                    </div>
                     <span className="rf-state-badge" data-state={robot.state}>
                       {robot.state === 'moving' ? '▶ 移動中'
                         : robot.state === 'working' ? '⚙ 作業中'
@@ -236,6 +523,21 @@ export function SidePanels({
                       停止
                     </button>
                   </div>
+                  {state.facilityGroups.length > 0 && (
+                    <div className="rf-robot-group-row" onClick={e => e.stopPropagation()}>
+                      <span className="rf-muted">所属グループ:</span>
+                      <select
+                        aria-label={`${robot.name} の所属グループ`}
+                        value={robot.groupId ?? ''}
+                        onChange={e => onAssignRobotGroup(robot.id, e.target.value || null)}
+                      >
+                        <option value="">-- 未所属 --</option>
+                        {state.facilityGroups.map(g => (
+                          <option key={g.id} value={g.id}>⊞ {g.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                   {robot.lastError && (
                     <div className="rf-inline-error" role="alert">⚠ {robot.lastError}</div>
                   )}
@@ -246,7 +548,7 @@ export function SidePanels({
         )}
 
         {/* TAB: SHOP & FACILITIES */}
-        {tab === 'shop' && (
+        {activeTab === 'shop' && (
           <div className="rf-stack">
             <div className="rf-card">
               <div className="rf-card-head">
@@ -318,7 +620,9 @@ export function SidePanels({
                   <p className="rf-muted">
                     必要素材: {inputsStr} → {ITEMS[recipe.output].label}（売価 {ITEMS[recipe.output].value} Cr / {recipe.durationSec}秒）
                   </p>
-                  <p className="rf-muted">レシピID: <code>&quot;{recipe.id}&quot;</code>（{recipe.facility === 'smelter' ? '精錬所' : '製造所'}）</p>
+                  <p className="rf-muted">
+                    起動例: <code>robot.start(factory.{recipe.facility === 'smelter' ? 'smelters' : 'assemblers'}[0], &quot;{recipe.id}&quot;)</code>
+                  </p>
                   {!owned && (
                     <button
                       type="button"
@@ -336,7 +640,7 @@ export function SidePanels({
         )}
 
         {/* TAB: METRICS & BEFORE/AFTER COMPARISON */}
-        {tab === 'metrics' && (
+        {activeTab === 'metrics' && (
           <div className="rf-stack">
             <div className="rf-section-head">
               <h3>工場の評価指標（ゲーム内時間基準）</h3>
@@ -417,7 +721,7 @@ export function SidePanels({
         )}
 
         {/* TAB: ACHIEVEMENTS */}
-        {tab === 'achievements' && (
+        {activeTab === 'achievements' && (
           <div className="rf-stack">
             <h3>実績 ({state.completedAchievements.length} / {ACHIEVEMENTS.length})</h3>
             {ACHIEVEMENTS.map(ach => {
@@ -439,22 +743,67 @@ export function SidePanels({
         )}
 
         {/* TAB: TUTORIAL */}
-        {tab === 'tutorial' && (
+        {activeTab === 'tutorial' && (
           <div className="rf-stack">
-            <h3>工場構築ガイド ({tutorialDone.filter(Boolean).length} / {TUTORIAL_STEPS.length})</h3>
-            {TUTORIAL_STEPS.map((item, idx) => (
-              <div key={item.step} className="rf-card" data-done={tutorialDone[idx] || undefined}>
-                <div className="rf-card-head">
-                  <strong>{tutorialDone[idx] ? '✓' : `${item.step}.`} {item.title}</strong>
-                </div>
-                <p className="rf-muted">{item.hint}</p>
+            <div className="rf-section-head">
+              <h3>初回チュートリアル ({ONBOARDING_STEPS.filter(s => isOnboardingStepComplete(state, s.step)).length} / {ONBOARDING_STEPS.length})</h3>
+              <div className="rf-reset-group">
+                {state.onboarding.status !== 'active' && (
+                  <button type="button" className="rf-btn rf-btn-xs rf-btn-primary" onClick={onResumeOnboarding}>
+                    再開
+                  </button>
+                )}
+                <button type="button" className="rf-btn rf-btn-xs" onClick={onRestartOnboarding}>
+                  最初から再受講
+                </button>
               </div>
-            ))}
+            </div>
+            <p className="rf-muted">
+              状態: {state.onboarding.status === 'active' ? `進行中 (STEP ${state.onboarding.step})`
+                : state.onboarding.status === 'paused' ? `一時中断中 (STEP ${state.onboarding.step})`
+                  : state.onboarding.status === 'skipped' ? 'スキップ済み'
+                    : '完了済み'}（再受講しても資金・設備・コードは消えません）
+            </p>
+            {ONBOARDING_STEPS.map(item => {
+              const done = isOnboardingStepComplete(state, item.step)
+              const current = state.onboarding.status === 'active' && state.onboarding.step === item.step
+              return (
+                <div key={item.step} className="rf-card" data-done={done || undefined} data-selected={current || undefined}>
+                  <div className="rf-card-head">
+                    <strong>{done ? '✓' : `STEP ${item.step}.`} {item.title}</strong>
+                    <span className="rf-pill">{item.topic}</span>
+                  </div>
+                  <p className="rf-muted">{item.prompt}</p>
+                </div>
+              )
+            })}
+
+            <h3 className="rf-subhead">機能別チュートリアル（解放・建設で自動案内）</h3>
+            {FEATURE_TUTORIALS.map(spec => {
+              const unlocked = isFeatureTutorialUnlocked(state, spec.id)
+              const done = isFeatureTutorialComplete(state, spec.id)
+              return (
+                <div key={spec.id} className="rf-card" data-done={done || undefined}>
+                  <div className="rf-card-head">
+                    <strong>{done ? '✓' : unlocked ? '★' : '🔒'} {spec.title}</strong>
+                    <span className="rf-pill">{spec.triggerLabel}</span>
+                  </div>
+                  <p className="rf-muted">{spec.goalText}</p>
+                  <button
+                    type="button"
+                    className="rf-btn rf-btn-xs rf-btn-primary"
+                    onClick={() => onOpenFeatureGuide(spec.id)}
+                  >
+                    {done ? '使い方ガイドをもう一度見る' : '使い方ガイドを開く'}
+                  </button>
+                </div>
+              )
+            })}
           </div>
         )}
 
         {/* TAB: API REFERENCE */}
-        {tab === 'api' && (
+        {activeTab === 'api' && (
           <div className="rf-stack rf-api-doc">
             <h3>ロボット基本動作（7種類）</h3>
             <p className="rf-muted">すべての動作は <code>ActionResult(ok, reason, item, count)</code> を返します（<code>if not res.ok:</code> で通常の失敗を判別可能）。</p>
@@ -471,7 +820,9 @@ export function SidePanels({
             <h3>ロボット・工場参照 API</h3>
             <ul>
               <li><code>robot.x, robot.y, robot.cargo, robot.capacity, robot.cargo_count(item), robot.is_full(), robot.is_empty()</code></li>
+              <li><code>robot.group</code> — 所属グループ（<code>.name</code> / <code>.facilities</code> / <code>.mines</code> / <code>.smelters</code> / <code>.warehouses</code> / <code>.assemblers</code> / <code>.deliveries</code>、未所属時は空リスト）</li>
               <li><code>factory.mines / warehouses / smelters / assemblers / deliveries / robots / recipes</code></li>
+              <li><code>factory.get_group(name)</code> — 設備グループに所属する設備リストを取得（空・未定義なら <code>[]</code>）</li>
               <li><code>factory.money, factory.total_revenue, factory.time</code>（秒）</li>
               <li><code>factory.shared</code> — 全ロボット共有の辞書（独自の役割分担・予約・キューに利用可）</li>
               <li><code>factory.assign(robot, fn)</code> — Python からロボットへ関数を割り当て</li>

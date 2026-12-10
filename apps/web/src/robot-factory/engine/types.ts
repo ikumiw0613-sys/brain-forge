@@ -1,4 +1,5 @@
 import type { FacilityType, ItemId } from './config'
+import type { OnboardingState } from './onboarding'
 
 export type InventoryMap = Partial<Record<ItemId, number>>
 
@@ -77,6 +78,7 @@ export type Robot = {
   cargo: InventoryMap
   state: RobotStateKind
   currentTaskLabel: string
+  groupId: string | null
   assignment: ProgramAssignment | null
   activeAction: ActiveRobotAction | null
   lastError: string | null
@@ -107,6 +109,12 @@ export type Facility = {
   processRemainingSec: number
   processTotalSec: number
   busyTimeSec: number
+}
+
+export type FacilityGroup = {
+  readonly id: string
+  name: string
+  facilityIds: string[]
 }
 
 export type ActionResult = Readonly<{
@@ -148,12 +156,14 @@ export type FactoryState = {
   totalRevenue: number
   robots: Robot[]
   facilities: Facility[]
+  facilityGroups: FacilityGroup[]
   unlockedRecipes: string[]
   unlockedMilestones: string[]
   completedAchievements: string[]
   files: Record<string, string>
   nextRobotSeq: number
   nextFacilitySeq: number
+  nextGroupSeq: number
   // Counters for achievements & tutorial tracking
   deliveredTotal: number
   deliveredByItem: Partial<Record<ItemId, number>>
@@ -165,6 +175,7 @@ export type FactoryState = {
   recentDeliveries: DeliverySample[]
   events: FactoryEvent[]
   comparisonBaseline: EfficiencySnapshot | null
+  onboarding: OnboardingState
 }
 
 export type FactoryMetricsSummary = Readonly<{
@@ -211,6 +222,7 @@ export type PythonFactorySnapshot = Readonly<{
     capacity: number
     cargo: Record<string, number>
     state: RobotStateKind
+    group_id: string | null
     assignment: string | null
   }[]
   facilities: readonly {
@@ -231,4 +243,6 @@ export type PythonFactorySnapshot = Readonly<{
     progress: number
     recipe: string | null
   }[]
+  groups: Readonly<Record<string, readonly string[]>>
+  groups_by_id: Readonly<Record<string, Readonly<{ id: string; name: string; facility_ids: readonly string[] }>>>
 }>

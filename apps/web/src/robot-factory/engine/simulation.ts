@@ -19,12 +19,15 @@ import {
   isItemId,
 } from './config'
 import type { BuildableFacilityType, FacilityType, ItemId, RecipeDefinition } from './config'
+import { createInitialOnboardingState, syncOnboardingProgress } from './onboarding'
+import type { FeatureTutorialId, OnboardingStatus } from './onboarding'
 import { computeRobotPath } from './pathfinding'
 import type {
   ActionResult,
   CompletedRobotCall,
   EfficiencySnapshot,
   Facility,
+  FacilityGroup,
   FactoryEvent,
   FactoryMetricsSummary,
   FactoryState,
@@ -87,6 +90,7 @@ export function createRobot(seq: number, x: number, y: number): Robot {
     cargo: {},
     state: 'idle',
     currentTaskLabel: '待機中',
+    groupId: null,
     assignment: null,
     activeAction: null,
     lastError: null,
@@ -140,7 +144,6 @@ export function createInitialFactoryState(): FactoryState {
   const warehouse = createFacility('warehouse_1', '倉庫 #1', 'warehouse', 8, 9)
   const delivery = createFacility('delivery_1', '納品所 #1', 'delivery', 12, 10)
   const robot1 = createRobot(1, 11, 10)
-  robot1.assignment = { file: 'tasks.py', func: 'mine_and_deliver' }
 
   const initialRecipes = RECIPES.filter(r => r.purchaseCost === 0 && r.unlockRevenue <= 0).map(r => r.id)
 
@@ -150,12 +153,14 @@ export function createInitialFactoryState(): FactoryState {
     totalRevenue: 0,
     robots: [robot1],
     facilities: [...initialMines, warehouse, delivery],
+    facilityGroups: [],
     unlockedRecipes: initialRecipes,
     unlockedMilestones: [],
     completedAchievements: [],
     files: { ...STARTER_FILES },
     nextRobotSeq: 2,
     nextFacilitySeq: 2,
+    nextGroupSeq: 1,
     deliveredTotal: 0,
     deliveredByItem: {},
     smeltedTotal: 0,
@@ -164,8 +169,9 @@ export function createInitialFactoryState(): FactoryState {
     maxBulkDelivery: 0,
     movedOnce: false,
     recentDeliveries: [],
-    events: [{ timeSec: 0, text: '自律工場を起動しました。「main.py を実行」またはロボットへ関数を割り当てて動かそう！', kind: 'info' }],
+    events: [{ timeSec: 0, text: '自律工場を起動しました。ガイドに従って「▶ main.py を実行」で R-1 を動かそう！', kind: 'info' }],
     comparisonBaseline: null,
+    onboarding: createInitialOnboardingState('active'),
   }
 }
 
@@ -185,6 +191,10 @@ export function cloneFactoryState(state: FactoryState): FactoryState {
       inputInventory: { ...f.inputInventory },
       outputInventory: { ...f.outputInventory },
     })),
+    facilityGroups: state.facilityGroups.map(g => ({
+      ...g,
+      facilityIds: [...g.facilityIds],
+    })),
     unlockedRecipes: [...state.unlockedRecipes],
     unlockedMilestones: [...state.unlockedMilestones],
     completedAchievements: [...state.completedAchievements],
@@ -193,6 +203,11 @@ export function cloneFactoryState(state: FactoryState): FactoryState {
     recentDeliveries: [...state.recentDeliveries],
     events: [...state.events],
     comparisonBaseline: state.comparisonBaseline ? { ...state.comparisonBaseline } : null,
+    onboarding: {
+      ...state.onboarding,
+      dismissedFeatureTutorials: [...state.onboarding.dismissedFeatureTutorials],
+      completedFeatureTutorials: [...state.onboarding.completedFeatureTutorials],
+    },
   }
 }
 
@@ -233,6 +248,7 @@ export function purchaseFacility(
   const created = createFacility(`${type}_${seq}`, `${spec.label} #${sameTypeCount}`, type, x, y)
   next.facilities.push(created)
   pushEvent(next, `${created.name} を (${x}, ${y}) に建設しました（-${spec.cost} Cr）`, 'info')
+  syncOnboardingProgress(next)
   return { state: next, facility: created, error: null }
 }
 
@@ -266,8 +282,230 @@ export function removeFacility(
   const next = cloneFactoryState(state)
   const refund = FACILITY_CATALOG[existing.type].cost
   next.facilities = next.facilities.filter(f => f.id !== facilityId)
+  for (const group of next.facilityGroups) {
+    if (group.facilityIds.includes(facilityId)) {
+      group.facilityIds = group.facilityIds.filter(id => id !== facilityId)
+    }
+  }
   next.money += refund
   pushEvent(next, `${existing.name} を撤去しました（+${refund} Cr 返金）`, 'info')
+  return { state: next, error: null }
+}
+
+const MAX_GROUP_NAME_LEN = 40
+
+function normalizeGroupName(rawName: string): { name: string | null; error: string | null } {
+  const name = rawName.trim()
+  if (!name) return { name: null, error: 'グループ名を入力してください。' }
+  if (name.length > MAX_GROUP_NAME_LEN) {
+    return { name: null, error: `グループ名は ${MAX_GROUP_NAME_LEN} 文字以内にしてください。` }
+  }
+  return { name, error: null }
+}
+
+export function createFacilityGroup(
+  state: FactoryState,
+  rawName: string,
+): { state: FactoryState; group: FacilityGroup | null; error: string | null } {
+  const { name, error } = normalizeGroupName(rawName)
+  if (!name) return { state, group: null, error }
+  if (state.facilityGroups.some(g => g.name === name)) {
+    return { state, group: null, error: `グループ「${name}」はすでに存在します。` }
+  }
+  const next = cloneFactoryState(state)
+  const seq = next.nextGroupSeq
+  next.nextGroupSeq += 1
+  const created: FacilityGroup = { id: `group_${seq}`, name, facilityIds: [] }
+  next.facilityGroups.push(created)
+  pushEvent(next, `設備グループ「${created.name}」を作成しました`, 'info')
+  return { state: next, group: created, error: null }
+}
+
+export function renameFacilityGroup(
+  state: FactoryState,
+  groupId: string,
+  rawName: string,
+): { state: FactoryState; error: string | null } {
+  const existing = state.facilityGroups.find(g => g.id === groupId)
+  if (!existing) return { state, error: '対象のグループが見つかりません。' }
+  const { name, error } = normalizeGroupName(rawName)
+  if (!name) return { state, error }
+  if (existing.name === name) return { state, error: null }
+  if (state.facilityGroups.some(g => g.id !== groupId && g.name === name)) {
+    return { state, error: `グループ「${name}」はすでに存在します。` }
+  }
+  const next = cloneFactoryState(state)
+  const target = next.facilityGroups.find(g => g.id === groupId)!
+  const prevName = target.name
+  target.name = name
+  pushEvent(next, `設備グループ「${prevName}」を「${name}」に変更しました`, 'info')
+  return { state: next, error: null }
+}
+
+export function deleteFacilityGroup(
+  state: FactoryState,
+  groupId: string,
+): { state: FactoryState; error: string | null } {
+  const existing = state.facilityGroups.find(g => g.id === groupId)
+  if (!existing) return { state, error: '対象のグループが見つかりません。' }
+  const next = cloneFactoryState(state)
+  next.facilityGroups = next.facilityGroups.filter(g => g.id !== groupId)
+  for (const robot of next.robots) {
+    if (robot.groupId === groupId) {
+      robot.groupId = null
+    }
+  }
+  pushEvent(next, `設備グループ「${existing.name}」を削除しました`, 'info')
+  return { state: next, error: null }
+}
+
+export type BulkRobotOpResult = Readonly<{
+  state: FactoryState
+  succeeded: readonly string[]
+  failed: readonly { robotId: string; reason: string }[]
+}>
+
+export function bulkAssignRobotGroup(
+  state: FactoryState,
+  robotIds: readonly string[],
+  groupId: string | null,
+): BulkRobotOpResult {
+  const uniqueIds = Array.from(new Set(robotIds))
+  if (uniqueIds.length === 0) {
+    return { state, succeeded: [], failed: [] }
+  }
+  const targetGroup = groupId !== null
+    ? state.facilityGroups.find(g => g.id === groupId) ?? null
+    : null
+  if (groupId !== null && !targetGroup) {
+    return {
+      state,
+      succeeded: [],
+      failed: uniqueIds.map(robotId => ({ robotId, reason: '対象のグループが見つかりません' })),
+    }
+  }
+  const next = cloneFactoryState(state)
+  const succeeded: string[] = []
+  const failed: { robotId: string; reason: string }[] = []
+  for (const robotId of uniqueIds) {
+    const robot = next.robots.find(r => r.id === robotId)
+    if (!robot) {
+      failed.push({ robotId, reason: 'ロボットが見つかりません' })
+      continue
+    }
+    robot.groupId = groupId
+    succeeded.push(robotId)
+  }
+  if (succeeded.length > 0) {
+    if (targetGroup) {
+      pushEvent(next, `${succeeded.length}台のロボットをグループ「${targetGroup.name}」に所属させました`, 'info')
+    } else {
+      pushEvent(next, `${succeeded.length}台のロボットのグループ所属を解除しました`, 'info')
+    }
+  }
+  return { state: succeeded.length > 0 ? next : state, succeeded, failed }
+}
+
+/**
+ * Updates `assignment` for selected robots WITHOUT starting, restarting, or resetting their active action/cargo.
+ */
+export function bulkAssignRobotProgram(
+  state: FactoryState,
+  robotIds: readonly string[],
+  assignment: ProgramAssignment | null,
+): BulkRobotOpResult {
+  const uniqueIds = Array.from(new Set(robotIds))
+  if (uniqueIds.length === 0) {
+    return { state, succeeded: [], failed: [] }
+  }
+  const next = cloneFactoryState(state)
+  const succeeded: string[] = []
+  const failed: { robotId: string; reason: string }[] = []
+  for (const robotId of uniqueIds) {
+    const robot = next.robots.find(r => r.id === robotId)
+    if (!robot) {
+      failed.push({ robotId, reason: 'ロボットが見つかりません' })
+      continue
+    }
+    robot.assignment = assignment ? { ...assignment } : null
+    if (!robot.activeAction && robot.state === 'idle') {
+      robot.currentTaskLabel = assignment ? `割当済 (${assignment.file}:${assignment.func})` : '未割当'
+    }
+    succeeded.push(robotId)
+  }
+  if (succeeded.length > 0) {
+    pushEvent(
+      next,
+      assignment
+        ? `${succeeded.length}台に ${assignment.file}:${assignment.func}() を割り当てました`
+        : `${succeeded.length}台のプログラム割当を解除しました`,
+      'info',
+    )
+  }
+  return { state: succeeded.length > 0 ? next : state, succeeded, failed }
+}
+
+export function assignRobotGroup(
+  state: FactoryState,
+  robotId: string,
+  groupId: string | null,
+): { state: FactoryState; error: string | null } {
+  const existingRobot = state.robots.find(r => r.id === robotId)
+  if (!existingRobot) return { state, error: '対象のロボットが見つかりません。' }
+  const targetGroup = groupId !== null
+    ? state.facilityGroups.find(g => g.id === groupId) ?? null
+    : null
+  if (groupId !== null && !targetGroup) {
+    return { state, error: '対象のグループが見つかりません。' }
+  }
+  if (existingRobot.groupId === groupId) {
+    return { state, error: null }
+  }
+  const next = cloneFactoryState(state)
+  const robot = next.robots.find(r => r.id === robotId)!
+  robot.groupId = groupId
+  if (targetGroup) {
+    pushEvent(next, `${robot.name} をグループ「${targetGroup.name}」に所属させました`, 'info')
+  } else {
+    pushEvent(next, `${robot.name} のグループ所属を解除しました`, 'info')
+  }
+  return { state: next, error: null }
+}
+
+export function addFacilityToGroup(
+  state: FactoryState,
+  groupId: string,
+  facilityId: string,
+): { state: FactoryState; error: string | null } {
+  const existingGroup = state.facilityGroups.find(g => g.id === groupId)
+  if (!existingGroup) return { state, error: '対象のグループが見つかりません。' }
+  if (!state.facilities.some(f => f.id === facilityId)) {
+    return { state, error: '対象の設備が見つかりません。' }
+  }
+  if (existingGroup.facilityIds.includes(facilityId)) {
+    return { state, error: null }
+  }
+  const next = cloneFactoryState(state)
+  const target = next.facilityGroups.find(g => g.id === groupId)!
+  target.facilityIds.push(facilityId)
+  pushEvent(next, `設備グループ「${target.name}」を更新しました（${target.facilityIds.length}台）`, 'info')
+  return { state: next, error: null }
+}
+
+export function removeFacilityFromGroup(
+  state: FactoryState,
+  groupId: string,
+  facilityId: string,
+): { state: FactoryState; error: string | null } {
+  const existingGroup = state.facilityGroups.find(g => g.id === groupId)
+  if (!existingGroup) return { state, error: '対象のグループが見つかりません。' }
+  if (!existingGroup.facilityIds.includes(facilityId)) {
+    return { state, error: null }
+  }
+  const next = cloneFactoryState(state)
+  const target = next.facilityGroups.find(g => g.id === groupId)!
+  target.facilityIds = target.facilityIds.filter(id => id !== facilityId)
+  pushEvent(next, `設備グループ「${target.name}」を更新しました（${target.facilityIds.length}台）`, 'info')
   return { state: next, error: null }
 }
 
@@ -338,6 +576,68 @@ export function assignRobotProgram(
   robot.lastError = null
   robot.state = 'idle'
   robot.currentTaskLabel = assignment ? `${assignment.file}:${assignment.func}` : '未割当'
+  syncOnboardingProgress(next)
+  return next
+}
+
+export function resetOnboardingRunCounter(state: FactoryState): FactoryState {
+  const next = cloneFactoryState(state)
+  next.onboarding.deliveriesInCurrentRun = 0
+  return next
+}
+
+export function recordOnboardingCrossFileImport(state: FactoryState): FactoryState {
+  if (state.onboarding.usedCrossFileImport) return state
+  const next = cloneFactoryState(state)
+  next.onboarding.usedCrossFileImport = true
+  syncOnboardingProgress(next)
+  return next
+}
+
+export function updateOnboardingStatus(
+  state: FactoryState,
+  status: OnboardingStatus,
+  restartFromBeginning = false,
+): FactoryState {
+  const next = cloneFactoryState(state)
+  if (restartFromBeginning) {
+    next.onboarding = {
+      ...createInitialOnboardingState('active'),
+      step: 1,
+    }
+    pushEvent(next, 'チュートリアルを STEP 1 から再スタートしました（資金・設備・コードは保持されます）', 'info')
+  } else {
+    next.onboarding.status = status
+    if (status === 'completed') {
+      next.onboarding.step = 9
+      pushEvent(next, 'チュートリアル完了！自由な自律工場運営をスタートしました。', 'achievement')
+      syncOnboardingProgress(next)
+    } else if (status === 'skipped') {
+      pushEvent(next, 'チュートリアルをスキップしました（ガイドタブからいつでも再開できます）', 'info')
+    } else if (status === 'paused') {
+      pushEvent(next, 'チュートリアルを一時中断しました（上部の再開ボタンから続けられます）', 'info')
+    } else if (status === 'active') {
+      syncOnboardingProgress(next)
+    }
+  }
+  return next
+}
+
+export function openFeatureTutorial(state: FactoryState, id: FeatureTutorialId): FactoryState {
+  const next = cloneFactoryState(state)
+  next.onboarding.activeFeatureTutorial = id
+  next.onboarding.dismissedFeatureTutorials = next.onboarding.dismissedFeatureTutorials.filter(x => x !== id)
+  return next
+}
+
+export function dismissFeatureTutorial(state: FactoryState, id: FeatureTutorialId): FactoryState {
+  const next = cloneFactoryState(state)
+  if (next.onboarding.activeFeatureTutorial === id) {
+    next.onboarding.activeFeatureTutorial = null
+  }
+  if (!next.onboarding.dismissedFeatureTutorials.includes(id)) {
+    next.onboarding.dismissedFeatureTutorials.push(id)
+  }
   return next
 }
 
@@ -452,6 +752,14 @@ export function beginRobotAction(
         robot.currentTaskLabel = `${targetLabel} に到着`
         robot.activeAction = null
         next.movedOnce = true
+        const ironMine = next.facilities.find(f => f.id === 'mine_iron')
+        if (ironMine && dist2D(robot.x, robot.y, ironMine.x, ironMine.y) <= ROBOT_INTERACT_RANGE) {
+          next.onboarding.arrivedAtIronMine = true
+        }
+        if (next.onboarding.usedCrossFileImport) {
+          next.onboarding.crossFileImportActionDone = true
+        }
+        syncOnboardingProgress(next)
         return { state: next, immediateResult: { ok: true, reason: 'ok', item: null, count: 0 } }
       }
       robot.state = 'moving'
@@ -463,6 +771,7 @@ export function beginRobotAction(
         waypointIndex: 0,
         targetLabel,
       }
+      syncOnboardingProgress(next)
       return { state: next, immediateResult: null }
     }
 
@@ -724,6 +1033,13 @@ export function advanceFactory(
       }
       if (arrived) {
         next.movedOnce = true
+        const ironMine = next.facilities.find(f => f.id === 'mine_iron')
+        if (ironMine && dist2D(robot.x, robot.y, ironMine.x, ironMine.y) <= ROBOT_INTERACT_RANGE) {
+          next.onboarding.arrivedAtIronMine = true
+        }
+        if (next.onboarding.usedCrossFileImport) {
+          next.onboarding.crossFileImportActionDone = true
+        }
         robot.activeAction = null
         robot.state = 'idle'
         robot.currentTaskLabel = `${action.targetLabel} に到着`
@@ -778,6 +1094,12 @@ export function advanceFactory(
         result = failResult('full')
       } else {
         addInventory(robot.cargo, mine.resource, 1)
+        if (mine.resource === 'iron_ore') {
+          next.onboarding.minedIronCount += 1
+        }
+        if (next.onboarding.usedCrossFileImport) {
+          next.onboarding.crossFileImportActionDone = true
+        }
         robot.currentTaskLabel = `${ITEMS[mine.resource].label} を採掘`
         result = { ok: true, reason: 'ok', item: mine.resource, count: 1 }
       }
@@ -795,6 +1117,9 @@ export function advanceFactory(
         } else {
           const taken = removeInventory(fac.outputInventory, targetItem, Math.min(action.count, free))
           addInventory(robot.cargo, targetItem, taken)
+          if (fac.type === 'warehouse' && taken > 0) {
+            next.onboarding.usedWarehouseTake = true
+          }
           robot.currentTaskLabel = `${ITEMS[targetItem].label} ×${taken} 取得`
           result = { ok: true, reason: 'ok', item: targetItem, count: taken }
         }
@@ -811,6 +1136,16 @@ export function advanceFactory(
           const qty = removeInventory(robot.cargo, targetItem, action.count)
           commitDelivery(next, targetItem, qty)
           if (qty > next.maxBulkDelivery) next.maxBulkDelivery = qty
+          next.onboarding.deliveriesInCurrentRun += 1
+          if (next.onboarding.deliveriesInCurrentRun > next.onboarding.maxDeliveriesInSingleRun) {
+            next.onboarding.maxDeliveriesInSingleRun = next.onboarding.deliveriesInCurrentRun
+          }
+          if (robot.assignment && robot.assignment.func !== '<script>') {
+            next.onboarding.namedFunctionDelivered = true
+          }
+          if (next.onboarding.usedCrossFileImport) {
+            next.onboarding.crossFileImportActionDone = true
+          }
           robot.currentTaskLabel = `${ITEMS[targetItem].label} ×${qty} 納品`
           result = { ok: true, reason: 'ok', item: targetItem, count: qty }
         } else {
@@ -821,6 +1156,9 @@ export function advanceFactory(
           } else {
             const moved = removeInventory(robot.cargo, targetItem, Math.min(action.count, free))
             addInventory(targetInv, targetItem, moved)
+            if (fac.type === 'warehouse' && moved > 0) {
+              next.onboarding.usedWarehousePut = true
+            }
             robot.currentTaskLabel = `${ITEMS[targetItem].label} ×${moved} 搬入`
             result = { ok: true, reason: 'ok', item: targetItem, count: moved }
           }
@@ -863,6 +1201,16 @@ export function advanceFactory(
         } else {
           commitDelivery(next, action.item, qty)
           if (qty > next.maxBulkDelivery) next.maxBulkDelivery = qty
+          next.onboarding.deliveriesInCurrentRun += 1
+          if (next.onboarding.deliveriesInCurrentRun > next.onboarding.maxDeliveriesInSingleRun) {
+            next.onboarding.maxDeliveriesInSingleRun = next.onboarding.deliveriesInCurrentRun
+          }
+          if (robot.assignment && robot.assignment.func !== '<script>') {
+            next.onboarding.namedFunctionDelivered = true
+          }
+          if (next.onboarding.usedCrossFileImport) {
+            next.onboarding.crossFileImportActionDone = true
+          }
           robot.currentTaskLabel = `${ITEMS[action.item].label} ×${qty} 納品`
           result = { ok: true, reason: 'ok', item: action.item, count: qty }
         }
@@ -881,6 +1229,16 @@ export function advanceFactory(
           result = failResult('empty')
         } else {
           if (totalDelivered > next.maxBulkDelivery) next.maxBulkDelivery = totalDelivered
+          next.onboarding.deliveriesInCurrentRun += 1
+          if (next.onboarding.deliveriesInCurrentRun > next.onboarding.maxDeliveriesInSingleRun) {
+            next.onboarding.maxDeliveriesInSingleRun = next.onboarding.deliveriesInCurrentRun
+          }
+          if (robot.assignment && robot.assignment.func !== '<script>') {
+            next.onboarding.namedFunctionDelivered = true
+          }
+          if (next.onboarding.usedCrossFileImport) {
+            next.onboarding.crossFileImportActionDone = true
+          }
           robot.currentTaskLabel = `合計 ${totalDelivered} 個を納品`
           result = { ok: true, reason: 'ok', item: lastDeliveredItem, count: totalDelivered }
         }
@@ -1050,6 +1408,9 @@ function syncProgressUnlocksAndAchievements(state: FactoryState): void {
       pushEvent(state, `実績達成「${ach.title}」！`, 'achievement')
     }
   }
+
+  // 3. Onboarding behavioral progression
+  syncOnboardingProgress(state)
 }
 
 export function buildPythonSnapshot(state: FactoryState): PythonFactorySnapshot {
@@ -1076,6 +1437,7 @@ export function buildPythonSnapshot(state: FactoryState): PythonFactorySnapshot 
       capacity: r.capacity,
       cargo: Object.fromEntries(Object.entries(r.cargo).filter(([, v]) => (v ?? 0) > 0) as [string, number][]),
       state: r.state,
+      group_id: r.groupId && state.facilityGroups.some(g => g.id === r.groupId) ? r.groupId : null,
       assignment: r.assignment ? `${r.assignment.file}:${r.assignment.func}` : null,
     })),
     facilities: state.facilities.map(f => {
@@ -1102,5 +1464,21 @@ export function buildPythonSnapshot(state: FactoryState): PythonFactorySnapshot 
         recipe: f.activeRecipeId,
       }
     }),
+    groups: Object.fromEntries(
+      state.facilityGroups.map(g => [
+        g.name,
+        g.facilityIds.filter(fid => state.facilities.some(f => f.id === fid)),
+      ]),
+    ),
+    groups_by_id: Object.fromEntries(
+      state.facilityGroups.map(g => [
+        g.id,
+        {
+          id: g.id,
+          name: g.name,
+          facility_ids: g.facilityIds.filter(fid => state.facilities.some(f => f.id === fid)),
+        },
+      ]),
+    ),
   }
 }

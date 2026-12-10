@@ -21,6 +21,7 @@ import itertools
 import json
 import math
 import random
+import symtable
 import sys
 import types
 
@@ -36,7 +37,8 @@ _SHARED_DATA = {}
 _VIRTUAL_FILES = {}
 _PLAYER_MODULE_NAMES = set()
 _ASYNC_FN_NAMES = set()
-_SNAPSHOT = {"time": 0, "money": 0, "total_revenue": 0, "recipes": [], "robots": [], "facilities": []}
+_ACTIVE_ENTRY_FILE = "main.py"
+_SNAPSHOT = {"time": 0, "money": 0, "total_revenue": 0, "recipes": [], "robots": [], "facilities": [], "groups": {}, "groups_by_id": {}}
 _PENDING_FUTURES = {}
 _ROBOT_TASKS = {}
 _NEXT_CALL_ID = 1
@@ -150,11 +152,48 @@ def _validate_ast(tree, filename):
         elif isinstance(node, ast.Name) and node.id.startswith("__") and node.id not in ("__name__",):
             raise _SandboxError(f"{filename}: 保護された識別子 '{node.id}' は使用できません")
 
+def _assigned_names(scope):
+    names = {
+        symbol.get_name()
+        for symbol in scope.get_symbols()
+        if symbol.is_assigned() or symbol.is_parameter()
+        or (scope.get_type() != symtable.SymbolTableType.MODULE and symbol.is_imported())
+    }
+    for child in scope.get_children():
+        names.update(_assigned_names(child))
+    return names
+
+def _player_import_aliases(tree, filename):
+    aliases = {
+        alias.asname: alias.name
+        for node in tree.body
+        if isinstance(node, ast.ImportFrom) and node.level == 0 and f"{node.module}.py" in _VIRTUAL_FILES
+        for alias in node.names
+        if alias.asname
+    }
+    if not aliases:
+        return aliases
+    # Infer only aliases with a single import site and no other known binding.
+    import_counts = collections.Counter(
+        alias.asname or alias.name.split(".")[0]
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Import, ast.ImportFrom))
+        for alias in node.names
+    )
+    if import_counts["*"]:
+        return {}
+    rebound = _assigned_names(symtable.symtable(_VIRTUAL_FILES[filename], filename, "exec"))
+    return {
+        name: target for name, target in aliases.items()
+        if import_counts[name] == 1 and name not in rebound
+    }
+
 def _collect_async_functions(trees_by_file):
     fn_calls = {}
     async_names = set()
 
-    for tree in trees_by_file.values():
+    for filename, tree in trees_by_file.items():
+        import_aliases = _player_import_aliases(tree, filename)
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 calls = set()
@@ -164,7 +203,8 @@ def _collect_async_functions(trees_by_file):
                         if isinstance(sub.func, ast.Attribute) and sub.func.attr in ROBOT_ACTION_METHODS:
                             direct_action = True
                         elif isinstance(sub.func, ast.Name):
-                            calls.add(sub.func.id)
+                            name = sub.func.id
+                            calls.update((name, import_aliases.get(name, name)))
                         elif isinstance(sub.func, ast.Attribute):
                             calls.add(sub.func.attr)
                 fn_calls.setdefault(node.name, set()).update(calls)
@@ -183,8 +223,9 @@ def _collect_async_functions(trees_by_file):
     return async_names
 
 class _RobotCodeTransformer(ast.NodeTransformer):
-    def __init__(self, async_names):
+    def __init__(self, async_names, import_aliases):
         self.async_names = async_names
+        self.import_aliases = import_aliases
         self._in_async = False
 
     def _guard_stmt(self):
@@ -244,8 +285,9 @@ class _RobotCodeTransformer(ast.NodeTransformer):
         should_await = False
         if isinstance(node.func, ast.Attribute) and (node.func.attr in ROBOT_ACTION_METHODS or node.func.attr in self.async_names):
             should_await = True
-        elif isinstance(node.func, ast.Name) and node.func.id in self.async_names:
-            should_await = True
+        elif isinstance(node.func, ast.Name):
+            name = node.func.id
+            should_await = name in self.async_names or self.import_aliases.get(name) in self.async_names
         if should_await:
             wrapped = ast.Await(
                 value=ast.Call(
@@ -275,10 +317,12 @@ class _PlayerModuleLoader(importlib.abc.Loader):
         code = _VIRTUAL_FILES[self.filename]
         tree = ast.parse(code, filename=self.filename, mode="exec")
         _validate_ast(tree, self.filename)
-        transformed = _RobotCodeTransformer(_ASYNC_FN_NAMES).visit(tree)
+        transformed = _RobotCodeTransformer(_ASYNC_FN_NAMES, _player_import_aliases(tree, self.filename)).visit(tree)
         ast.fix_missing_locations(transformed)
         compiled = compile(transformed, self.filename, "exec")
         exec(compiled, module.__dict__, module.__dict__)
+        if self.filename != _ACTIVE_ENTRY_FILE:
+            _js_emit(json.dumps({"type": "crossFileImport", "file": self.filename}, ensure_ascii=False))
 
 class _PlayerModuleFinder(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path, target=None):
@@ -433,6 +477,56 @@ def _nearest_facility_id(robot_id, ftype):
             best = f["id"]
     return best
 
+class GroupProxy:
+    def __init__(self, robot_id):
+        self._robot_id = robot_id
+    def _group_data(self):
+        rb = next((r for r in _SNAPSHOT["robots"] if r["id"] == self._robot_id), None)
+        if not rb:
+            return None
+        gid = rb.get("group_id")
+        if not gid:
+            return None
+        return _SNAPSHOT.get("groups_by_id", {}).get(gid)
+    def _member_facilities(self, ftype=None):
+        g = self._group_data()
+        if not g:
+            return []
+        fac_by_id = {f["id"]: f for f in _SNAPSHOT["facilities"]}
+        out = []
+        for fid in g.get("facility_ids", []):
+            f = fac_by_id.get(fid)
+            if f is not None and (ftype is None or f["type"] == ftype):
+                out.append(FacilityProxy(fid))
+        return out
+    @property
+    def name(self):
+        g = self._group_data()
+        return g["name"] if g else ""
+    @property
+    def facilities(self):
+        return self._member_facilities()
+    @property
+    def mines(self):
+        return self._member_facilities("mine")
+    @property
+    def smelters(self):
+        return self._member_facilities("smelter")
+    @property
+    def warehouses(self):
+        return self._member_facilities("warehouse")
+    @property
+    def assemblers(self):
+        return self._member_facilities("assembler")
+    @property
+    def deliveries(self):
+        return self._member_facilities("delivery")
+    def __bool__(self):
+        return self._group_data() is not None
+    def __repr__(self):
+        g = self._group_data()
+        return f"Group({g['name']!r}, facilities={len(self.facilities)})" if g else "Group(None)"
+
 class RobotProxy:
     def __init__(self, robot_id):
         self._id = robot_id
@@ -467,6 +561,9 @@ class RobotProxy:
     def state(self):
         d = self._data()
         return d["state"] if d else "idle"
+    @property
+    def group(self):
+        return GroupProxy(self._id)
     def cargo_count(self, item=None):
         c = self.cargo
         return c.get(item, 0) if item else sum(c.values())
@@ -578,6 +675,14 @@ class FactoryProxy:
     def get_facility(self, id_or_name):
         fid = _resolve_facility_id(id_or_name)
         return FacilityProxy(fid) if fid else None
+    def get_group(self, name):
+        if not isinstance(name, str):
+            return []
+        ids = _SNAPSHOT.get("groups", {}).get(name)
+        if not ids:
+            return []
+        existing = {f["id"] for f in _SNAPSHOT["facilities"]}
+        return [FacilityProxy(fid) for fid in ids if fid in existing]
     def distance(self, a, b):
         return math.hypot(a.x - b.x, a.y - b.y)
     def assign(self, robot, fn):
@@ -694,25 +799,87 @@ def _cmd_start_all_assigned(assignments_json, files_json, snap_json):
         except Exception as err:
             _js_emit(json.dumps({"type": "robotError", "robotId": rid, "message": f"{type(err).__name__}: {err}"}, ensure_ascii=False))
 
+def _has_top_level_setup(tree):
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "setup":
+            return True
+    return False
+
+def _compile_script_entry(entry_file, code):
+    tree = ast.parse(code, filename=entry_file, mode="exec")
+    _validate_ast(tree, entry_file)
+    wrapper = ast.AsyncFunctionDef(
+        name="__script_entry__",
+        args=ast.arguments(
+            posonlyargs=[],
+            args=[ast.arg(arg="robot"), ast.arg(arg="factory")],
+            kwonlyargs=[],
+            kw_defaults=[],
+            defaults=[],
+        ),
+        body=tree.body if tree.body else [ast.Pass()],
+        decorator_list=[],
+    )
+    module_tree = ast.Module(body=[wrapper], type_ignores=[])
+    transformed = _RobotCodeTransformer(
+        _ASYNC_FN_NAMES | {"__script_entry__"}, _player_import_aliases(tree, entry_file)
+    ).visit(module_tree)
+    ast.fix_missing_locations(transformed)
+    ns = {
+        "__builtins__": _SAFE_BUILTINS,
+        "__name__": "__script__",
+        "_source_file": entry_file,
+        "_step_guard": _step_guard,
+        "_maybe_await": _maybe_await,
+    }
+    exec(compile(transformed, entry_file, "exec"), ns, ns)
+    raw_fn = ns["__script_entry__"]
+
+    async def _entry(robot, factory):
+        ns["iron_mine"] = factory.get_facility("mine_iron")
+        ns["delivery"] = factory.deliveries[0] if factory.deliveries else None
+        ns["warehouse"] = factory.warehouses[0] if factory.warehouses else None
+        ns["smelter"] = factory.smelters[0] if factory.smelters else None
+        ns["assembler"] = factory.assemblers[0] if factory.assemblers else None
+        await raw_fn(robot, factory)
+
+    return _entry
+
 def _cmd_run_main(entry_file, files_json, snap_json):
-    global _SNAPSHOT
+    global _SNAPSHOT, _ACTIVE_ENTRY_FILE
     _SNAPSHOT = json.loads(snap_json)
+    _ACTIVE_ENTRY_FILE = entry_file
     try:
-        _reload_virtual_files(json.loads(files_json))
-        mod_name = entry_file[:-3] if entry_file.endswith(".py") else entry_file
-        mod = importlib.import_module(mod_name)
-        pending = {}
-        setup_fn = getattr(mod, "setup", None)
-        if callable(setup_fn):
-            _reset_steps("__main__")
-            token = _CURRENT_ROBOT.set("__main__")
-            try:
-                setup_fn(FactoryProxy(pending))
-            finally:
-                _CURRENT_ROBOT.reset(token)
-        for rid, (file_name, func_name, fn) in pending.items():
-            _launch_robot_task(rid, file_name, func_name, fn)
-        _js_emit(json.dumps({"type": "mainResult", "ok": True, "assignedCount": len(pending), "error": None}, ensure_ascii=False))
+        files_dict = json.loads(files_json)
+        _reload_virtual_files(files_dict)
+        code = files_dict.get(entry_file, "")
+        parsed = ast.parse(code, filename=entry_file, mode="exec")
+        _validate_ast(parsed, entry_file)
+
+        if _has_top_level_setup(parsed):
+            mod_name = entry_file[:-3] if entry_file.endswith(".py") else entry_file
+            mod = importlib.import_module(mod_name)
+            pending = {}
+            setup_fn = getattr(mod, "setup", None)
+            if callable(setup_fn):
+                _reset_steps("__main__")
+                token = _CURRENT_ROBOT.set("__main__")
+                try:
+                    setup_fn(FactoryProxy(pending))
+                finally:
+                    _CURRENT_ROBOT.reset(token)
+            for rid, (file_name, func_name, fn) in pending.items():
+                _launch_robot_task(rid, file_name, func_name, fn)
+            _js_emit(json.dumps({"type": "mainResult", "ok": True, "assignedCount": len(pending), "error": None}, ensure_ascii=False))
+        else:
+            # 1-line / beginner script mode: execute top-level statements directly on R-1
+            robots = _SNAPSHOT.get("robots") or []
+            if not robots:
+                raise _SandboxError("実行対象のロボットが見つかりません")
+            target_rid = robots[0]["id"]
+            script_fn = _compile_script_entry(entry_file, code)
+            _launch_robot_task(target_rid, entry_file, "<script>", script_fn)
+            _js_emit(json.dumps({"type": "mainResult", "ok": True, "assignedCount": 1, "error": None}, ensure_ascii=False))
     except SyntaxError as err:
         _js_emit(json.dumps({"type": "mainResult", "ok": False, "assignedCount": 0, "error": f"構文エラー ({err.filename}:{err.lineno}): {err.msg}"}, ensure_ascii=False))
     except Exception as err:

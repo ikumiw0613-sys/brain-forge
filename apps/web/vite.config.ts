@@ -9,7 +9,10 @@ const pyodideDir = dirname(fileURLToPath(import.meta.resolve('pyodide/pyodide.mj
 const pyodideFiles = ['pyodide.mjs', 'pyodide.asm.mjs', 'pyodide.asm.wasm', 'python_stdlib.zip', 'pyodide-lock.json']
 
 export default defineConfig(({ command, mode, isPreview }) => ({
-  define: { __DEV_SORTING_JUDGE__: command === 'serve' && !isPreview && (mode === 'development' || process.env.VITEST === 'true') },
+  define: {
+    __DEV_SORTING_JUDGE__: command === 'serve' && !isPreview && (mode === 'development' || process.env.VITEST === 'true'),
+    __ROBOT_PLAYTEST__: command === 'serve' && !isPreview && (mode === 'development' || mode === 'test'),
+  },
   plugins: [
     command === 'serve' && mode === 'development' && !isPreview && sortingJudgeProxy(resolve(import.meta.dirname, '../api')),
     react(),
