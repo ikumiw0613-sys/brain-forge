@@ -8,6 +8,7 @@ export const INITIAL_MONEY = 180
 export const ROBOT_BASE_SPEED = 4.5 // グリッド/秒
 export const ROBOT_INITIAL_CAPACITY = 3
 export const ROBOT_INTERACT_RANGE = 1.65 // 設備中心からの作業可能距離（グリッド単位）
+export const MAX_ROBOT_PYTHON_SOURCE_LENGTH = 20_000
 
 // 各基本動作の作業時間（ゲーム内秒）
 export const ACTION_DURATIONS = {

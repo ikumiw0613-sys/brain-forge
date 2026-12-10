@@ -12,6 +12,7 @@
     "lint": "pnpm --filter @brain-forge/web lint",
     "typecheck": "pnpm contracts:check && pnpm --filter @brain-forge/web typecheck",
     "test:web": "pnpm --filter @brain-forge/web test",
+    "test:robot-playtest": "node scripts/robot-playtest.mjs",
     "contracts:export": "uv run --directory apps/api --locked python ../../packages/contracts/export_openapi.py",
     "contracts:generate": "openapi-typescript packages/contracts/openapi.json --immutable --default-non-nullable false -o packages/contracts/openapi.d.ts",
     "contracts:check": "pnpm contracts:generate --check",
@@ -21,6 +22,7 @@
     "verify": "pnpm lint && pnpm contracts:verify && pnpm --filter @brain-forge/web typecheck && pnpm test:web && pnpm test:api && pnpm build"
   },
   "devDependencies": {
-    "openapi-typescript": "7.13.0"
+    "openapi-typescript": "7.13.0",
+    "playwright": "1.64.0"
   }
 }

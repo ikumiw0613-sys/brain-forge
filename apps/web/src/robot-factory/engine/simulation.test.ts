@@ -225,4 +225,25 @@ describe('Robot Factory simulation engine', () => {
     expect(restoreFactoryState({ version: 99 })).toBeNull()
     clearFactoryState()
   })
+
+  it('isolates playtest saves, recovery and reset from the normal save', () => {
+    const normal = createInitialFactoryState()
+    const test = createInitialFactoryState()
+    normal.files['main.py'] = '# normal'
+    test.files['main.py'] = '# test'
+    try {
+      expect(saveFactoryState(normal)).toBe(true)
+      expect(loadFactoryState(true).restored).toBe(false)
+      expect(saveFactoryState(test, true)).toBe(true)
+      expect(loadFactoryState(true).state.files['main.py']).toBe('# test')
+      window.sessionStorage.setItem(ROBOT_FACTORY_SAVE_KEY, '{bad')
+      expect(loadFactoryState(true).restored).toBe(false)
+      clearFactoryState(true)
+      expect(window.sessionStorage.getItem(ROBOT_FACTORY_SAVE_KEY)).toBeNull()
+      expect(loadFactoryState().state.files['main.py']).toBe('# normal')
+    } finally {
+      clearFactoryState(true)
+      clearFactoryState()
+    }
+  })
 })

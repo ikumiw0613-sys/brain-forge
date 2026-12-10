@@ -41,10 +41,13 @@ export type BulkActionFeedback = Readonly<{
 
 const SIM_STEP_MS = 50
 
-export function useRobotFactory(runtimeFactory?: (callbacks: RobotRuntimeCallbacks) => RobotPythonRuntime) {
+export function useRobotFactory(
+  runtimeFactory?: (callbacks: RobotRuntimeCallbacks) => RobotPythonRuntime,
+  playtest = false,
+) {
   const initialRef = useRef<{ state: FactoryState; restored: boolean } | null>(null)
   if (!initialRef.current) {
-    initialRef.current = loadFactoryState()
+    initialRef.current = loadFactoryState(playtest)
   }
 
   const [state, setState] = useState<FactoryState>(() => initialRef.current!.state)
@@ -71,10 +74,10 @@ export function useRobotFactory(runtimeFactory?: (callbacks: RobotRuntimeCallbac
     stateRef.current = next
     setState(next)
     if (persistNow) {
-      saveFactoryState(next)
+      saveFactoryState(next, playtest)
       lastAutosaveSecRef.current = next.timeSec
     }
-  }, [])
+  }, [playtest])
 
   useEffect(() => {
     const callbacks: RobotRuntimeCallbacks = {
@@ -163,12 +166,12 @@ export function useRobotFactory(runtimeFactory?: (callbacks: RobotRuntimeCallbac
       }
 
       if (next.timeSec - lastAutosaveSecRef.current >= 12) {
-        saveFactoryState(next)
+        saveFactoryState(next, playtest)
         lastAutosaveSecRef.current = next.timeSec
       }
     }, SIM_STEP_MS)
     return () => window.clearInterval(timer)
-  }, [speed])
+  }, [speed, playtest])
 
   const saveFile = useCallback((fileName: string, content: string) => {
     const next: FactoryState = {
@@ -519,14 +522,14 @@ export function useRobotFactory(runtimeFactory?: (callbacks: RobotRuntimeCallbac
   }, [commit])
 
   const manualSave = useCallback(() => {
-    const ok = saveFactoryState(stateRef.current)
+    const ok = saveFactoryState(stateRef.current, playtest)
     flashNotice(ok ? '進行状況とPythonファイルを保存しました' : '保存に失敗しました')
     return ok
-  }, [flashNotice])
+  }, [flashNotice, playtest])
 
   const resetGame = useCallback(() => {
     runtimeRef.current?.stopAll(true)
-    clearFactoryState()
+    clearFactoryState(playtest)
     const fresh = createInitialFactoryState()
     setMainError(null)
     setActionError(null)
@@ -534,10 +537,11 @@ export function useRobotFactory(runtimeFactory?: (callbacks: RobotRuntimeCallbac
     commit(fresh, false)
     runtimeRef.current?.syncSnapshot(buildPythonSnapshot(fresh))
     flashNotice('工場とプログラムを初期状態にリセットしました')
-  }, [commit, flashNotice])
+  }, [commit, flashNotice, playtest])
 
   return {
     state,
+    getState: () => stateRef.current,
     speed,
     setSpeed,
     pythonStatus,

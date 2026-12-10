@@ -39,6 +39,8 @@ const ROBOT_API_COMPLETIONS: readonly PythonCompletionItem[] = [
   { label: 'warehouse', detail: '倉庫 #1（ショートカット）', info: '1行スクリプト用の倉庫オブジェクトです。', type: 'variable' },
 ]
 
+export type ExternalCodeEdits = { files: Record<string, string>; activeFile: string }
+
 export function CodeWorkspace({
   state,
   selectedRobotId,
@@ -49,7 +51,8 @@ export function CodeWorkspace({
   showFileTabs = true,
   showAssignBar = true,
   showAdvancedRunButtons = true,
-  externalCodeNonce = 0,
+  externalCodeEdits,
+  onExternalCodeEditsApplied,
   onSaveFile,
   onCreateFile,
   onDeleteFile,
@@ -67,7 +70,8 @@ export function CodeWorkspace({
   showFileTabs?: boolean
   showAssignBar?: boolean
   showAdvancedRunButtons?: boolean
-  externalCodeNonce?: number
+  externalCodeEdits?: ExternalCodeEdits
+  onExternalCodeEditsApplied?: (edits: ExternalCodeEdits) => void
   onSaveFile: (name: string, content: string) => void
   onCreateFile: (name: string) => { ok: boolean; name?: string; error?: string }
   onDeleteFile: (name: string) => boolean
@@ -100,11 +104,12 @@ export function CodeWorkspace({
   }, [state.files, activeFile])
 
   useEffect(() => {
-    if (externalCodeNonce > 0) {
-      setDrafts({ ...state.files })
-      setActiveFile('main.py')
+    if (externalCodeEdits) {
+      setDrafts(prev => ({ ...prev, ...externalCodeEdits.files }))
+      setActiveFile(externalCodeEdits.activeFile)
+      onExternalCodeEditsApplied?.(externalCodeEdits)
     }
-  }, [externalCodeNonce, state.files])
+  }, [externalCodeEdits, onExternalCodeEditsApplied])
 
   useEffect(() => {
     if (selectedRobotId && state.robots.some(r => r.id === selectedRobotId)) {

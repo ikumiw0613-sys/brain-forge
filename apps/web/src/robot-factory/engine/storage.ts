@@ -3,6 +3,7 @@ import {
   ITEM_IDS,
   MAP_HEIGHT,
   MAP_WIDTH,
+  MAX_ROBOT_PYTHON_SOURCE_LENGTH,
   ROBOT_BASE_SPEED,
   ROBOT_INITIAL_CAPACITY,
   STARTER_FILES,
@@ -182,7 +183,7 @@ export function restoreFactoryState(raw: unknown): FactoryState | null {
   if (data.files && typeof data.files === 'object') {
     for (const [name, content] of Object.entries(data.files)) {
       if (typeof name === 'string' && name.endsWith('.py') && typeof content === 'string') {
-        files[name] = content.slice(0, 20_000)
+        files[name] = content.slice(0, MAX_ROBOT_PYTHON_SOURCE_LENGTH)
       }
     }
   }
@@ -393,9 +394,10 @@ function sanitizeOnboarding(raw: unknown, deliveredTotal: number): OnboardingSta
   }
 }
 
-export function loadFactoryState(): { state: FactoryState; restored: boolean } {
+export function loadFactoryState(playtest = false): { state: FactoryState; restored: boolean } {
   try {
-    const raw = window.localStorage.getItem(ROBOT_FACTORY_SAVE_KEY)
+    const storage = playtest ? window.sessionStorage : window.localStorage
+    const raw = storage.getItem(ROBOT_FACTORY_SAVE_KEY)
     if (!raw) return { state: createInitialFactoryState(), restored: false }
     const parsed = restoreFactoryState(JSON.parse(raw))
     if (!parsed) return { state: createInitialFactoryState(), restored: false }
@@ -405,18 +407,20 @@ export function loadFactoryState(): { state: FactoryState; restored: boolean } {
   }
 }
 
-export function saveFactoryState(state: FactoryState): boolean {
+export function saveFactoryState(state: FactoryState, playtest = false): boolean {
   try {
-    window.localStorage.setItem(ROBOT_FACTORY_SAVE_KEY, serializeFactoryState(state))
+    const storage = playtest ? window.sessionStorage : window.localStorage
+    storage.setItem(ROBOT_FACTORY_SAVE_KEY, serializeFactoryState(state))
     return true
   } catch {
     return false
   }
 }
 
-export function clearFactoryState(): void {
+export function clearFactoryState(playtest = false): void {
   try {
-    window.localStorage.removeItem(ROBOT_FACTORY_SAVE_KEY)
+    const storage = playtest ? window.sessionStorage : window.localStorage
+    storage.removeItem(ROBOT_FACTORY_SAVE_KEY)
   } catch {
     // Ignore storage errors in restricted browsing modes.
   }

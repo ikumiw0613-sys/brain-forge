@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { isWebGLAvailable } from '../../features/factory3d/adapters/webglSupport'
 import { FACILITY_CATALOG, SPEED_OPTIONS } from '../engine/config'
 import { FEATURE_TUTORIALS, ONBOARDING_STEPS, computeUiVisibility } from '../engine/onboarding'
@@ -7,12 +7,18 @@ import type { RobotPythonRuntime, RobotRuntimeCallbacks } from '../python/robotP
 import { RobotFactory2DFallback } from '../scene3d/RobotFactory2DFallback'
 import type { GroupHighlight, MapSelection, PlacementIntent } from '../scene3d/RobotFactory3D'
 import { CodeWorkspace } from './CodeWorkspace'
+import type { ExternalCodeEdits } from './CodeWorkspace'
 import { FacilityGroupsPanel } from './FacilityGroupsPanel'
 import { FeatureTutorialBanner, OnboardingGuide } from './OnboardingGuide'
 import { SidePanels } from './SidePanels'
 import type { SideTab } from './SidePanels'
+import { usePlaytestTools } from './playtestTools'
 import { useRobotFactory } from './useRobotFactory'
 import './robotFactory.css'
+
+declare const __ROBOT_PLAYTEST__: boolean
+
+const useDevelopmentTools = __ROBOT_PLAYTEST__ ? usePlaytestTools : () => {}
 
 const RobotFactory3D = lazy(() =>
   import('../scene3d/RobotFactory3D').then(mod => ({ default: mod.RobotFactory3D })),
@@ -29,7 +35,10 @@ export function RobotFactoryApp({
 }: {
   runtimeFactory?: (callbacks: RobotRuntimeCallbacks) => RobotPythonRuntime
 } = {}) {
-  const game = useRobotFactory(runtimeFactory)
+  const [playtest] = useState(() => __ROBOT_PLAYTEST__
+    && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
+    && new URLSearchParams(window.location.search).get('playtest') === '1')
+  const game = useRobotFactory(runtimeFactory, playtest)
   const webgl = useMemo(() => isWebGLAvailable(), [])
   const [selection, setSelection] = useState<MapSelection>({ kind: 'robot', id: 'robot_1' })
   const [placement, setPlacement] = useState<PlacementIntent>({ mode: 'none' })
@@ -38,7 +47,16 @@ export function RobotFactoryApp({
   const [groupsOpen, setGroupsOpen] = useState(false)
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null)
   const [confirmReset, setConfirmReset] = useState(false)
-  const [externalCodeNonce, setExternalCodeNonce] = useState(0)
+  const [externalCodeEdits, setExternalCodeEdits] = useState<ExternalCodeEdits>()
+  const queueExternalCodeEdit = (file: string, code: string) => {
+    setExternalCodeEdits(current => ({ files: { ...current?.files, [file]: code }, activeFile: file }))
+  }
+  const clearExternalCodeEdits = useCallback((applied: ExternalCodeEdits) => {
+    setExternalCodeEdits(current => current === applied ? undefined : current)
+  }, [])
+  useDevelopmentTools(playtest, game, (file, code) => {
+    if (editorOpen) queueExternalCodeEdit(file, code)
+  })
 
   const metrics = computeMetrics(game.state)
   const latestEvent = game.state.events.at(-1) ?? null
@@ -71,7 +89,7 @@ export function RobotFactoryApp({
 
   const handleApplyTutorialExample = (code: string) => {
     game.saveFile('main.py', code)
-    setExternalCodeNonce(n => n + 1)
+    queueExternalCodeEdit('main.py', code)
     setEditorOpen(true)
   }
 
@@ -118,6 +136,7 @@ export function RobotFactoryApp({
         <div className="rf-brand">
           <span className="rf-brand-mark" aria-hidden="true">◈</span>
           <h1>Brain Forge <span className="rf-badge">自律ロボット工場</span></h1>
+          {playtest && <span className="rf-badge">テストセッション</span>}
         </div>
 
         <dl className="rf-top-kpis" aria-label="工場サマリー">
@@ -292,7 +311,8 @@ export function RobotFactoryApp({
               showFileTabs={visibility.showFileTabs}
               showAssignBar={visibility.showAssignBar}
               showAdvancedRunButtons={visibility.showAdvancedRunButtons}
-              externalCodeNonce={externalCodeNonce}
+              externalCodeEdits={externalCodeEdits}
+              onExternalCodeEditsApplied={clearExternalCodeEdits}
               onSaveFile={game.saveFile}
               onCreateFile={game.createFile}
               onDeleteFile={game.deleteFile}

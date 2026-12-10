@@ -21,6 +21,7 @@ import itertools
 import json
 import math
 import random
+import symtable
 import sys
 import types
 
@@ -151,11 +152,48 @@ def _validate_ast(tree, filename):
         elif isinstance(node, ast.Name) and node.id.startswith("__") and node.id not in ("__name__",):
             raise _SandboxError(f"{filename}: 保護された識別子 '{node.id}' は使用できません")
 
+def _assigned_names(scope):
+    names = {
+        symbol.get_name()
+        for symbol in scope.get_symbols()
+        if symbol.is_assigned() or symbol.is_parameter()
+        or (scope.get_type() != symtable.SymbolTableType.MODULE and symbol.is_imported())
+    }
+    for child in scope.get_children():
+        names.update(_assigned_names(child))
+    return names
+
+def _player_import_aliases(tree, filename):
+    aliases = {
+        alias.asname: alias.name
+        for node in tree.body
+        if isinstance(node, ast.ImportFrom) and node.level == 0 and f"{node.module}.py" in _VIRTUAL_FILES
+        for alias in node.names
+        if alias.asname
+    }
+    if not aliases:
+        return aliases
+    # Infer only aliases with a single import site and no other known binding.
+    import_counts = collections.Counter(
+        alias.asname or alias.name.split(".")[0]
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Import, ast.ImportFrom))
+        for alias in node.names
+    )
+    if import_counts["*"]:
+        return {}
+    rebound = _assigned_names(symtable.symtable(_VIRTUAL_FILES[filename], filename, "exec"))
+    return {
+        name: target for name, target in aliases.items()
+        if import_counts[name] == 1 and name not in rebound
+    }
+
 def _collect_async_functions(trees_by_file):
     fn_calls = {}
     async_names = set()
 
-    for tree in trees_by_file.values():
+    for filename, tree in trees_by_file.items():
+        import_aliases = _player_import_aliases(tree, filename)
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 calls = set()
@@ -165,7 +203,8 @@ def _collect_async_functions(trees_by_file):
                         if isinstance(sub.func, ast.Attribute) and sub.func.attr in ROBOT_ACTION_METHODS:
                             direct_action = True
                         elif isinstance(sub.func, ast.Name):
-                            calls.add(sub.func.id)
+                            name = sub.func.id
+                            calls.update((name, import_aliases.get(name, name)))
                         elif isinstance(sub.func, ast.Attribute):
                             calls.add(sub.func.attr)
                 fn_calls.setdefault(node.name, set()).update(calls)
@@ -184,8 +223,9 @@ def _collect_async_functions(trees_by_file):
     return async_names
 
 class _RobotCodeTransformer(ast.NodeTransformer):
-    def __init__(self, async_names):
+    def __init__(self, async_names, import_aliases):
         self.async_names = async_names
+        self.import_aliases = import_aliases
         self._in_async = False
 
     def _guard_stmt(self):
@@ -245,8 +285,9 @@ class _RobotCodeTransformer(ast.NodeTransformer):
         should_await = False
         if isinstance(node.func, ast.Attribute) and (node.func.attr in ROBOT_ACTION_METHODS or node.func.attr in self.async_names):
             should_await = True
-        elif isinstance(node.func, ast.Name) and node.func.id in self.async_names:
-            should_await = True
+        elif isinstance(node.func, ast.Name):
+            name = node.func.id
+            should_await = name in self.async_names or self.import_aliases.get(name) in self.async_names
         if should_await:
             wrapped = ast.Await(
                 value=ast.Call(
@@ -276,7 +317,7 @@ class _PlayerModuleLoader(importlib.abc.Loader):
         code = _VIRTUAL_FILES[self.filename]
         tree = ast.parse(code, filename=self.filename, mode="exec")
         _validate_ast(tree, self.filename)
-        transformed = _RobotCodeTransformer(_ASYNC_FN_NAMES).visit(tree)
+        transformed = _RobotCodeTransformer(_ASYNC_FN_NAMES, _player_import_aliases(tree, self.filename)).visit(tree)
         ast.fix_missing_locations(transformed)
         compiled = compile(transformed, self.filename, "exec")
         exec(compiled, module.__dict__, module.__dict__)
@@ -780,7 +821,9 @@ def _compile_script_entry(entry_file, code):
         decorator_list=[],
     )
     module_tree = ast.Module(body=[wrapper], type_ignores=[])
-    transformed = _RobotCodeTransformer(_ASYNC_FN_NAMES | {"__script_entry__"}).visit(module_tree)
+    transformed = _RobotCodeTransformer(
+        _ASYNC_FN_NAMES | {"__script_entry__"}, _player_import_aliases(tree, entry_file)
+    ).visit(module_tree)
     ast.fix_missing_locations(transformed)
     ns = {
         "__builtins__": _SAFE_BUILTINS,
