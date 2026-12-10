@@ -168,5 +168,55 @@ describe('RobotFactoryApp UI integration test', () => {
       robotGroupSelect.dispatchEvent(new Event('change', { bubbles: true }))
     })
     expect(robotGroupSelect.value).toBe('')
+
+    // 4. Bulk robot management: hidden when 0 selected, select-all, bulk group & program assign (without auto-start), filter scoping, start/stop
+    expect(container.querySelector('[aria-label="ロボット一括操作"]')).toBeNull()
+    const selectAllBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.trim() === '全選択')!
+    await act(async () => selectAllBtn.click())
+    expect(container.querySelector('[aria-label="ロボット一括操作"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="rf-bulk-count"]')?.textContent).toContain('2 / 2台')
+
+    // Bulk assign group to iron_smelters
+    const bulkGroupSelect = container.querySelector<HTMLSelectElement>('select[aria-label="一括設定するグループ"]')!
+    const groupOpt = Array.from(bulkGroupSelect.options).find(o => o.textContent?.includes('iron_smelters'))!
+    await act(async () => {
+      bulkGroupSelect.value = groupOpt.value
+      bulkGroupSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const applyGroupBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.trim() === '所属適用')!
+    await act(async () => applyGroupBtn.click())
+    expect(container.textContent).toContain('2台をグループ「iron_smelters」に所属させました')
+
+    // Filter by 未所属 -> 0 visible robots, bulk toolbar hides so hidden robots cannot be targeted!
+    const filterSelect = container.querySelector<HTMLSelectElement>('select[aria-label="ロボット一覧の絞り込み"]')!
+    await act(async () => {
+      filterSelect.value = 'unassigned'
+      filterSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.querySelector('[aria-label="ロボット一括操作"]')).toBeNull()
+    expect(container.textContent).toContain('該当するロボットがありません')
+
+    // Filter back to all -> select R-1 only, assign program, and bulk start/stop
+    await act(async () => {
+      filterSelect.value = 'all'
+      filterSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const r1Check = container.querySelector<HTMLInputElement>('input[aria-label="R-1 を一括選択"]')!
+    await act(async () => r1Check.click())
+    const applyProgBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.trim() === '割当適用')!
+    await act(async () => applyProgBtn.click())
+    expect(container.textContent).toContain('1台に workers.py:custom_worker() を割り当てました')
+
+    // Bulk start with both R-1 (assigned) and R-2 (unassigned) -> shows partial failure clearly!
+    const r2Check = container.querySelector<HTMLInputElement>('input[aria-label="R-2 を一括選択"]')!
+    await act(async () => r2Check.click())
+    const bulkStartBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('一括起動'))!
+    await act(async () => bulkStartBtn.click())
+    expect(container.textContent).toContain('1台を起動しました（失敗: 1台）')
+    expect(container.textContent).toContain('R-2: プログラム未割当')
+
+    const bulkStopBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('一括停止'))!
+    await act(async () => bulkStopBtn.click())
+    expect(container.textContent).toContain('2台のロボットを停止しました')
   })
 })

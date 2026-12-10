@@ -931,6 +931,95 @@
   font-size: 0.78rem;
 }
 
+/* === Bulk Robot Management Controls === */
+.rf-robot-list-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #0f1b28;
+  border: 1px solid #22384e;
+}
+
+.rf-robot-filter-row,
+.rf-robot-select-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.78rem;
+}
+
+.rf-robot-filter-row select {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 6px;
+  border-radius: 4px;
+  border: 1px solid #304b66;
+  background: #0a121c;
+  color: #e4f4ff;
+  font-size: 0.78rem;
+}
+
+.rf-bulk-toolbar {
+  border-color: #38e8b0;
+  background: #102630;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rf-bulk-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rf-bulk-row select {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 6px;
+  border-radius: 4px;
+  border: 1px solid #30546c;
+  background: #0b141f;
+  color: #e6f6ff;
+  font-size: 0.78rem;
+}
+
+.rf-bulk-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rf-bulk-feedback {
+  padding: 5px 7px;
+  border-radius: 4px;
+  background: rgba(9, 18, 28, 0.78);
+  border: 1px solid #294960;
+  font-size: 0.75rem;
+  color: #c8f5e8;
+}
+
+.rf-bulk-fail-list {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  color: #ffb8b8;
+}
+
+.rf-robot-title-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rf-robot-card[data-bulk-selected="true"] {
+  border-color: #38e8b0;
+  background: #12292f;
+}
+
 .rf-3d-group-badge {
   display: inline-block;
   margin-bottom: 2px;

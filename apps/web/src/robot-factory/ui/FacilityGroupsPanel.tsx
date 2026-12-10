@@ -80,6 +80,7 @@ export function FacilityGroupsPanel({
   onAddFacility,
   onRemoveFacility,
   onAssignRobotGroup,
+  onBulkAssignRobotGroup,
   onClose,
 }: {
   state: FactoryState
@@ -91,6 +92,7 @@ export function FacilityGroupsPanel({
   onAddFacility: (groupId: string, facilityId: string) => { ok: boolean; error: string | null }
   onRemoveFacility: (groupId: string, facilityId: string) => { ok: boolean; error: string | null }
   onAssignRobotGroup: (robotId: string, groupId: string | null) => { ok: boolean; error: string | null }
+  onBulkAssignRobotGroup: (robotIds: readonly string[], groupId: string | null) => void
   onClose: () => void
 }) {
   const [creating, setCreating] = useState(false)
@@ -416,7 +418,27 @@ export function FacilityGroupsPanel({
               <div className="rf-card rf-group-robots-card">
                 <div className="rf-card-head">
                   <strong>所属するロボット ({assignedRobotsCount})</strong>
-                  <span className="rf-muted">最大1グループ（チェックで切替）</span>
+                  <div className="rf-reset-group">
+                    <button
+                      type="button"
+                      className="rf-btn rf-btn-xs"
+                      disabled={state.robots.length === 0 || assignedRobotsCount === state.robots.length}
+                      onClick={() => onBulkAssignRobotGroup(state.robots.map(r => r.id), selectedGroup.id)}
+                    >
+                      全所属
+                    </button>
+                    <button
+                      type="button"
+                      className="rf-btn rf-btn-xs"
+                      disabled={assignedRobotsCount === 0}
+                      onClick={() => onBulkAssignRobotGroup(
+                        state.robots.filter(r => r.groupId === selectedGroup.id).map(r => r.id),
+                        null,
+                      )}
+                    >
+                      全解除
+                    </button>
+                  </div>
                 </div>
                 <ul className="rf-group-facility-list" aria-label="所属ロボット一覧">
                   {state.robots.map(robot => {

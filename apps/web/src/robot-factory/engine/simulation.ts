@@ -359,6 +359,92 @@ export function deleteFacilityGroup(
   return { state: next, error: null }
 }
 
+export type BulkRobotOpResult = Readonly<{
+  state: FactoryState
+  succeeded: readonly string[]
+  failed: readonly { robotId: string; reason: string }[]
+}>
+
+export function bulkAssignRobotGroup(
+  state: FactoryState,
+  robotIds: readonly string[],
+  groupId: string | null,
+): BulkRobotOpResult {
+  const uniqueIds = Array.from(new Set(robotIds))
+  if (uniqueIds.length === 0) {
+    return { state, succeeded: [], failed: [] }
+  }
+  const targetGroup = groupId !== null
+    ? state.facilityGroups.find(g => g.id === groupId) ?? null
+    : null
+  if (groupId !== null && !targetGroup) {
+    return {
+      state,
+      succeeded: [],
+      failed: uniqueIds.map(robotId => ({ robotId, reason: '対象のグループが見つかりません' })),
+    }
+  }
+  const next = cloneFactoryState(state)
+  const succeeded: string[] = []
+  const failed: { robotId: string; reason: string }[] = []
+  for (const robotId of uniqueIds) {
+    const robot = next.robots.find(r => r.id === robotId)
+    if (!robot) {
+      failed.push({ robotId, reason: 'ロボットが見つかりません' })
+      continue
+    }
+    robot.groupId = groupId
+    succeeded.push(robotId)
+  }
+  if (succeeded.length > 0) {
+    if (targetGroup) {
+      pushEvent(next, `${succeeded.length}台のロボットをグループ「${targetGroup.name}」に所属させました`, 'info')
+    } else {
+      pushEvent(next, `${succeeded.length}台のロボットのグループ所属を解除しました`, 'info')
+    }
+  }
+  return { state: succeeded.length > 0 ? next : state, succeeded, failed }
+}
+
+/**
+ * Updates `assignment` for selected robots WITHOUT starting, restarting, or resetting their active action/cargo.
+ */
+export function bulkAssignRobotProgram(
+  state: FactoryState,
+  robotIds: readonly string[],
+  assignment: ProgramAssignment | null,
+): BulkRobotOpResult {
+  const uniqueIds = Array.from(new Set(robotIds))
+  if (uniqueIds.length === 0) {
+    return { state, succeeded: [], failed: [] }
+  }
+  const next = cloneFactoryState(state)
+  const succeeded: string[] = []
+  const failed: { robotId: string; reason: string }[] = []
+  for (const robotId of uniqueIds) {
+    const robot = next.robots.find(r => r.id === robotId)
+    if (!robot) {
+      failed.push({ robotId, reason: 'ロボットが見つかりません' })
+      continue
+    }
+    robot.assignment = assignment ? { ...assignment } : null
+    if (!robot.activeAction && robot.state === 'idle') {
+      robot.currentTaskLabel = assignment ? `割当済 (${assignment.file}:${assignment.func})` : '未割当'
+    }
+    succeeded.push(robotId)
+  }
+  if (succeeded.length > 0) {
+    pushEvent(
+      next,
+      assignment
+        ? `${succeeded.length}台に ${assignment.file}:${assignment.func}() を割り当てました`
+        : `${succeeded.length}台のプログラム割当を解除しました`,
+      'info',
+    )
+  }
+  return { state: succeeded.length > 0 ? next : state, succeeded, failed }
+}
+
 export function assignRobotGroup(
   state: FactoryState,
   robotId: string,

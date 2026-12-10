@@ -8,6 +8,8 @@ import {
   assignRobotProgram,
   beginRobotAction,
   buildPythonSnapshot,
+  bulkAssignRobotGroup as bulkAssignRobotGroupState,
+  bulkAssignRobotProgram as bulkAssignRobotProgramState,
   createEfficiencySnapshot,
   createFacilityGroup,
   createInitialFactoryState,
@@ -30,6 +32,12 @@ import type { FactoryState, ProgramAssignment } from '../engine/types'
 import { clearFactoryState, loadFactoryState, saveFactoryState } from '../engine/storage'
 import { RobotPythonRuntime } from '../python/robotPythonRuntime'
 import type { RobotPythonStatus, RobotRuntimeCallbacks } from '../python/robotPythonRuntime'
+
+export type BulkActionFeedback = Readonly<{
+  succeeded: readonly string[]
+  failed: readonly { robotId: string; reason: string }[]
+  summary: string
+}>
 
 const SIM_STEP_MS = 50
 
@@ -375,6 +383,107 @@ export function useRobotFactory(runtimeFactory?: (callbacks: RobotRuntimeCallbac
     return { ok: true as const, error: null }
   }, [commit])
 
+  const bulkAssignRobotGroup = useCallback((robotIds: readonly string[], groupId: string | null): BulkActionFeedback => {
+    const res = bulkAssignRobotGroupState(stateRef.current, robotIds, groupId)
+    if (res.succeeded.length > 0) {
+      setActionError(null)
+      commit(res.state, true)
+      runtimeRef.current?.syncSnapshot(buildPythonSnapshot(res.state))
+    }
+    const targetGroup = groupId ? res.state.facilityGroups.find(g => g.id === groupId) : null
+    const baseMsg = targetGroup
+      ? `${res.succeeded.length}台をグループ「${targetGroup.name}」に所属させました`
+      : `${res.succeeded.length}台のグループ所属を解除しました`
+    const summary = res.failed.length > 0 ? `${baseMsg}（失敗: ${res.failed.length}台）` : baseMsg
+    if (res.succeeded.length > 0) flashNotice(summary)
+    return { succeeded: res.succeeded, failed: res.failed, summary }
+  }, [commit, flashNotice])
+
+  const bulkAssignRobotProgram = useCallback((robotIds: readonly string[], assignment: ProgramAssignment | null): BulkActionFeedback => {
+    const res = bulkAssignRobotProgramState(stateRef.current, robotIds, assignment)
+    if (res.succeeded.length > 0) {
+      setActionError(null)
+      commit(res.state, true)
+      runtimeRef.current?.syncSnapshot(buildPythonSnapshot(res.state))
+    }
+    const baseMsg = assignment
+      ? `${res.succeeded.length}台に ${assignment.file}:${assignment.func}() を割り当てました（未起動）`
+      : `${res.succeeded.length}台のプログラム割当を解除しました`
+    const summary = res.failed.length > 0 ? `${baseMsg}（失敗: ${res.failed.length}台）` : baseMsg
+    if (res.succeeded.length > 0) flashNotice(summary)
+    return { succeeded: res.succeeded, failed: res.failed, summary }
+  }, [commit, flashNotice])
+
+  const startRobots = useCallback((robotIds: readonly string[]): BulkActionFeedback => {
+    const uniqueIds = Array.from(new Set(robotIds))
+    const succeeded: string[] = []
+    const failed: { robotId: string; reason: string }[] = []
+    if (!runtimeRef.current) {
+      return {
+        succeeded,
+        failed: uniqueIds.map(robotId => ({ robotId, reason: 'Python実行環境が準備できていません' })),
+        summary: 'Python実行環境が準備できていません',
+      }
+    }
+    const current = stateRef.current
+    const toStart: Array<{ robotId: string; assignment: ProgramAssignment }> = []
+    for (const robotId of uniqueIds) {
+      const robot = current.robots.find(r => r.id === robotId)
+      if (!robot) {
+        failed.push({ robotId, reason: 'ロボットが見つかりません' })
+        continue
+      }
+      if (!robot.assignment) {
+        failed.push({ robotId, reason: `${robot.name}: プログラム未割当` })
+        continue
+      }
+      toStart.push({ robotId, assignment: robot.assignment })
+      succeeded.push(robotId)
+    }
+    if (toStart.length > 0) {
+      let next = current
+      for (const item of toStart) {
+        next = assignRobotProgram(next, item.robotId, item.assignment)
+      }
+      commit(next, true)
+      if (speed === 0) setSpeed(1)
+      const snap = buildPythonSnapshot(next)
+      for (const item of toStart) {
+        runtimeRef.current.startRobot(item.robotId, item.assignment, next.files, snap)
+      }
+    }
+    const summary = failed.length > 0
+      ? `${succeeded.length}台を起動しました（失敗: ${failed.length}台）`
+      : `${succeeded.length}台のロボットを起動しました`
+    if (succeeded.length > 0) flashNotice(summary)
+    return { succeeded, failed, summary }
+  }, [commit, speed, flashNotice])
+
+  const stopRobots = useCallback((robotIds: readonly string[]): BulkActionFeedback => {
+    const uniqueIds = Array.from(new Set(robotIds))
+    const succeeded: string[] = []
+    const failed: { robotId: string; reason: string }[] = []
+    let next = stateRef.current
+    for (const robotId of uniqueIds) {
+      const robot = next.robots.find(r => r.id === robotId)
+      if (!robot) {
+        failed.push({ robotId, reason: 'ロボットが見つかりません' })
+        continue
+      }
+      runtimeRef.current?.stopRobot(robotId)
+      next = stopRobotAction(next, robotId)
+      succeeded.push(robotId)
+    }
+    if (succeeded.length > 0) {
+      commit(next, false)
+    }
+    const summary = failed.length > 0
+      ? `${succeeded.length}台を停止しました（失敗: ${failed.length}台）`
+      : `${succeeded.length}台のロボットを停止しました`
+    if (succeeded.length > 0) flashNotice(summary)
+    return { succeeded, failed, summary }
+  }, [commit, flashNotice])
+
   const captureBaseline = useCallback((label = '変更前ベースライン') => {
     const snapshot = createEfficiencySnapshot(stateRef.current, label)
     commit({ ...stateRef.current, comparisonBaseline: snapshot }, true)
@@ -456,6 +565,10 @@ export function useRobotFactory(runtimeFactory?: (callbacks: RobotRuntimeCallbac
     addFacilityToGroup,
     removeFacilityFromGroup,
     assignRobotGroup,
+    bulkAssignRobotGroup,
+    bulkAssignRobotProgram,
+    startRobots,
+    stopRobots,
     captureBaseline,
     pauseOnboarding,
     resumeOnboarding,

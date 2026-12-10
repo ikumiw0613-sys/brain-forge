@@ -4,10 +4,13 @@ import {
   addFacilityToGroup,
   assignRobotGroup,
   buildPythonSnapshot,
+  bulkAssignRobotGroup,
+  bulkAssignRobotProgram,
   createFacilityGroup,
   createInitialFactoryState,
   deleteFacilityGroup,
   purchaseFacility,
+  purchaseRobot,
   removeFacility,
   removeFacilityFromGroup,
   renameFacilityGroup,
@@ -149,6 +152,52 @@ describe('Facility group management and persistence', () => {
     expect(state.robots[0].groupId).toBeNull()
     expect(buildPythonSnapshot(state).robots[0].group_id).toBeNull()
 
+    clearFactoryState()
+  })
+
+  it('bulk-assigns groups and programs to selected robots only without disturbing cargo, running state, or unselected robots', () => {
+    clearFactoryState()
+    let state = createInitialFactoryState()
+    state.money = 1000
+    state = purchaseRobot(state).state
+    state = purchaseRobot(state).state
+    const g1 = createFacilityGroup(state, 'iron_line')
+    state = g1.state
+
+    // Give robot_1 cargo and an active working state to prove bulk assignment preserves them
+    state.robots[0].cargo = { iron_ore: 2 }
+    state.robots[0].state = 'working'
+    state.robots[0].activeAction = { callId: 1, kind: 'wait', remainingSec: 1, totalSec: 1 }
+
+    // Bulk assign group to robot_1 & robot_2 (and include one nonexistent ID to test partial failure)
+    const groupRes = bulkAssignRobotGroup(state, ['robot_1', 'robot_2', 'robot_ghost'], g1.group!.id)
+    expect(groupRes.succeeded).toEqual(['robot_1', 'robot_2'])
+    expect(groupRes.failed).toHaveLength(1)
+    state = groupRes.state
+    expect(state.robots[0].groupId).toBe(g1.group!.id)
+    expect(state.robots[1].groupId).toBe(g1.group!.id)
+    expect(state.robots[2].groupId).toBeNull() // unselected robot untouched!
+    expect(state.robots[0].cargo).toEqual({ iron_ore: 2 })
+    expect(state.robots[0].state).toBe('working')
+
+    // Bulk assign program without starting/resetting activeAction or cargo
+    const progRes = bulkAssignRobotProgram(state, ['robot_1', 'robot_2'], { file: 'main.py', func: 'smelt_iron' })
+    expect(progRes.succeeded).toEqual(['robot_1', 'robot_2'])
+    state = progRes.state
+    expect(state.robots[0].assignment).toEqual({ file: 'main.py', func: 'smelt_iron' })
+    expect(state.robots[1].assignment).toEqual({ file: 'main.py', func: 'smelt_iron' })
+    expect(state.robots[2].assignment).toBeNull() // unselected robot untouched!
+    expect(state.robots[0].state).toBe('working')
+    expect(state.robots[0].activeAction).not.toBeNull()
+    expect(state.robots[0].cargo).toEqual({ iron_ore: 2 })
+
+    // Persist and restore preserves bulk group + program assignments
+    expect(saveFactoryState(state)).toBe(true)
+    const loaded = loadFactoryState()
+    expect(loaded.state.robots[0].groupId).toBe(g1.group!.id)
+    expect(loaded.state.robots[1].groupId).toBe(g1.group!.id)
+    expect(loaded.state.robots[2].groupId).toBeNull()
+    expect(loaded.state.robots[0].assignment).toEqual({ file: 'main.py', func: 'smelt_iron' })
     clearFactoryState()
   })
 })

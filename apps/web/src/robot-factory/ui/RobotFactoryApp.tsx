@@ -315,6 +315,7 @@ export function RobotFactoryApp({
             onAddFacility={game.addFacilityToGroup}
             onRemoveFacility={game.removeFacilityFromGroup}
             onAssignRobotGroup={game.assignRobotGroup}
+            onBulkAssignRobotGroup={game.bulkAssignRobotGroup}
             onClose={() => setGroupsOpen(false)}
           />
         ) : visibility.showSidePanel && (
@@ -334,6 +335,10 @@ export function RobotFactoryApp({
             onStartRobot={game.startRobot}
             onStopRobot={game.stopRobot}
             onAssignRobotGroup={game.assignRobotGroup}
+            onBulkAssignRobotGroup={game.bulkAssignRobotGroup}
+            onBulkAssignRobotProgram={game.bulkAssignRobotProgram}
+            onStartRobots={game.startRobots}
+            onStopRobots={game.stopRobots}
             onCaptureBaseline={game.captureBaseline}
             onResumeOnboarding={game.resumeOnboarding}
             onRestartOnboarding={game.restartOnboarding}
