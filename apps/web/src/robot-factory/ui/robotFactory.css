@@ -152,6 +152,8 @@
 
 /* Main Workspace */
 .rf-workspace {
+  position: relative;
+  --rf-side-menu-width: 46px;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -159,6 +161,7 @@
 }
 
 .rf-left-col {
+  position: relative;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -192,6 +195,18 @@
   border: 1px solid #2a4257;
   border-radius: 6px;
 }
+
+.rf-2d-map-tooltip {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+  --tooltip-x: 10px;
+  --tooltip-y: 10px;
+  transform: translate(var(--tooltip-x), var(--tooltip-y));
+}
+
+.rf-2d-map-tooltip[data-near-right="true"] { --tooltip-x: calc(-100% - 10px); }
+.rf-2d-map-tooltip[data-near-bottom="true"] { --tooltip-y: calc(-100% - 10px); }
 
 .rf-3d-hint {
   position: absolute;
@@ -252,7 +267,64 @@
 .rf-3d-tag-locked { opacity: 0.72; border-style: dashed; }
 .rf-3d-robot-tag[data-state="error"] { border-color: #ff6b6b; color: #ffd4d4; }
 
-/* Code Workspace Drawer (Bottom of Left Column) */
+/* Code workspace */
+.rf-code-window-surface[data-floating="true"] {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+}
+
+.rf-code-window-surface[data-floating="true"] .workspace-window {
+  position: absolute;
+  pointer-events: auto;
+  box-shadow: 0 10px 30px rgba(4, 9, 16, 0.56);
+}
+
+.rf-code-window-surface[data-floating="true"] .workspace-content {
+  display: flex;
+  flex-direction: column;
+}
+
+.rf-code-window-surface[data-floating="true"] .rf-code-workspace {
+  flex: 1 0 auto;
+  height: auto;
+  min-height: 170px;
+  border-top: 0;
+}
+
+.rf-code-window-surface[data-floating="true"] .rf-editor-body {
+  min-height: 96px;
+}
+
+.rf-left-col:has(> .rf-code-window-surface[data-floating="false"]) {
+  overflow-y: auto;
+}
+
+.rf-code-window-surface[data-floating="false"] {
+  display: flex;
+  min-height: 0;
+}
+
+.rf-code-window-surface[data-floating="false"]:has(.workspace-window:not([hidden])) {
+  min-height: 180px;
+}
+
+.rf-code-window-surface[data-floating="false"] .workspace-window {
+  flex: 1;
+  min-height: 0;
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  backdrop-filter: none;
+}
+
+.rf-code-window-surface :is(button, .workspace-content):focus-visible {
+  outline: 2px solid #a2fff1;
+  outline-offset: -2px;
+}
+
 .rf-code-workspace {
   height: 300px;
   min-height: 220px;
@@ -400,7 +472,8 @@
 .rf-sidepanel {
   width: 390px;
   max-width: 42vw;
-  min-width: 310px;
+  min-width: 0;
+  flex: none;
   display: flex;
   flex-direction: column;
   background: #111d2c;
@@ -408,29 +481,43 @@
   overflow: hidden;
 }
 
-.rf-side-tabs {
-  display: grid;
-  grid-template-columns: repeat(6, 1fr);
+.rf-sidepanel[hidden] { display: none; }
+
+.rf-side-icon-menu {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 var(--rf-side-menu-width);
+  padding: 6px 3px;
   background: #152436;
-  border-bottom: 1px solid #284158;
+  border-left: 1px solid #284158;
+  overflow-y: auto;
 }
 
-.rf-side-tab {
-  padding: 8px 4px;
-  border: 0;
-  border-bottom: 2px solid transparent;
+.rf-side-icon-menu button {
+  display: grid;
+  place-items: center;
+  flex: 0 0 38px;
+  width: 38px;
+  border: 1px solid transparent;
+  border-radius: 6px;
   background: transparent;
   color: #9eb9cf;
-  font-size: 0.78rem;
+  font-size: 1.05rem;
   font-weight: 700;
   cursor: pointer;
 }
 
-.rf-side-tab[aria-selected="true"] {
+.rf-side-icon-menu button:hover,
+.rf-side-icon-menu button[aria-expanded="true"] {
   color: #ffffff;
-  border-bottom-color: #58e6d9;
   background: #1a2f44;
 }
+
+.rf-side-icon-menu button[aria-expanded="true"] { border-color: #58e6d9; }
+.rf-side-icon-menu button:focus-visible { outline: 2px solid #a2fff1; outline-offset: -2px; }
+.rf-app[data-guided-lock="true"] .rf-side-icon-menu { position: relative; z-index: 26; }
 
 .rf-side-body {
   flex: 1;
@@ -1276,9 +1363,7 @@
 
 @media (max-width: 1080px) {
   .rf-groups-panel {
-    width: 100%;
-    border-left: none;
-    border-top: 1px solid #243b52;
+    width: min(470px, 52vw);
   }
   .rf-groups-layout {
     grid-template-columns: 1fr;
@@ -1286,5 +1371,17 @@
   .rf-groups-list-col {
     border-right: none;
     border-bottom: 1px solid #203549;
+  }
+}
+
+@media (max-width: 720px) {
+  .rf-sidepanel,
+  .rf-groups-panel {
+    position: absolute;
+    inset-block: 0;
+    right: var(--rf-side-menu-width);
+    z-index: 18;
+    width: min(390px, calc(100% - var(--rf-side-menu-width)));
+    max-width: none;
   }
 }

@@ -12,8 +12,9 @@ import {
   MAP_WIDTH,
 } from '../engine/config'
 import type { BuildableFacilityType, ItemId } from '../engine/config'
-import { inventoryTotal, isCellOccupied } from '../engine/simulation'
+import { isCellOccupied } from '../engine/simulation'
 import type { Facility, FactoryState, Robot } from '../engine/types'
+import { FacilityMapInfo, LockedMineMapInfo, RobotMapInfo } from './FactoryMapInfo'
 
 export type PlacementIntent =
   | Readonly<{ mode: 'none' }>
@@ -45,22 +46,42 @@ function toGrid(wx: number, wz: number): { x: number; y: number } | null {
   return { x, y }
 }
 
+function useMapHover(enabled: boolean) {
+  const [hovered, setHovered] = useState(false)
+  const clear = () => setHovered(false)
+  return {
+    visible: hovered && enabled,
+    clear,
+    handlers: {
+      onPointerMove(event: ThreeEvent<PointerEvent>) {
+        if (!enabled || event.pointerType === 'touch') return
+        event.stopPropagation()
+        setHovered(true)
+      },
+      onPointerOut: clear,
+    },
+  }
+}
+
 function FacilityMesh({
   facility,
   selected,
   highlighted,
   groupName,
+  hoverEnabled,
   onSelect,
 }: {
   facility: Facility
   selected: boolean
   highlighted: boolean
   groupName: string | null
+  hoverEnabled: boolean
   onSelect: () => void
 }) {
   const [wx, wz] = toWorld(facility.x, facility.y)
   const spec = FACILITY_CATALOG[facility.type]
   const pulseRef = useRef<THREE.Mesh>(null)
+  const hover = useMapHover(hoverEnabled)
 
   useFrame(({ clock }) => {
     if (pulseRef.current && facility.busy) {
@@ -69,19 +90,10 @@ function FacilityMesh({
     }
   })
 
-  const statusText = facility.type === 'mine'
-    ? `${facility.activeMineWorkers.length}/${facility.maxWorkers}台`
-    : facility.type === 'warehouse'
-      ? `${inventoryTotal(facility.outputInventory)}/${facility.inputCapacity}`
-      : facility.type === 'smelter' || facility.type === 'assembler'
-        ? facility.busy
-          ? `稼働 ${Math.round((1 - facility.processRemainingSec / Math.max(0.1, facility.processTotalSec)) * 100)}%`
-          : `入${inventoryTotal(facility.inputInventory)} 出${inventoryTotal(facility.outputInventory)}`
-        : '納品受付'
-
   return (
     <group
       position={[wx, 0, wz]}
+      {...hover.handlers}
       onClick={event => {
         event.stopPropagation()
         onSelect()
@@ -180,36 +192,27 @@ function FacilityMesh({
         </mesh>
       )}
 
-      <Html position={[0, 1.25, 0]} center distanceFactor={18} style={{ pointerEvents: 'none' }}>
-        <div
-          className="rf-3d-tag"
-          data-busy={facility.busy || undefined}
-          data-selected={selected || undefined}
-          data-group-member={Boolean(groupName) || undefined}
-        >
-          {groupName && <span className="rf-3d-group-badge">⊞ {groupName}</span>}
-          <span>{spec.icon} {facility.name}</span>
-          <small>{statusText}</small>
-        </div>
-      </Html>
+      {hover.visible && <Html position={[0, 1.25, 0]} center distanceFactor={18} style={{ pointerEvents: 'none' }}>
+        <FacilityMapInfo facility={facility} selected={selected} groupName={groupName} />
+      </Html>}
     </group>
   )
 }
 
-function LockedMineMesh({ name, x, y, unlockRevenue }: { name: string; x: number; y: number; unlockRevenue: number }) {
+function LockedMineMesh({ name, x, y, unlockRevenue, hoverEnabled }: {
+  name: string; x: number; y: number; unlockRevenue: number; hoverEnabled: boolean
+}) {
   const [wx, wz] = toWorld(x, y)
+  const hover = useMapHover(hoverEnabled)
   return (
-    <group position={[wx, 0, wz]}>
+    <group position={[wx, 0, wz]} {...hover.handlers}>
       <mesh position={[0, 0.25, 0]}>
         <dodecahedronGeometry args={[0.35, 0]} />
         <meshStandardMaterial color="#2a3038" transparent opacity={0.55} />
       </mesh>
-      <Html position={[0, 0.95, 0]} center distanceFactor={20} style={{ pointerEvents: 'none' }}>
-        <div className="rf-3d-tag rf-3d-tag-locked">
-          <span>🔒 {name}</span>
-          <small>累計 {unlockRevenue} Cr</small>
-        </div>
-      </Html>
+      {hover.visible && <Html position={[0, 0.95, 0]} center distanceFactor={20} style={{ pointerEvents: 'none' }}>
+        <LockedMineMapInfo name={name} unlockRevenue={unlockRevenue} />
+      </Html>}
     </group>
   )
 }
@@ -219,22 +222,33 @@ function RobotMesh({
   selected,
   highlighted,
   groupName,
+  hoverEnabled,
   onSelect,
 }: {
   robot: Robot
   selected: boolean
   highlighted: boolean
   groupName: string | null
+  hoverEnabled: boolean
   onSelect: () => void
 }) {
   const groupRef = useRef<THREE.Group>(null)
+  const hover = useMapHover(hoverEnabled)
   const [wx, wz] = toWorld(robot.x, robot.y)
+  const lastPosition = useRef(new THREE.Vector3(wx, 0, wz))
 
-  useFrame(() => {
-    if (!groupRef.current) return
-    groupRef.current.position.x = THREE.MathUtils.lerp(groupRef.current.position.x, wx, 0.45)
-    groupRef.current.position.z = THREE.MathUtils.lerp(groupRef.current.position.z, wz, 0.45)
-    groupRef.current.rotation.y = -robot.facing + Math.PI / 2
+  useFrame(({ camera, pointer, raycaster }) => {
+    const group = groupRef.current
+    if (!group) return
+    group.position.x = THREE.MathUtils.lerp(group.position.x, wx, 0.45)
+    group.position.z = THREE.MathUtils.lerp(group.position.z, wz, 0.45)
+    group.rotation.y = -robot.facing + Math.PI / 2
+    if (hover.visible && !lastPosition.current.equals(group.position)) {
+      group.updateWorldMatrix(true, true)
+      raycaster.setFromCamera(pointer, camera)
+      if (!raycaster.intersectObject(group, true).length) hover.clear()
+    }
+    lastPosition.current.copy(group.position)
   })
 
   const cargoItems: ItemId[] = []
@@ -253,20 +267,11 @@ function RobotMesh({
           ? '#9cb3cc'
           : '#687f96'
 
-  const stateIcon = robot.state === 'error'
-    ? '⚠'
-    : robot.state === 'working'
-      ? '⚙'
-      : robot.state === 'moving'
-        ? '▶'
-        : robot.state === 'waiting'
-          ? '◷'
-          : '○'
-
   return (
     <group
       ref={groupRef}
       position={[wx, 0, wz]}
+      {...hover.handlers}
       onClick={event => {
         event.stopPropagation()
         onSelect()
@@ -307,18 +312,9 @@ function RobotMesh({
         </mesh>
       )}
 
-      <Html position={[0, 0.85, 0]} center distanceFactor={18} style={{ pointerEvents: 'none' }}>
-        <div
-          className="rf-3d-robot-tag"
-          data-state={robot.state}
-          data-selected={selected || undefined}
-          data-group-member={Boolean(groupName) || undefined}
-        >
-          {groupName && <span className="rf-3d-group-badge">⊞ {groupName}</span>}
-          <span>{stateIcon} {robot.name}</span>
-          {cargoItems.length > 0 && <small>{cargoItems.length}/{robot.capacity}</small>}
-        </div>
-      </Html>
+      {hover.visible && <Html position={[0, 0.85, 0]} center distanceFactor={18} style={{ pointerEvents: 'none' }}>
+        <RobotMapInfo robot={robot} selected={selected} groupName={groupName} />
+      </Html>}
     </group>
   )
 }
@@ -418,6 +414,7 @@ export function RobotFactory3D({
   onPlaceCell: (x: number, y: number) => void
 }) {
   const lockedMines = FIXED_MINES.filter(m => !state.facilities.some(f => f.id === m.id))
+  const hoverEnabled = placement.mode === 'none'
 
   return (
     <div className="rf-3d-stage" aria-label="3D工場マップ">
@@ -443,13 +440,14 @@ export function RobotFactory3D({
             facility={fac}
             selected={selection?.kind === 'facility' && selection.id === fac.id}
             highlighted={highlightedIds.includes(fac.id)}
+            hoverEnabled={hoverEnabled}
             groupName={groupHighlight && groupHighlight.facilityIds.includes(fac.id) ? groupHighlight.groupName : null}
             onSelect={() => onSelect({ kind: 'facility', id: fac.id })}
           />
         ))}
 
         {lockedMines.map(m => (
-          <LockedMineMesh key={m.id} name={m.name} x={m.x} y={m.y} unlockRevenue={m.unlockRevenue} />
+          <LockedMineMesh key={m.id} name={m.name} x={m.x} y={m.y} unlockRevenue={m.unlockRevenue} hoverEnabled={hoverEnabled} />
         ))}
 
         {state.robots.map(robot => (
@@ -458,6 +456,7 @@ export function RobotFactory3D({
             robot={robot}
             selected={selection?.kind === 'robot' && selection.id === robot.id}
             highlighted={highlightedIds.includes(robot.id)}
+            hoverEnabled={hoverEnabled}
             groupName={groupHighlight && groupHighlight.robotIds.includes(robot.id) ? groupHighlight.groupName : null}
             onSelect={() => onSelect({ kind: 'robot', id: robot.id })}
           />
@@ -474,7 +473,7 @@ export function RobotFactory3D({
         />
       </Canvas>
       <div className="rf-3d-hint">
-        左ドラッグ: 回転 · 右ドラッグ: カメラ移動 · ホイール: ズーム · 設備/ロボットをクリックして選択
+        左ドラッグ: 回転 · 右ドラッグ: カメラ移動 · ホイール: ズーム · ホバーで詳細 · クリックで選択
       </div>
     </div>
   )

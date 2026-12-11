@@ -1,5 +1,6 @@
 import { useLayoutEffect, useReducer, useRef, useState } from 'react'
 import { clearWindowLayout, loadWindowLayout, saveWindowLayout } from './windowLayoutStorage'
+import type { LayoutStorage } from './windowLayoutStorage'
 
 export const workspaceWindows = {
   python: 'warehouse.py',
@@ -32,7 +33,7 @@ const initialLayout: WindowLayout = {
 
 const limit = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
 const minWidth = 218
-const minHeight = 155
+const minimumSize: Bounds = { width: minWidth, height: 155 }
 
 function defaultRect(id: WindowId, bounds: Bounds, allPanels: boolean): WindowRect {
   const gap = 8
@@ -68,18 +69,18 @@ function defaultRect(id: WindowId, bounds: Bounds, allPanels: boolean): WindowRe
   return { x, y, width, height }
 }
 
-export function fitWindow(rect: WindowRect, bounds: Bounds): WindowRect {
-  const width = limit(rect.width, Math.min(minWidth, bounds.width), bounds.width)
-  const height = limit(rect.height, Math.min(minHeight, bounds.height), bounds.height)
+export function fitWindow(rect: WindowRect, bounds: Bounds, minimum = minimumSize): WindowRect {
+  const width = limit(rect.width, Math.min(minimum.width, bounds.width), bounds.width)
+  const height = limit(rect.height, Math.min(minimum.height, bounds.height), bounds.height)
   return { width, height, x: limit(rect.x, 0, bounds.width - width), y: limit(rect.y, 0, bounds.height - height) }
 }
 
-export function resizeWindow(rect: WindowRect, direction: ResizeDirection, dx: number, dy: number, bounds: Bounds): WindowRect {
-  const start = fitWindow(rect, bounds)
+export function resizeWindow(rect: WindowRect, direction: ResizeDirection, dx: number, dy: number, bounds: Bounds, minimum = minimumSize): WindowRect {
+  const start = fitWindow(rect, bounds, minimum)
   const right = start.x + start.width
   const bottom = start.y + start.height
-  const width = Math.min(minWidth, bounds.width)
-  const height = Math.min(minHeight, bounds.height)
+  const width = Math.min(minimum.width, bounds.width)
+  const height = Math.min(minimum.height, bounds.height)
   const x = direction.includes('w') ? limit(start.x + dx, 0, right - width) : start.x
   const y = direction.includes('n') ? limit(start.y + dy, 0, bottom - height) : start.y
   const nextRight = direction.includes('e') ? limit(right + dx, start.x + width, bounds.width) : right
@@ -117,18 +118,18 @@ function updateWindow(layout: WindowLayout, action: WindowAction): WindowLayout 
   }
 }
 
-export function useWindowLayout() {
-  const [windows, dispatch] = useReducer(updateWindow, initialLayout, fallback => loadWindowLayout(fallback) ?? fallback)
+export function useWindowLayout(storageKey?: string, storageArea?: LayoutStorage) {
+  const [windows, dispatch] = useReducer(updateWindow, initialLayout, fallback => loadWindowLayout(fallback, storageKey, storageArea) ?? fallback)
   const [tabs, setTabs] = useState<Partial<Record<WorkspaceScope, WindowId | null>>>({})
   const [resetVersion, setResetVersion] = useState(0)
   const previous = useRef(windows)
   useLayoutEffect(() => {
-    if (previous.current !== windows && windows !== initialLayout) saveWindowLayout(windows)
+    if (previous.current !== windows && windows !== initialLayout) saveWindowLayout(windows, storageKey, storageArea)
     previous.current = windows
-  }, [windows])
+  }, [windows, storageKey, storageArea])
 
   function resetLayout() {
-    clearWindowLayout()
+    clearWindowLayout(storageKey, storageArea)
     dispatch({ type: 'reset' })
     setTabs({})
     setResetVersion(version => version + 1)

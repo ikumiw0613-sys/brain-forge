@@ -26,6 +26,8 @@ import {
 import type { Facility, FactoryState, ProgramAssignment } from '../engine/types'
 import { listPlayerFunctions } from '../python/robotPythonRuntime'
 import type { MapSelection, PlacementIntent } from '../scene3d/RobotFactory3D'
+import { sidePanelId } from './sidePanelLayout'
+import type { SideTab } from './sidePanelLayout'
 import type { BulkActionFeedback } from './useRobotFactory'
 
 function buildFacilityUsageSnippet(fac: Facility): string {
@@ -43,8 +45,6 @@ function buildFacilityUsageSnippet(fac: Facility): string {
   }
 }
 
-export type SideTab = 'robots' | 'shop' | 'metrics' | 'achievements' | 'tutorial' | 'api'
-
 const BUILDABLE_TYPES: readonly BuildableFacilityType[] = ['warehouse', 'smelter', 'assembler', 'delivery']
 
 function formatDuration(sec: number): string {
@@ -61,12 +61,11 @@ function formatDelta(current: number, base: number, unit: string): string {
 }
 
 export function SidePanels({
-  tab,
-  onChangeTab,
+  tab: activeTab,
+  open,
   state,
   selection,
   placement,
-  visibleTabs,
   highlightUi = [],
   onSelect,
   onSetPlacement,
@@ -86,11 +85,10 @@ export function SidePanels({
   onOpenFeatureGuide,
 }: {
   tab: SideTab
-  onChangeTab: (tab: SideTab) => void
+  open: boolean
   state: FactoryState
   selection: MapSelection
   placement: PlacementIntent
-  visibleTabs: ReadonlySet<SideTab>
   highlightUi?: readonly OnboardingHighlightUi[]
   onSelect: (sel: MapSelection) => void
   onSetPlacement: (intent: PlacementIntent) => void
@@ -170,24 +168,12 @@ export function SidePanels({
   const selectedFacility = selection?.kind === 'facility'
     ? state.facilities.find(f => f.id === selection.id) ?? null
     : null
-  const activeTab: SideTab = visibleTabs.has(tab)
-    ? tab
-    : (Array.from(visibleTabs)[0] ?? 'robots')
-  const tabList = (
-    [
-      ['robots', 'ロボット', 'robots-tab'],
-      ['shop', 'ショップ', 'shop-tab'],
-      ['metrics', '分析', 'metrics-tab'],
-      ['achievements', '実績', null],
-      ['tutorial', 'ガイド', null],
-      ['api', 'API', null],
-    ] as const
-  ).filter(([id]) => visibleTabs.has(id))
-
   return (
     <aside
+      id={sidePanelId}
       className="rf-sidepanel"
       aria-label="工場管理パネル"
+      hidden={!open}
       data-tutorial-highlight={
         highlightUi.includes('shop-tab')
         || highlightUi.includes('robots-tab')
@@ -196,27 +182,6 @@ export function SidePanels({
           : undefined
       }
     >
-      <nav
-        className="rf-side-tabs"
-        role="tablist"
-        aria-label="管理カテゴリ"
-        style={{ gridTemplateColumns: `repeat(${Math.max(1, tabList.length)}, 1fr)` }}
-      >
-        {tabList.map(([id, label, hl]) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={activeTab === id}
-            className="rf-side-tab"
-            data-tutorial-highlight={(hl && highlightUi.includes(hl)) || undefined}
-            onClick={() => onChangeTab(id)}
-          >
-            {label}
-          </button>
-        ))}
-      </nav>
-
       <div className="rf-side-body">
         {/* Selected facility quick inspector card (shown across Robots/Shop tabs when selected) */}
         {selectedFacility && (activeTab === 'robots' || activeTab === 'shop') && (

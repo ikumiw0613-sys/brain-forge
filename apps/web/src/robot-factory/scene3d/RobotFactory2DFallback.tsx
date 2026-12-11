@@ -1,12 +1,21 @@
-import { useEffect, useRef } from 'react'
-import type { MouseEvent } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { MouseEvent, PointerEvent } from 'react'
 import { FACILITY_CATALOG, FIXED_MINES, MAP_HEIGHT, MAP_WIDTH } from '../engine/config'
 import type { FactoryState } from '../engine/types'
+import { FacilityMapInfo, LockedMineMapInfo, RobotMapInfo } from './FactoryMapInfo'
 import type { GroupHighlight, MapSelection, PlacementIntent } from './RobotFactory3D'
 
 const CELL = 32
 const W = MAP_WIDTH * CELL
 const H = MAP_HEIGHT * CELL
+
+function cellAt(event: MouseEvent<HTMLCanvasElement>) {
+  const rect = event.currentTarget.getBoundingClientRect()
+  if (rect.width <= 0 || rect.height <= 0) return null
+  const x = Math.floor(((event.clientX - rect.left) / rect.width) * MAP_WIDTH)
+  const y = Math.floor(((event.clientY - rect.top) / rect.height) * MAP_HEIGHT)
+  return x >= 0 && y >= 0 && x < MAP_WIDTH && y < MAP_HEIGHT ? { x, y } : null
+}
 
 export function RobotFactory2DFallback({
   state,
@@ -24,6 +33,10 @@ export function RobotFactory2DFallback({
   onPlaceCell: (x: number, y: number) => void
 }) {
   const ref = useRef<HTMLCanvasElement>(null)
+  const stage = useRef<HTMLDivElement>(null)
+  const [pointer, setPointer] = useState<{
+    x: number; y: number; left: number; top: number; nearRight: boolean; nearBottom: boolean
+  } | null>(null)
 
   useEffect(() => {
     const canvas = ref.current
@@ -102,21 +115,13 @@ export function RobotFactory2DFallback({
       ctx.beginPath()
       ctx.arc(cx, cy, 9, 0, Math.PI * 2)
       ctx.fill()
-      ctx.fillStyle = '#0d1622'
-      ctx.font = 'bold 9px Consolas, monospace'
-      ctx.textAlign = 'center'
-      ctx.textBaseline = 'middle'
-      ctx.fillText(r.name, cx, cy)
     }
   }, [state, selection, groupHighlight])
 
   const handleClick = (event: MouseEvent<HTMLCanvasElement>) => {
-    const canvas = ref.current
-    if (!canvas) return
-    const rect = canvas.getBoundingClientRect()
-    const gx = Math.floor(((event.clientX - rect.left) / rect.width) * MAP_WIDTH)
-    const gy = Math.floor(((event.clientY - rect.top) / rect.height) * MAP_HEIGHT)
-    if (gx < 0 || gy < 0 || gx >= MAP_WIDTH || gy >= MAP_HEIGHT) return
+    const cell = cellAt(event)
+    if (!cell) return
+    const { x: gx, y: gy } = cell
 
     if (placement.mode !== 'none') {
       onPlaceCell(gx, gy)
@@ -135,9 +140,36 @@ export function RobotFactory2DFallback({
     onSelect(null)
   }
 
+  const handlePointerMove = (event: PointerEvent<HTMLCanvasElement>) => {
+    const cell = cellAt(event)
+    if (!cell || !stage.current || placement.mode !== 'none' || event.pointerType === 'touch') {
+      setPointer(null)
+      return
+    }
+    const rect = stage.current.getBoundingClientRect()
+    const left = event.clientX - rect.left
+    const top = event.clientY - rect.top
+    setPointer({ ...cell, left, top, nearRight: left > rect.width / 2, nearBottom: top > rect.height / 2 })
+  }
+  const hovered = placement.mode === 'none' ? pointer : null
+  const robot = hovered && state.robots.find(r => Math.hypot(r.x - hovered.x, r.y - hovered.y) < 0.8)
+  const facility = hovered && !robot && state.facilities.find(f => f.x === hovered.x && f.y === hovered.y)
+  const lockedMine = hovered && !robot && !facility && FIXED_MINES.find(m => m.x === hovered.x && m.y === hovered.y)
+
   return (
-    <div className="rf-3d-stage rf-2d-fallback" aria-label="2D工場マップ（WebGLフォールバック）">
-      <canvas ref={ref} width={W} height={H} className="rf-fallback-canvas" onClick={handleClick} />
+    <div ref={stage} className="rf-3d-stage rf-2d-fallback" aria-label="2D工場マップ（WebGLフォールバック）">
+      <canvas ref={ref} width={W} height={H} className="rf-fallback-canvas" onClick={handleClick}
+        onPointerMove={handlePointerMove} onPointerLeave={() => setPointer(null)} />
+      {hovered && (robot || facility || lockedMine) && (
+        <div className="rf-2d-map-tooltip" style={{ left: hovered.left, top: hovered.top }}
+          data-near-right={hovered.nearRight || undefined} data-near-bottom={hovered.nearBottom || undefined}>
+          {robot && <RobotMapInfo robot={robot} selected={selection?.kind === 'robot' && selection.id === robot.id}
+            groupName={groupHighlight?.robotIds.includes(robot.id) ? groupHighlight.groupName : null} />}
+          {facility && <FacilityMapInfo facility={facility} selected={selection?.kind === 'facility' && selection.id === facility.id}
+            groupName={groupHighlight?.facilityIds.includes(facility.id) ? groupHighlight.groupName : null} />}
+          {lockedMine && <LockedMineMapInfo name={lockedMine.name} unlockRevenue={lockedMine.unlockRevenue} />}
+        </div>
+      )}
     </div>
   )
 }

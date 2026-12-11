@@ -1,4 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { frameId } from '../../game/workspace/WindowFrame'
 import { isWebGLAvailable } from '../../features/factory3d/adapters/webglSupport'
 import { FACILITY_CATALOG, SPEED_OPTIONS } from '../engine/config'
 import { FEATURE_TUTORIALS, ONBOARDING_STEPS, computeUiVisibility } from '../engine/onboarding'
@@ -10,8 +11,10 @@ import { CodeWorkspace } from './CodeWorkspace'
 import type { ExternalCodeEdits } from './CodeWorkspace'
 import { FacilityGroupsPanel } from './FacilityGroupsPanel'
 import { FeatureTutorialBanner, OnboardingGuide } from './OnboardingGuide'
+import { RobotCodeWindow, robotCodeWindowId } from './RobotCodeWindow'
 import { SidePanels } from './SidePanels'
-import type { SideTab } from './SidePanels'
+import { loadSidePanelLayout, saveSidePanelLayout, sidePanelId, sidePanelItems } from './sidePanelLayout'
+import type { SidePanelLayout } from './sidePanelLayout'
 import { usePlaytestTools } from './playtestTools'
 import { useRobotFactory } from './useRobotFactory'
 import './robotFactory.css'
@@ -42,8 +45,17 @@ export function RobotFactoryApp({
   const webgl = useMemo(() => isWebGLAvailable(), [])
   const [selection, setSelection] = useState<MapSelection>({ kind: 'robot', id: 'robot_1' })
   const [placement, setPlacement] = useState<PlacementIntent>({ mode: 'none' })
-  const [sideTab, setSideTab] = useState<SideTab>('robots')
+  const { status: onboardingStatus, step: onboardingStep } = game.state.onboarding
+  const guidedTab = onboardingStatus === 'active'
+    ? onboardingStep === 5 ? 'metrics' : onboardingStep === 7 ? 'shop' : null
+    : null
+  const [sidePanel, setSidePanel] = useState<SidePanelLayout>(() =>
+    guidedTab ? { tab: guidedTab, open: true } : loadSidePanelLayout(playtest) ?? { tab: 'robots', open: true },
+  )
+  const previousGuidedTab = useRef(guidedTab)
   const [editorOpen, setEditorOpen] = useState(true)
+  const [editorRevision, setEditorRevision] = useState(0)
+  const editorToggle = useRef<HTMLButtonElement>(null)
   const [groupsOpen, setGroupsOpen] = useState(false)
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null)
   const [confirmReset, setConfirmReset] = useState(false)
@@ -54,13 +66,15 @@ export function RobotFactoryApp({
   const clearExternalCodeEdits = useCallback((applied: ExternalCodeEdits) => {
     setExternalCodeEdits(current => current === applied ? undefined : current)
   }, [])
-  useDevelopmentTools(playtest, game, (file, code) => {
-    if (editorOpen) queueExternalCodeEdit(file, code)
-  })
+  useDevelopmentTools(playtest, game, queueExternalCodeEdit)
 
   const metrics = computeMetrics(game.state)
   const latestEvent = game.state.events.at(-1) ?? null
   const visibility = computeUiVisibility(game.state)
+  const activeSideTab = visibility.visibleTabs.has(sidePanel.tab)
+    ? sidePanel.tab
+    : (visibility.visibleTabs.values().next().value ?? 'robots')
+  const sidePanelOpen = sidePanel.open && !groupsOpen
   const activeStepSpec = game.state.onboarding.status === 'active'
     ? ONBOARDING_STEPS.find(s => s.step === game.state.onboarding.step) ?? null
     : null
@@ -82,10 +96,13 @@ export function RobotFactoryApp({
 
   // Auto-open the relevant side tab when entering guided steps that introduce it
   useEffect(() => {
-    if (game.state.onboarding.status !== 'active') return
-    if (game.state.onboarding.step === 5) setSideTab('metrics')
-    else if (game.state.onboarding.step === 7) setSideTab('shop')
-  }, [game.state.onboarding.status, game.state.onboarding.step])
+    if (guidedTab && previousGuidedTab.current !== guidedTab) {
+      setSidePanel({ tab: guidedTab, open: true })
+    }
+    previousGuidedTab.current = guidedTab
+  }, [guidedTab])
+
+  useEffect(() => saveSidePanelLayout(sidePanel, playtest), [sidePanel, playtest])
 
   const handleApplyTutorialExample = (code: string) => {
     game.saveFile('main.py', code)
@@ -111,7 +128,7 @@ export function RobotFactoryApp({
   const handleSelect = (sel: MapSelection) => {
     setSelection(sel)
     if (sel?.kind === 'robot') {
-      setSideTab('robots')
+      setSidePanel(current => current.open && current.tab !== 'robots' ? { ...current, tab: 'robots' } : current)
     }
   }
 
@@ -205,7 +222,14 @@ export function RobotFactoryApp({
               >
                 ⊞ 設備グループ{game.state.facilityGroups.length > 0 ? ` (${game.state.facilityGroups.length})` : ''}
               </button>
-              <button type="button" className="rf-btn" onClick={() => setEditorOpen(open => !open)}>
+              <button
+                ref={editorToggle}
+                type="button"
+                className="rf-btn"
+                aria-controls={frameId(robotCodeWindowId)}
+                aria-expanded={editorOpen}
+                onClick={() => setEditorOpen(open => !open)}
+              >
                 {editorOpen ? 'エディターを隠す' : 'コードエディター'}
               </button>
               <button type="button" className="rf-btn" onClick={game.manualSave}>保存</button>
@@ -221,6 +245,9 @@ export function RobotFactoryApp({
                     className="rf-btn rf-btn-danger"
                     onClick={() => {
                       game.resetGame()
+                      setEditorOpen(true)
+                      setExternalCodeEdits(undefined)
+                      setEditorRevision(revision => revision + 1)
                       setSelection({ kind: 'robot', id: 'robot_1' })
                       setPlacement({ mode: 'none' })
                       setGroupsOpen(false)
@@ -300,8 +327,17 @@ export function RobotFactoryApp({
             )}
           </div>
 
-          {editorOpen && (
+          <RobotCodeWindow
+            open={editorOpen}
+            allowWindowControls={visibility.showTopUtilities}
+            playtest={playtest}
+            onMinimize={() => {
+              setEditorOpen(false)
+              editorToggle.current?.focus()
+            }}
+          >
             <CodeWorkspace
+              key={editorRevision}
               state={game.state}
               selectedRobotId={selection?.kind === 'robot' ? selection.id : null}
               pythonStatus={game.pythonStatus}
@@ -321,10 +357,10 @@ export function RobotFactoryApp({
               onStopAll={game.stopAll}
               onStartRobot={game.startRobot}
             />
-          )}
+          </RobotCodeWindow>
         </div>
 
-        {groupsOpen ? (
+        {groupsOpen && (
           <FacilityGroupsPanel
             state={game.state}
             selectedGroupId={selectedGroupId}
@@ -338,14 +374,14 @@ export function RobotFactoryApp({
             onBulkAssignRobotGroup={game.bulkAssignRobotGroup}
             onClose={() => setGroupsOpen(false)}
           />
-        ) : visibility.showSidePanel && (
+        )}
+        {visibility.showSidePanel && (
           <SidePanels
-            tab={sideTab}
-            onChangeTab={setSideTab}
+            tab={activeSideTab}
+            open={sidePanelOpen}
             state={game.state}
             selection={selection}
             placement={placement}
-            visibleTabs={visibility.visibleTabs}
             highlightUi={highlightUi}
             onSelect={handleSelect}
             onSetPlacement={setPlacement}
@@ -364,6 +400,25 @@ export function RobotFactoryApp({
             onRestartOnboarding={game.restartOnboarding}
             onOpenFeatureGuide={game.openFeatureGuide}
           />
+        )}
+        {visibility.showSidePanel && (
+          <nav className="rf-side-icon-menu" aria-label="管理カテゴリ">
+            {sidePanelItems.filter(({ id }) => visibility.visibleTabs.has(id)).map(({ id, label, icon, highlight }) => {
+              const expanded = sidePanelOpen && activeSideTab === id
+              return (
+                <button key={id} type="button" aria-label={label} title={label}
+                  aria-controls={sidePanelId} aria-expanded={expanded}
+                  data-tutorial-highlight={(highlight && highlightUi.includes(highlight)) || undefined}
+                  onClick={() => {
+                    setGroupsOpen(false)
+                    setSidePanel({ tab: id, open: !expanded })
+                  }}
+                >
+                  <span aria-hidden="true">{icon}</span>
+                </button>
+              )
+            })}
+          </nav>
         )}
       </div>
     </div>

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { EditorView } from '@codemirror/view'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
@@ -11,7 +12,9 @@ import { RobotFactoryApp } from './RobotFactoryApp'
 class StubRobotWorker {
   onmessage: ((event: MessageEvent<RobotWorkerEvent>) => void) | null = null
   terminate = vi.fn()
+  posted: RobotWorkerCommand[] = []
   postMessage(cmd: RobotWorkerCommand) {
+    this.posted.push(cmd)
     if (cmd.type === 'prepare') {
       queueMicrotask(() => {
         this.onmessage?.(new MessageEvent('message', { data: { type: 'ready' } }))
@@ -37,8 +40,153 @@ describe('RobotFactoryApp UI integration test', () => {
     await act(async () => root.unmount())
     container.remove()
     clearFactoryState()
+    window.localStorage.removeItem('brain-forge:robot-code-window')
+    window.localStorage.removeItem('brain-forge:robot-side-panel')
+    window.localStorage.removeItem('brain-forge:workspace-layout')
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+  })
+
+  it('restores geometry, preserves drafts during minimize, and clears editor state on factory reset', async () => {
+    const layoutKey = 'brain-forge:robot-code-window'
+    const oldLayoutKey = 'brain-forge:workspace-layout'
+    window.localStorage.setItem(oldLayoutKey, 'legacy layout sentinel')
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200)
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(700)
+    const worker = new StubRobotWorker()
+    const app = <RobotFactoryApp runtimeFactory={callbacks => new RobotPythonRuntime(callbacks, () => worker as unknown as Worker)} />
+    const frame = () => container.querySelector<HTMLElement>('#workspace-robot-code')!
+    const button = (label: string) => Array.from(container.querySelectorAll('button'))
+      .find(el => el.textContent?.trim() === label)!
+    const pointer = (target: HTMLButtonElement, type: string, x: number, y: number) => {
+      const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y })
+      Object.defineProperty(event, 'pointerId', { value: 1 })
+      target.dispatchEvent(event)
+    }
+    const drag = async (selector: string) => {
+      const target = frame().querySelector<HTMLButtonElement>(selector)!
+      target.setPointerCapture = vi.fn()
+      await act(async () => pointer(target, 'pointerdown', 100, 100))
+      await act(async () => pointer(target, 'pointermove', 180, 136))
+      await act(async () => pointer(target, 'pointerup', 180, 136))
+    }
+    await act(async () => root.render(app))
+    expect(frame().querySelector('.workspace-move')).toBeNull()
+    await act(async () => button('スキップ').click())
+    expect(frame().style.left).toBe('16px')
+    const startTop = parseInt(frame().style.top)
+    const startWidth = parseInt(frame().style.width)
+    const startHeight = parseInt(frame().style.height)
+    await drag('.workspace-move')
+    expect(frame().style.left).toBe('96px')
+    const movedTop = parseInt(frame().style.top)
+    expect(movedTop).toBeGreaterThan(startTop)
+    await drag('[data-direction="ne"]')
+    expect(parseInt(frame().style.width)).toBe(startWidth + 80)
+    expect(parseInt(frame().style.height)).toBe(startHeight - 36)
+    expect(parseInt(frame().style.top)).toBe(movedTop + 36)
+    const saved = window.localStorage.getItem(layoutKey)
+    expect(saved).not.toBeNull()
+
+    const view = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!
+    const source = 'robot.wait(0.1)'
+    await act(async () => view.dispatch({ changes: { from: 0, insert: source } }))
+    await act(async () => frame().querySelector<HTMLButtonElement>('[aria-label="コードエディターを最小化"]')!.click())
+    expect(frame().hidden).toBe(true)
+    const reopen = container.querySelector<HTMLButtonElement>('[aria-controls="workspace-robot-code"]')!
+    expect(document.activeElement).toBe(reopen)
+    await act(async () => reopen.click())
+    expect(frame().hidden).toBe(false)
+    expect(EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)).toBe(view)
+    expect(view.state.doc.toString()).toBe(source)
+    await act(async () => button('▶ main.py を実行').click())
+    expect(worker.posted).toContainEqual(expect.objectContaining({ type: 'runMain', files: { 'main.py': source } }))
+    expect(window.localStorage.getItem(oldLayoutKey)).toBe('legacy layout sentinel')
+
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    await act(async () => root.render(app))
+    expect(frame().style.left).toBe('96px')
+    expect(parseInt(frame().style.top)).toBe(movedTop + 36)
+    expect(parseInt(frame().style.width)).toBe(startWidth + 80)
+    expect(parseInt(frame().style.height)).toBe(startHeight - 36)
+    expect(window.localStorage.getItem(layoutKey)).toBe(saved)
+
+    const restoredView = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!
+    await act(async () => restoredView.dispatch({ changes: { from: 0, insert: '# unsaved draft\n' } }))
+    await act(async () => frame().querySelector<HTMLButtonElement>('[aria-label="コードエディターを最小化"]')!.click())
+    await act(async () => button('リセット').click())
+    await act(async () => button('初期化を実行').click())
+    expect(frame().hidden).toBe(false)
+    const freshView = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!
+    expect(freshView.state.doc.toString()).toBe('')
+    expect(window.localStorage.getItem(layoutKey)).toBe(saved)
+  })
+
+  it('shows map details only while pointing at a robot or facility, without interfering with selection', async () => {
+    await act(async () => {
+      root.render(<RobotFactoryApp runtimeFactory={callbacks =>
+        new RobotPythonRuntime(callbacks, () => new StubRobotWorker() as unknown as Worker)} />)
+    })
+    const canvas = container.querySelector<HTMLCanvasElement>('.rf-fallback-canvas')!
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 768, 576))
+    const tooltip = () => container.querySelector('[role="tooltip"]')
+    const point = (gridX: number, gridY: number, type = 'pointermove') => {
+      canvas.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: gridX * 32 + 16, clientY: gridY * 32 + 16 }))
+    }
+    expect(tooltip()).toBeNull()
+    await act(async () => point(11, 10))
+    expect(tooltip()?.textContent).toContain('R-1')
+    expect(tooltip()?.textContent).toContain('積載 0/3')
+    await act(async () => point(4, 4))
+    expect(tooltip()?.textContent).toContain('鉄鉱山')
+    await act(async () => point(4, 4, 'click'))
+    expect(tooltip()?.getAttribute('data-selected')).toBe('true')
+    await act(async () => point(19, 4))
+    expect(tooltip()?.textContent).toContain('累計 250 Cr')
+    await act(async () => canvas.dispatchEvent(new MouseEvent('pointerout', { bubbles: true })))
+    expect(tooltip()).toBeNull()
+  })
+
+  it('toggles all six management panels, retains robot settings, and restores the last panel on reload', async () => {
+    const app = <RobotFactoryApp runtimeFactory={callbacks =>
+      new RobotPythonRuntime(callbacks, () => new StubRobotWorker() as unknown as Worker)} />
+    const icon = (label: string) => container.querySelector<HTMLButtonElement>(`.rf-side-icon-menu [aria-label="${label}"]`)!
+    const panel = () => container.querySelector<HTMLElement>('aside.rf-sidepanel')!
+    const clickIcon = (label: string) => act(async () => icon(label).click())
+    await act(async () => root.render(app))
+    expect(container.querySelector('.rf-side-icon-menu')).toBeNull()
+    const skip = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'スキップ')!
+    await act(async () => skip.click())
+    const filter = panel().querySelector<HTMLSelectElement>('[aria-label="ロボット一覧の絞り込み"]')!
+    await act(async () => {
+      filter.value = 'unassigned'
+      filter.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await clickIcon('ロボット')
+    expect(panel().hidden).toBe(true)
+    expect(icon('ロボット').getAttribute('aria-expanded')).toBe('false')
+    await clickIcon('ロボット')
+    expect(panel().querySelector('[aria-label="ロボット一覧の絞り込み"]')).toBe(filter)
+    expect(filter.value).toBe('unassigned')
+    for (const label of ['ショップ', '分析', '実績', 'ガイド', 'API']) {
+      await clickIcon(label)
+      expect(panel().hidden).toBe(false)
+      expect(icon(label).getAttribute('aria-expanded')).toBe('true')
+      await clickIcon(label)
+      expect(panel().hidden).toBe(true)
+    }
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    await act(async () => root.render(app))
+    expect(panel().hidden).toBe(true)
+    expect(JSON.parse(window.localStorage.getItem('brain-forge:robot-side-panel')!)).toEqual({ tab: 'api', open: false })
+    await clickIcon('API')
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    await act(async () => root.render(app))
+    expect(panel().hidden).toBe(false)
+    expect(icon('API').getAttribute('aria-expanded')).toBe('true')
   })
 
   it('starts with minimal empty-editor spotlight onboarding, then unlocks full UI on skip with multi-file editor, robot purchase, metrics, achievements, guide, and API docs', async () => {
@@ -101,7 +249,7 @@ describe('RobotFactoryApp UI integration test', () => {
 
     // Switch through Analysis (capture baseline), Achievements, Tutorial, and API tabs
     const clickTab = async (label: string) => {
-      const btn = Array.from(container.querySelectorAll('[role="tab"]')).find(b => b.textContent?.trim() === label)!
+      const btn = container.querySelector<HTMLButtonElement>(`.rf-side-icon-menu [aria-label="${label}"]`)!
       await act(async () => (btn as HTMLButtonElement).click())
     }
     await clickTab('分析')
