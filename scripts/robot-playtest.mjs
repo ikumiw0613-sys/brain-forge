@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
+import { readFile } from 'node:fs/promises'
 import { chromium } from 'playwright'
 
 const base = new URL(process.env.ROBOT_PLAYTEST_URL ?? 'http://127.0.0.1:5173')
@@ -317,8 +318,37 @@ def copper(robot, factory):
   console.log('PASS production:', JSON.stringify({ transport, added: added.id, metrics }))
 }
 
+async function verifySharedProduction() {
+  const fixture = await loadFixture()
+  const source = await readFile(new URL('../docs/robot-group-production.py', import.meta.url), 'utf8')
+  await saveCode('main.py', source)
+  await call('assign_robot', { robotId: 'robot_1', file: 'main.py', func: 'produce' })
+  const group = page.getByRole('combobox', { name: 'R-1 の所属グループ' })
+  await group.selectOption(fixture.iron.groupId)
+  await call('run_program', { robotId: 'robot_1' })
+  await until('iron ingot delivered', async () => {
+    await checkErrors()
+    return (await call('get_production_metrics')).deliveredByItem.iron_ingot > 0
+  }, 60000)
+  await group.selectOption(fixture.copper.groupId)
+  await until('copper ingot delivered after group change', async () => {
+    await checkErrors()
+    return (await call('get_production_metrics')).deliveredByItem.copper_ingot > 0
+  }, 60000)
+  assert.deepEqual((await call('get_robot_status'))[0].assignment, { file: 'main.py', func: 'produce' })
+  await group.selectOption('')
+  await delay(2000)
+  await checkErrors()
+  await call('stop_program', { robotId: 'robot_1' })
+  console.log('PASS shared production after UI group changes and unassignment')
+}
+
 try {
   console.log(`Chromium ${browser.version()}`)
+  if (process.argv.includes('--shared-production')) {
+    await verifySharedProduction()
+    process.exitCode = 0
+  } else {
   await page.goto(new URL('/robot/', base).href)
   if (await page.evaluate(() => !!document.modelContext)) assert.deepEqual(await page.webmcp.tools(), [])
   await verifyWrapper('same-file wrapper')
@@ -332,6 +362,7 @@ try {
     return window.localStorage.getItem(ROBOT_FACTORY_SAVE_KEY)
   }), 'original-save-sentinel')
   console.log(`PASS test save isolation (${transport})`)
+  }
 } finally {
   await browser.close()
 }

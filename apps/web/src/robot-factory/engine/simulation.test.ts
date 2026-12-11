@@ -45,6 +45,54 @@ function runRobotActionToCompletion(
 }
 
 describe('Robot Factory simulation engine', () => {
+  it('selects omitted materials and recipes in catalog order while preserving explicit choices', () => {
+    let state = createInitialFactoryState()
+    state.money = 1000
+    state.unlockedRecipes.push('copper_ingot')
+    const built = purchaseFacility(state, 'smelter', 10, 9)
+    state = built.state
+    const id = built.facility!.id
+    const smelter = state.facilities.find(f => f.id === id)!
+    state.robots[0].x = 10
+    state.robots[0].y = 10
+    smelter.inputInventory = { copper_ore: 1, iron_ore: 1 }
+    const start = runRobotActionToCompletion(state, 'robot_1', { kind: 'start', facilityId: id })
+    expect(start.result.item).toBe('iron_ingot')
+    expect(start.state.facilities.find(f => f.id === id)!.inputInventory.copper_ore).toBe(1)
+    state = advanceFactory(start.state, 4).state
+    const next = runRobotActionToCompletion(state, 'robot_1', { kind: 'start', facilityId: id })
+    expect(next.result.item).toBe('copper_ingot')
+    state = advanceFactory(next.state, 4).state
+    const take = runRobotActionToCompletion(state, 'robot_1', { kind: 'take', facilityId: id, count: 3 })
+    expect(take.result).toMatchObject({ ok: true, item: 'iron_ingot', count: 1 })
+    const explicit = runRobotActionToCompletion(take.state, 'robot_1', { kind: 'take', facilityId: id, item: 'copper_ingot', count: 3 })
+    expect(explicit.result).toMatchObject({ ok: true, item: 'copper_ingot', count: 1 })
+    expect(inventoryTotal(explicit.state.robots[0].cargo)).toBe(2)
+    const put = runRobotActionToCompletion(explicit.state, 'robot_1', { kind: 'put', facilityId: id, count: 3 })
+    expect(put.result.item).toBe('iron_ingot')
+  })
+
+  it('reports full cargo and full facility without losing resources', () => {
+    let state = createInitialFactoryState()
+    state.money = 1000
+    state = purchaseFacility(state, 'smelter', 10, 9).state
+    const smelter = state.facilities.find(f => f.type === 'smelter')!
+    state.robots[0].x = 10
+    state.robots[0].y = 10
+    state.robots[0].cargo = { iron_ore: 3 }
+    smelter.outputInventory = { iron_ingot: 1 }
+    expect(beginRobotAction(state, 'robot_1', 1, { kind: 'take', facilityId: smelter.id, count: 3 }).immediateResult?.reason).toBe('full')
+    smelter.inputInventory = { iron_ore: smelter.inputCapacity }
+    const full = beginRobotAction(state, 'robot_1', 2, { kind: 'put', facilityId: smelter.id, count: 3 })
+    expect(full.immediateResult?.reason).toBe('facility_full')
+    expect(full.state.robots[0].cargo.iron_ore).toBe(3)
+    const started = runRobotActionToCompletion(full.state, 'robot_1', { kind: 'start', facilityId: smelter.id })
+    expect(started.result.ok).toBe(true)
+    const retried = runRobotActionToCompletion(started.state, 'robot_1', { kind: 'put', facilityId: smelter.id, count: 3 })
+    expect(retried.result).toMatchObject({ ok: true, item: 'iron_ore', count: 1 })
+    expect(retried.state.robots[0].cargo.iron_ore).toBe(2)
+  })
+
   it('executes all 7 basic actions, enforces mine worker cap, prevents double-take, and keeps smelter/assembler independent', () => {
     let state = createInitialFactoryState()
     const mine = state.facilities.find(f => f.id === 'mine_iron')!

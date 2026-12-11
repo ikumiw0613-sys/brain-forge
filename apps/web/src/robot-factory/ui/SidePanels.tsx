@@ -37,7 +37,7 @@ function buildFacilityUsageSnippet(fac: Facility): string {
     case 'warehouse':
       return `wh = factory.get_facility("${fac.id}")\nrobot.move_to(wh)\nrobot.put(wh, "iron_ore")   # 預ける\nrobot.take(wh, "iron_ore")  # 取り出す`
     case 'smelter':
-      return `sm = factory.get_facility("${fac.id}")\nrobot.move_to(sm)\nrobot.put(sm, "iron_ore")\nrobot.start(sm, "iron_ingot")  # 独立稼働\n# 完成後に robot.take(sm, "iron_ingot")`
+      return `sm = factory.get_facility("${fac.id}")\nrobot.move_to(sm)\nrobot.put(sm)\nrobot.start(sm)  # 投入素材からレシピを選択\n# 完成後に robot.take(sm, count=3)`
     case 'assembler':
       return `asm = factory.get_facility("${fac.id}")\nrobot.move_to(asm)\nrobot.put(asm, "iron_ingot", 2)\nrobot.start(asm, "gear")  # 購入済みレシピ\n# 完成後に robot.take(asm, "gear")`
     case 'delivery':
@@ -779,6 +779,8 @@ export function SidePanels({
               <li><code>robot.put(facility, item=None, count=1)</code> — 設備へ搬入（納品所なら納品）</li>
               <li><code>robot.start(facility, recipe=None)</code> — 精錬所/製造所を独立稼働開始</li>
               <li><code>robot.deliver(delivery, item=None, count=None)</code> — 納品して資金獲得</li>
+              <li>省略時の選択順: <code>start</code> は解禁済みで素材が足りるレシピの定義順。<code>take</code> と <code>put</code> は資源の定義順で最初の1種類。<code>deliver</code> は全種類を納品します。</li>
+              <li><code>robot.mine()</code> は最寄りの採掘所を選びます。<code>robot.cargo_count()</code> は全種類の積載数の合計です。</li>
               <li><code>robot.wait(seconds)</code> — 指定秒数待機</li>
             </ul>
 
