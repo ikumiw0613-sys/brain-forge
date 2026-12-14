@@ -640,8 +640,13 @@ class RobotProxy:
             "count": int(count) if count is not None else None,
         })
 
-    async def wait(self, seconds=0.5):
-        return await self._call_action({"kind": "wait", "seconds": float(seconds)})
+    async def wait(self, target=0.5):
+        if isinstance(target, (int, float)) and not isinstance(target, bool):
+            return await self._call_action({"kind": "wait", "seconds": float(target)})
+        fid = _resolve_facility_id(target)
+        if not fid:
+            return ActionResult(False, "not_found")
+        return await self._call_action({"kind": "wait", "facilityId": fid})
 
     def __repr__(self):
         return f"Robot({self.id!r}, name={self.name!r}, pos=({self.x:.1f}, {self.y:.1f}))"

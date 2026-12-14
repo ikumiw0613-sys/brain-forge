@@ -58,6 +58,7 @@ export type ActiveRobotAction =
   | Readonly<{
       callId: number
       kind: 'wait'
+      facilityId?: string
       remainingSec: number
       totalSec: number
     }>

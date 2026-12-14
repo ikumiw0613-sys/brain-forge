@@ -13,7 +13,7 @@ const ROBOT_API_COMPLETIONS: readonly PythonCompletionItem[] = [
   { label: 'robot.take', apply: 'robot.take(smelter, count=3)', detail: '設備から物資を取得', info: 'item省略時は資源の定義順で最初の1種類を取得します。', type: 'method' },
   { label: 'robot.put', apply: 'robot.put(warehouse)', detail: '設備へ物資を搬入', info: 'robot.put(facility, item=None, count=1): 設備の入力在庫へ搬入します。', type: 'method' },
   { label: 'robot.start', apply: 'robot.start(smelter)', detail: '精錬所・製造所を起動', info: 'recipe省略時は素材が足りる解禁済みレシピを定義順に選びます。', type: 'method' },
-  { label: 'robot.wait', apply: 'robot.wait(0.5)', detail: '指定秒数待機', info: 'robot.wait(seconds): 指定秒数だけ待機します。', type: 'method' },
+  { label: 'robot.wait', apply: 'robot.wait(smelter)', detail: '秒数または設備完了まで待機', info: 'robot.wait(seconds_or_facility): 数値を渡すと指定秒数待機、設備（smelter 等）を渡すと加工完了まで待機します。', type: 'method' },
   { label: 'robot.is_full', apply: 'robot.is_full()', detail: '積載が満杯か判定', info: '積載数 >= 容量 のとき True を返します。', type: 'method' },
   { label: 'robot.is_empty', apply: 'robot.is_empty()', detail: '積載が空か判定', info: '積載数が 0 のとき True を返します。', type: 'method' },
   { label: 'robot.cargo_count', apply: 'robot.cargo_count()', detail: '積載個数を取得', info: 'robot.cargo_count(item=None): 積載中の総数または指定資源の個数を返します。', type: 'method' },

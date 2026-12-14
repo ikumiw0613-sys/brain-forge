@@ -718,7 +718,7 @@ export type RobotActionCommand =
   | Readonly<{ kind: 'put'; facilityId: string; item?: string | null; count?: number }>
   | Readonly<{ kind: 'start'; facilityId: string; recipeId?: string | null }>
   | Readonly<{ kind: 'deliver'; facilityId: string; item?: string | null; count?: number | null }>
-  | Readonly<{ kind: 'wait'; seconds: number }>
+  | Readonly<{ kind: 'wait'; seconds?: number; facilityId?: string }>
 
 function failResult(reason: string): ActionResult {
   return { ok: false, reason, item: null, count: 0 }
@@ -972,7 +972,24 @@ export function beginRobotAction(
     }
 
     case 'wait': {
-      const secs = Math.max(0.05, Math.min(60, Number.isFinite(cmd.seconds) ? cmd.seconds : 0.5))
+      if (cmd.facilityId) {
+        const fac = next.facilities.find(f => f.id === cmd.facilityId)
+        if (!fac) return { state: next, immediateResult: failResult('not_found') }
+        if (!fac.busy) {
+          return { state: next, immediateResult: { ok: true, reason: 'ok', item: null, count: 0 } }
+        }
+        robot.state = 'waiting'
+        robot.currentTaskLabel = `${fac.name} の加工完了を待機中`
+        robot.activeAction = {
+          callId,
+          kind: 'wait',
+          facilityId: fac.id,
+          remainingSec: fac.processRemainingSec,
+          totalSec: Math.max(0.1, fac.processTotalSec),
+        }
+        return { state: next, immediateResult: null }
+      }
+      const secs = Math.max(0.05, Math.min(60, typeof cmd.seconds === 'number' && Number.isFinite(cmd.seconds) ? cmd.seconds : 0.5))
       robot.state = 'waiting'
       robot.currentTaskLabel = `待機中 (${secs.toFixed(1)}秒)`
       robot.activeAction = {
@@ -1119,6 +1136,31 @@ export function advanceFactory(
 
     if (action.kind === 'wait') {
       robot.waitTimeSec += dtSec
+      if (action.facilityId) {
+        const fac = next.facilities.find(f => f.id === action.facilityId)
+        if (!fac) {
+          robot.activeAction = null
+          robot.state = 'idle'
+          robot.currentTaskLabel = '待機終了（設備撤去）'
+          completedCalls.push({
+            robotId: robot.id,
+            callId: action.callId,
+            result: failResult('not_found'),
+          })
+        } else if (!fac.busy) {
+          robot.activeAction = null
+          robot.state = 'idle'
+          robot.currentTaskLabel = `${fac.name} の加工完了`
+          completedCalls.push({
+            robotId: robot.id,
+            callId: action.callId,
+            result: { ok: true, reason: 'ok', item: null, count: 0 },
+          })
+        } else {
+          robot.activeAction = { ...action, remainingSec: fac.processRemainingSec }
+        }
+        continue
+      }
       const remaining = action.remainingSec - dtSec
       if (remaining <= 0) {
         robot.activeAction = null

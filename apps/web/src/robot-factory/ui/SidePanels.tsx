@@ -9,7 +9,7 @@ import {
   getNextRobotPrice,
 } from '../engine/config'
 import type { BuildableFacilityType } from '../engine/config'
-import { ALL_TUTORIAL_LESSONS } from '../engine/chapter1Tutorial'
+import { ALL_TUTORIAL_LESSONS, TUTORIAL_REVIEW_EXTRAS } from '../engine/chapter1Tutorial'
 import {
   FEATURE_TUTORIALS,
   ONBOARDING_STEPS,
@@ -733,6 +733,19 @@ export function SidePanels({
                 </details>
               ))
             )}
+            {TUTORIAL_REVIEW_EXTRAS.filter(extra => state.onboarding.learnedStepIds.includes(extra.unlockedBy)).map(extra => (
+              <details key={extra.id} className="rf-card rf-review-card">
+                <summary className="rf-card-head">
+                  <strong>✓ {extra.title}</strong>
+                  <span className="rf-pill">{extra.topic}</span>
+                </summary>
+                <p className="rf-muted"><strong>ルミナ:</strong> 「{extra.luminaLine}」</p>
+                <p className="rf-muted"><strong>使い方:</strong> {extra.usage}</p>
+                <div className="rf-guide-example">
+                  <pre>{extra.codeExample}</pre>
+                </div>
+              </details>
+            ))}
 
             <div className="rf-section-head">
               <h3>初回チュートリアル ({ONBOARDING_STEPS.filter(s => isOnboardingStepComplete(state, s.step)).length} / {ONBOARDING_STEPS.length})</h3>
@@ -805,7 +818,7 @@ export function SidePanels({
               <li><code>robot.deliver(delivery, item=None, count=None)</code> — 納品して資金獲得</li>
               <li>省略時の選択順: <code>start</code> は解禁済みで素材が足りるレシピの定義順。<code>take</code> と <code>put</code> は資源の定義順で最初の1種類。<code>deliver</code> は全種類を納品します。</li>
               <li><code>robot.mine()</code> は最寄りの採掘所を選びます。<code>robot.cargo_count()</code> は全種類の積載数の合計です。</li>
-              <li><code>robot.wait(seconds)</code> — 指定秒数待機</li>
+              <li><code>robot.wait(seconds_or_facility)</code> — 秒数待機（例: <code>robot.wait(3)</code>）または設備の加工完了まで待機（例: <code>robot.wait(smelter)</code>）</li>
             </ul>
 
             <h3>ロボット・工場参照 API</h3>

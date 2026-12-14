@@ -294,4 +294,77 @@ describe('Robot Factory simulation engine', () => {
       clearFactoryState()
     }
   })
+
+  it('supports wait(facility) completion, idle immediate return, demolition termination, timed wait, and full-inventory recovery without losing items', () => {
+    let state = createInitialFactoryState()
+    state.money = 1000
+    state = purchaseRobot(state).state
+    const built = purchaseFacility(state, 'smelter', 10, 9)
+    state = built.state
+    const smelterId = built.facility!.id
+
+    // 1. Timed wait(seconds) still works
+    const t0 = state.timeSec
+    const timed = runRobotActionToCompletion(state, 'robot_1', { kind: 'wait', seconds: 0.5 })
+    expect(timed.result.ok).toBe(true)
+    expect(timed.state.timeSec - t0).toBeGreaterThanOrEqual(0.5)
+    state = timed.state
+
+    // 2. wait(idle smelter) returns immediately (never hangs)
+    const idleWait = beginRobotAction(state, 'robot_1', 2, { kind: 'wait', facilityId: smelterId })
+    expect(idleWait.immediateResult?.ok).toBe(true)
+
+    // 3. wait(busy smelter) waits until smelting finishes while robot_2 keeps moving independently
+    state.robots[0].x = 10
+    state.robots[0].y = 10
+    state.facilities.find(f => f.id === smelterId)!.inputInventory = { iron_ore: 3 }
+    state = runRobotActionToCompletion(state, 'robot_1', { kind: 'start', facilityId: smelterId }).state
+    expect(state.facilities.find(f => f.id === smelterId)!.busy).toBe(true)
+
+    state = beginRobotAction(state, 'robot_1', 3, { kind: 'wait', facilityId: smelterId }).state
+    state = beginRobotAction(state, 'robot_2', 4, { kind: 'move_to', targetFacilityId: 'mine_iron' }).state
+    const r2StartX = state.robots[1].x
+    const midStep = advanceFactory(state, 1.0)
+    state = midStep.state
+    expect(state.robots[0].state).toBe('waiting')
+    expect(state.robots[1].x).not.toBe(r2StartX) // robot_2 kept running while robot_1 waited!
+
+    let waitDone = false
+    for (let i = 0; i < 40; i++) {
+      const step = advanceFactory(state, 0.1)
+      state = step.state
+      if (step.completedCalls.some(c => c.robotId === 'robot_1' && c.result.ok)) {
+        waitDone = true
+        break
+      }
+    }
+    expect(waitDone).toBe(true)
+    expect(state.facilities.find(f => f.id === smelterId)!.busy).toBe(false)
+    expect(state.facilities.find(f => f.id === smelterId)!.outputInventory.iron_ingot).toBe(1)
+
+    // 4. Demolishing a facility while waiting ends wait cleanly with not_found (never hangs)
+    state = runRobotActionToCompletion(state, 'robot_1', { kind: 'start', facilityId: smelterId }).state
+    state = beginRobotAction(state, 'robot_1', 5, { kind: 'wait', facilityId: smelterId }).state
+    state = removeFacility(state, smelterId).state
+    const afterDemolish = advanceFactory(state, 0.1)
+    expect(afterDemolish.completedCalls.some(c => c.robotId === 'robot_1' && !c.result.ok && c.result.reason === 'not_found')).toBe(true)
+
+    // 5. Full input / full output recovery with Chapter 2 sample loop (no silent resource deletion)
+    state = purchaseFacility(afterDemolish.state, 'smelter', 10, 9).state
+    const s2Id = state.facilities.find(f => f.type === 'smelter')!.id
+    const s2 = state.facilities.find(f => f.id === s2Id)!
+    s2.inputInventory = { iron_ore: 6 } // input full
+    s2.outputInventory = { iron_ingot: 6 } // output full
+    state.robots[0].x = 10
+    state.robots[0].y = 10
+    state.robots[0].cargo = {}
+    // start() fails with output_full -> wait(smelter) returns immediately -> take() drains 1 ingot
+    const startFull = beginRobotAction(state, 'robot_1', 6, { kind: 'start', facilityId: s2Id })
+    expect(startFull.immediateResult?.reason).toBe('output_full')
+    const waitAfterFail = beginRobotAction(startFull.state, 'robot_1', 7, { kind: 'wait', facilityId: s2Id })
+    expect(waitAfterFail.immediateResult?.ok).toBe(true)
+    const took = runRobotActionToCompletion(waitAfterFail.state, 'robot_1', { kind: 'take', facilityId: s2Id, count: 1 })
+    expect(took.result).toMatchObject({ ok: true, item: 'iron_ingot', count: 1 })
+    expect(took.state.facilities.find(f => f.id === s2Id)!.outputInventory.iron_ingot).toBe(5)
+  })
 })
