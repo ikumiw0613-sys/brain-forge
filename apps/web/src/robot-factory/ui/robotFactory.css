@@ -1107,6 +1107,118 @@
   background: #12292f;
 }
 
+/* === Lumina Guide Dialogue Overlay (Bottom-Left, Non-Blocking) === */
+.rf-lumina-overlay {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  z-index: 40;
+  pointer-events: none;
+  max-width: min(680px, calc(100vw - 32px));
+}
+
+.rf-lumina-stage {
+  display: flex;
+  align-items: flex-end;
+  pointer-events: none;
+}
+
+.rf-lumina-portrait {
+  width: auto;
+  height: 240px;
+  max-height: 36vh;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+  margin-right: -18px;
+  position: relative;
+  z-index: 2;
+  filter: drop-shadow(0 0 14px rgba(88, 230, 217, 0.35));
+}
+
+.rf-lumina-box {
+  pointer-events: auto;
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-width: 280px;
+  padding: 12px 16px 12px 26px;
+  border-radius: 10px;
+  background: linear-gradient(145deg, rgba(11, 24, 39, 0.94) 0%, rgba(16, 36, 56, 0.94) 100%);
+  border: 1.5px solid #58e6d9;
+  box-shadow: 0 10px 30px rgba(3, 9, 18, 0.65), inset 0 0 18px rgba(88, 230, 217, 0.08);
+  backdrop-filter: blur(8px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rf-lumina-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.rf-lumina-identity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rf-lumina-name {
+  font-size: 0.96rem;
+  color: #e9fbff;
+  letter-spacing: 0.04em;
+}
+
+.rf-lumina-role {
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: rgba(28, 107, 90, 0.45);
+  border: 1px solid rgba(88, 230, 217, 0.45);
+  color: #a8f7ec;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.rf-lumina-progress {
+  font: 700 0.74rem Consolas, monospace;
+  color: #8ab8d4;
+}
+
+.rf-lumina-text {
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.55;
+  color: #f0f9ff;
+}
+
+.rf-lumina-footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.rf-lumina-next {
+  min-width: 86px;
+}
+
+@media (max-width: 720px) {
+  .rf-lumina-overlay {
+    left: 8px;
+    bottom: 8px;
+    max-width: calc(100vw - 16px);
+  }
+  .rf-lumina-portrait {
+    height: 148px;
+    margin-right: -12px;
+  }
+  .rf-lumina-box {
+    min-width: 210px;
+    padding: 10px 12px 10px 18px;
+  }
+}
+
 .rf-3d-group-badge {
   display: inline-block;
   margin-bottom: 2px;

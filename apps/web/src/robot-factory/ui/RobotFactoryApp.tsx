@@ -10,6 +10,8 @@ import type { GroupHighlight, MapSelection, PlacementIntent } from '../scene3d/R
 import { CodeWorkspace } from './CodeWorkspace'
 import type { ExternalCodeEdits } from './CodeWorkspace'
 import { FacilityGroupsPanel } from './FacilityGroupsPanel'
+import { GuideDialogue } from './GuideDialogue'
+import { LUMINA_INTRO_DIALOGUE } from './luminaGuide'
 import { FeatureTutorialBanner, OnboardingGuide } from './OnboardingGuide'
 import { RobotCodeWindow, robotCodeWindowId } from './RobotCodeWindow'
 import { SidePanels } from './SidePanels'
@@ -26,6 +28,26 @@ const useDevelopmentTools = __ROBOT_PLAYTEST__ ? usePlaytestTools : () => {}
 const RobotFactory3D = lazy(() =>
   import('../scene3d/RobotFactory3D').then(mod => ({ default: mod.RobotFactory3D })),
 )
+
+const LUMINA_INTRO_SEEN_KEY = 'brain-forge:lumina-intro-seen'
+
+function readLuminaIntroSeen(playtest: boolean): boolean {
+  try {
+    return window[playtest ? 'sessionStorage' : 'localStorage'].getItem(LUMINA_INTRO_SEEN_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function writeLuminaIntroSeen(playtest: boolean, seen: boolean): void {
+  try {
+    const storage = window[playtest ? 'sessionStorage' : 'localStorage']
+    if (seen) storage.setItem(LUMINA_INTRO_SEEN_KEY, '1')
+    else storage.removeItem(LUMINA_INTRO_SEEN_KEY)
+  } catch {
+    // Ignore storage errors in restricted browsing modes.
+  }
+}
 
 function formatClock(sec: number): string {
   const m = Math.floor(sec / 60)
@@ -59,6 +81,7 @@ export function RobotFactoryApp({
   const [groupsOpen, setGroupsOpen] = useState(false)
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null)
   const [confirmReset, setConfirmReset] = useState(false)
+  const [luminaIntroSeen, setLuminaIntroSeen] = useState(() => readLuminaIntroSeen(playtest))
   const [externalCodeEdits, setExternalCodeEdits] = useState<ExternalCodeEdits>()
   const queueExternalCodeEdit = (file: string, code: string) => {
     setExternalCodeEdits(current => ({ files: { ...current?.files, [file]: code }, activeFile: file }))
@@ -248,6 +271,8 @@ export function RobotFactoryApp({
                       setEditorOpen(true)
                       setExternalCodeEdits(undefined)
                       setEditorRevision(revision => revision + 1)
+                      setLuminaIntroSeen(false)
+                      writeLuminaIntroSeen(playtest, false)
                       setSelection({ kind: 'robot', id: 'robot_1' })
                       setPlacement({ mode: 'none' })
                       setGroupsOpen(false)
@@ -421,6 +446,15 @@ export function RobotFactoryApp({
           </nav>
         )}
       </div>
+
+      <GuideDialogue
+        lines={LUMINA_INTRO_DIALOGUE}
+        open={!luminaIntroSeen && game.state.onboarding.status === 'active' && game.state.onboarding.step === 1}
+        onComplete={() => {
+          setLuminaIntroSeen(true)
+          writeLuminaIntroSeen(playtest, true)
+        }}
+      />
     </div>
   )
 }

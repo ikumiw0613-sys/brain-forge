@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearFactoryState } from '../engine/storage'
 import type { RobotWorkerCommand, RobotWorkerEvent } from '../python/protocol'
 import { RobotPythonRuntime } from '../python/robotPythonRuntime'
+import { GuideDialogue } from './GuideDialogue'
 import { RobotFactoryApp } from './RobotFactoryApp'
 
 class StubRobotWorker {
@@ -43,8 +44,61 @@ describe('RobotFactoryApp UI integration test', () => {
     window.localStorage.removeItem('brain-forge:robot-code-window')
     window.localStorage.removeItem('brain-forge:robot-side-panel')
     window.localStorage.removeItem('brain-forge:workspace-layout')
+    window.localStorage.removeItem('brain-forge:lumina-intro-seen')
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+  })
+
+  it('shows Lumina intro dialogue on first launch, advances lines with expressions, hides on finish, and supports reusable dialogue lines', async () => {
+    await act(async () => {
+      root.render(
+        <RobotFactoryApp
+          runtimeFactory={callbacks => new RobotPythonRuntime(callbacks, () => new StubRobotWorker() as unknown as Worker)}
+        />,
+      )
+    })
+
+    const dialogue = () => container.querySelector('[data-testid="rf-lumina-dialogue"]')
+    expect(dialogue()).not.toBeNull()
+    expect(dialogue()!.textContent).toContain('ルミナ')
+    expect(dialogue()!.textContent).toContain('工場管理支援AI')
+    expect(dialogue()!.textContent).toContain('ようこそ、工場長。私は工場管理支援AI、ルミナです。')
+    const portrait = () => dialogue()!.querySelector<HTMLImageElement>('img.rf-lumina-portrait')!
+    expect(portrait().getAttribute('src')).toBeTruthy()
+    expect(portrait().dataset.expression).toBe('smile')
+
+    // Click 次へ -> 2nd intro line
+    const nextBtn = () => dialogue()!.querySelector<HTMLButtonElement>('button.rf-lumina-next')!
+    await act(async () => nextBtn().click())
+    expect(dialogue()!.textContent).toContain('これから、この工場の運営と自動化をサポートします。')
+    expect(portrait().dataset.expression).toBe('default')
+
+    // Click 次へ on last line -> both portrait and message box disappear completely
+    await act(async () => nextBtn().click())
+    expect(dialogue()).toBeNull()
+    expect(window.localStorage.getItem('brain-forge:lumina-intro-seen')).toBe('1')
+
+    // Reusable GuideDialogue supports custom lines and expression switching
+    const onComplete = vi.fn()
+    await act(async () => {
+      root.render(
+        <GuideDialogue
+          open
+          lines={[
+            { text: 'テスト案内です。', expression: 'explain' },
+            { text: '警告テストです。', expression: 'alert' },
+          ]}
+          onComplete={onComplete}
+        />,
+      )
+    })
+    expect(portrait().dataset.expression).toBe('explain')
+    expect(dialogue()!.textContent).toContain('テスト案内です。')
+    await act(async () => nextBtn().click())
+    expect(portrait().dataset.expression).toBe('alert')
+    expect(dialogue()!.textContent).toContain('警告テストです。')
+    await act(async () => nextBtn().click())
+    expect(onComplete).toHaveBeenCalledTimes(1)
   })
 
   it('restores geometry, preserves drafts during minimize, and clears editor state on factory reset', async () => {
