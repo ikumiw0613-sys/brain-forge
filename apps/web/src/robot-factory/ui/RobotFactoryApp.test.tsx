@@ -154,15 +154,25 @@ describe('RobotFactoryApp UI integration test', () => {
     const saved = window.localStorage.getItem(layoutKey)
     expect(saved).not.toBeNull()
 
-    // Editor background opacity control defaults to 88% and persists user adjustment
+    // Editor background opacity control defaults to 88% and updates CSS custom property across 55% / 75% / 100%
+    const surface = container.querySelector<HTMLElement>('.rf-code-window-surface')!
     const opacityInput = frame().querySelector<HTMLInputElement>('input[aria-label="エディター背景の不透明度"]')!
     expect(opacityInput.value).toBe('88')
-    await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
-      setter.call(opacityInput, '75')
-      opacityInput.dispatchEvent(new Event('input', { bubbles: true }))
-      opacityInput.dispatchEvent(new Event('change', { bubbles: true }))
-    })
+    expect(surface.style.getPropertyValue('--rf-editor-bg-alpha')).toBe('0.88')
+    const setOpacity = async (pct: string) => {
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+        setter.call(opacityInput, pct)
+        opacityInput.dispatchEvent(new Event('input', { bubbles: true }))
+        opacityInput.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+    }
+    await setOpacity('55')
+    expect(surface.style.getPropertyValue('--rf-editor-bg-alpha')).toBe('0.55')
+    await setOpacity('100')
+    expect(surface.style.getPropertyValue('--rf-editor-bg-alpha')).toBe('1')
+    await setOpacity('75')
+    expect(surface.style.getPropertyValue('--rf-editor-bg-alpha')).toBe('0.75')
     expect(window.localStorage.getItem('brain-forge:robot-code-opacity')).toBe('0.75')
 
     const view = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!

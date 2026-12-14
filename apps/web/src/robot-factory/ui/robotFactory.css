@@ -1339,7 +1339,7 @@
   font-size: 0.82rem;
 }
 
-/* Code editor readability (16px) & background-only translucency */
+/* Code editor readability (16px) & single-layer background-only translucency */
 .rf-editor-body .cm-editor,
 .rf-editor-body .cm-content,
 .rf-editor-body .cm-gutters {
@@ -1348,20 +1348,32 @@
 }
 
 .rf-code-window-surface[data-floating="true"] .workspace-window {
-  background: rgba(12, 22, 34, var(--rf-editor-bg-alpha, 0.88));
-  border: 1px solid rgba(88, 230, 217, 0.32);
+  background: rgba(11, 19, 30, var(--rf-editor-bg-alpha, 0.88)) !important;
+  border: 1px solid rgba(88, 230, 217, 0.34);
   backdrop-filter: blur(6px);
 }
 
-.rf-code-window-surface[data-floating="true"] .rf-code-workspace,
+.rf-code-window-surface[data-floating="true"] .workspace-titlebar,
 .rf-code-window-surface[data-floating="true"] .rf-code-toolbar,
 .rf-code-window-surface[data-floating="true"] .rf-assign-bar {
-  background: rgba(14, 24, 37, var(--rf-editor-bg-alpha, 0.88));
+  background: rgba(20, 38, 58, 0.22) !important;
 }
 
-.rf-code-window-surface[data-floating="true"] .rf-editor-body .cm-editor,
-.rf-code-window-surface[data-floating="true"] .rf-editor-body .cm-gutters {
-  background: rgba(10, 17, 27, var(--rf-editor-bg-alpha, 0.88)) !important;
+.rf-code-window-surface[data-floating="true"] .workspace-content,
+.rf-code-window-surface[data-floating="true"] .rf-code-workspace,
+.rf-code-window-surface[data-floating="true"] .rf-editor-body,
+.rf-code-window-surface[data-floating="true"] .weight-code-editor,
+.rf-code-window-surface[data-floating="true"] .cm-editor,
+.rf-code-window-surface[data-floating="true"] .cm-scroller,
+.rf-code-window-surface[data-floating="true"] .cm-content,
+.rf-code-window-surface[data-floating="true"] .cm-gutters {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
+.rf-code-window-surface[data-floating="true"] .cm-activeLine,
+.rf-code-window-surface[data-floating="true"] .cm-activeLineGutter {
+  background-color: rgba(88, 230, 217, 0.09) !important;
 }
 
 .rf-editor-opacity-control {
