@@ -38,7 +38,18 @@ export const LUMINA_INTRO_DIALOGUE: readonly GuideDialogueLine[] = [
     expression: 'smile',
   },
   {
-    text: 'これから、この工場の運営と自動化をサポートします。',
+    text: 'この工場では、ロボットに命令を与えることで、資源の採掘や生産を自動化できます。',
+    expression: 'explain',
+  },
+]
+
+export const LUMINA_CHAPTER1_CLEAR_DIALOGUE: readonly GuideDialogueLine[] = [
+  {
+    text: '自動化に成功しましたね、工場長！これで第1章のチュートリアルは完了です。',
+    expression: 'smile',
+  },
+  {
+    text: 'ここからはすべての設備と管理パネルが解放されます。自由に工場を発展させてください。',
     expression: 'default',
   },
 ]

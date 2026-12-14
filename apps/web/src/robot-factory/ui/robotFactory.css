@@ -818,6 +818,14 @@
   flex: none;
 }
 
+.rf-guide-avatar-img {
+  width: 40px;
+  height: 40px;
+  object-fit: cover;
+  object-position: top center;
+  background: radial-gradient(circle at center, #1c4e66 0%, #0d1d2e 100%);
+}
+
 .rf-guide-meta {
   display: flex;
   flex-wrap: wrap;

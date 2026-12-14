@@ -22,6 +22,7 @@ export function RobotFactory2DFallback({
   selection,
   placement,
   groupHighlight = null,
+  hideNonChapter1Facilities = false,
   onSelect,
   onPlaceCell,
 }: {
@@ -29,6 +30,7 @@ export function RobotFactory2DFallback({
   selection: MapSelection
   placement: PlacementIntent
   groupHighlight?: GroupHighlight
+  hideNonChapter1Facilities?: boolean
   onSelect: (sel: MapSelection) => void
   onPlaceCell: (x: number, y: number) => void
 }) {
@@ -60,13 +62,18 @@ export function RobotFactory2DFallback({
       ctx.stroke()
     }
 
-    for (const m of FIXED_MINES) {
-      if (state.facilities.some(f => f.id === m.id)) continue
-      ctx.fillStyle = 'rgba(70, 82, 96, 0.45)'
-      ctx.fillRect(m.x * CELL + 3, m.y * CELL + 3, CELL - 6, CELL - 6)
+    if (!hideNonChapter1Facilities) {
+      for (const m of FIXED_MINES) {
+        if (state.facilities.some(f => f.id === m.id)) continue
+        ctx.fillStyle = 'rgba(70, 82, 96, 0.45)'
+        ctx.fillRect(m.x * CELL + 3, m.y * CELL + 3, CELL - 6, CELL - 6)
+      }
     }
 
-    for (const f of state.facilities) {
+    const visibleFacilities = hideNonChapter1Facilities
+      ? state.facilities.filter(f => f.id === 'mine_iron' || f.id === 'delivery_1')
+      : state.facilities
+    for (const f of visibleFacilities) {
       const spec = FACILITY_CATALOG[f.type]
       const inGroup = Boolean(groupHighlight && groupHighlight.facilityIds.includes(f.id))
       ctx.fillStyle = spec.color
@@ -116,7 +123,7 @@ export function RobotFactory2DFallback({
       ctx.arc(cx, cy, 9, 0, Math.PI * 2)
       ctx.fill()
     }
-  }, [state, selection, groupHighlight])
+  }, [state, selection, groupHighlight, hideNonChapter1Facilities])
 
   const handleClick = (event: MouseEvent<HTMLCanvasElement>) => {
     const cell = cellAt(event)

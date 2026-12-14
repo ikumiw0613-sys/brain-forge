@@ -2,19 +2,20 @@ import { useState } from 'react'
 import { FEATURE_TUTORIALS, ONBOARDING_STEPS, isOnboardingStepComplete } from '../engine/onboarding'
 import type { FeatureTutorialId } from '../engine/onboarding'
 import type { FactoryState } from '../engine/types'
+import { LUMINA_CHARACTER, resolveLuminaPortrait } from './luminaGuide'
 
 export function OnboardingGuide({
   state,
   onApplyExample,
+  onOpenEditor,
   onPause,
   onSkip,
-  onComplete,
 }: {
   state: FactoryState
   onApplyExample: (code: string) => void
+  onOpenEditor: () => void
   onPause: () => void
   onSkip: () => void
-  onComplete: () => void
 }) {
   const [confirmApply, setConfirmApply] = useState(false)
   const currentStep = ONBOARDING_STEPS.find(s => s.step === state.onboarding.step) ?? ONBOARDING_STEPS[0]
@@ -23,12 +24,16 @@ export function OnboardingGuide({
     <section className="rf-guide-spotlight" aria-label="初回チュートリアルガイド">
       <div className="rf-guide-row">
         <div className="rf-guide-speaker">
-          <span className="rf-guide-avatar" aria-hidden="true">🤖</span>
+          <img
+            className="rf-guide-avatar rf-guide-avatar-img"
+            src={resolveLuminaPortrait('default')}
+            alt={LUMINA_CHARACTER.name}
+          />
           <div className="rf-guide-text">
             <div className="rf-guide-meta">
-              <span className="rf-guide-step-pill">STEP {currentStep.step} / {ONBOARDING_STEPS.length}</span>
+              <span className="rf-guide-step-pill">第1章 STEP {currentStep.step} / {ONBOARDING_STEPS.length}</span>
               <span className="rf-guide-topic">{currentStep.topic}</span>
-              <strong>{currentStep.title}</strong>
+              <strong>{LUMINA_CHARACTER.name}：{currentStep.title}</strong>
             </div>
             <p className="rf-guide-speech">{currentStep.prompt}</p>
           </div>
@@ -57,11 +62,16 @@ export function OnboardingGuide({
 
       {/* Single focused action aid for the current step only */}
       <div className="rf-guide-action-strip">
-        {currentStep.step === 9 ? (
+        {currentStep.step === 1 ? (
           <div className="rf-guide-finish-row">
             <span>{currentStep.hint}</span>
-            <button type="button" className="rf-btn rf-btn-primary" onClick={onComplete}>
-              ★ 本編へ進む（自由な工場運営を開始）
+            <button
+              type="button"
+              className="rf-btn rf-btn-primary"
+              data-tutorial-highlight={currentStep.highlightUi.includes('open-editor-btn') || undefined}
+              onClick={onOpenEditor}
+            >
+              コードエディターを開く
             </button>
           </div>
         ) : currentStep.exampleMode === 'type-along' && currentStep.typePrompt ? (
@@ -101,35 +111,6 @@ export function OnboardingGuide({
           <div className="rf-guide-hint-row">
             <span className="rf-guide-label">ヒント:</span>
             <span>{currentStep.hint}</span>
-            {currentStep.exampleCode && (
-              <details className="rf-guide-spoiler-inline">
-                <summary>参考コード</summary>
-                <div className="rf-guide-spoiler-body">
-                  <pre>{currentStep.exampleCode.trim()}</pre>
-                  {!confirmApply ? (
-                    <button type="button" className="rf-btn rf-btn-xs" onClick={() => setConfirmApply(true)}>
-                      入力補助
-                    </button>
-                  ) : (
-                    <span className="rf-reset-group">
-                      <button
-                        type="button"
-                        className="rf-btn rf-btn-xs rf-btn-primary"
-                        onClick={() => {
-                          onApplyExample(currentStep.exampleCode!)
-                          setConfirmApply(false)
-                        }}
-                      >
-                        main.py に入力
-                      </button>
-                      <button type="button" className="rf-btn rf-btn-xs" onClick={() => setConfirmApply(false)}>
-                        取消
-                      </button>
-                    </span>
-                  )}
-                </div>
-              </details>
-            )}
           </div>
         )}
       </div>

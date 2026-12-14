@@ -32,7 +32,7 @@ export function RobotCodeWindow({ open, allowWindowControls, playtest, onMinimiz
         id={robotCodeWindowId}
         title="コードエディター"
         desktop={floating}
-        open={open || !allowWindowControls}
+        open={open}
         rect={rect}
         bounds={bounds}
         minimumSize={minimumSize}

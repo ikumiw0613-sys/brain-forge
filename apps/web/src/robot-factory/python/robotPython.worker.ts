@@ -23,6 +23,7 @@ import math
 import random
 import symtable
 import sys
+import traceback
 import types
 
 MAX_FILE_LEN = 20000
@@ -707,6 +708,17 @@ def _cancel_robot_task(robot_id):
             if not fut.done():
                 fut.cancel()
 
+def _format_runtime_error(err):
+    tb_list = traceback.extract_tb(err.__traceback__)
+    player_frame = None
+    for frame in reversed(tb_list):
+        if frame.filename in _VIRTUAL_FILES:
+            player_frame = frame
+            break
+    if player_frame is not None and player_frame.lineno:
+        return f"{player_frame.filename}:{player_frame.lineno}行目 - {type(err).__name__}: {err}"
+    return f"{type(err).__name__}: {err}"
+
 def _launch_robot_task(robot_id, file_name, func_name, fn):
     _cancel_robot_task(robot_id)
     _js_emit(json.dumps({
@@ -728,7 +740,7 @@ def _launch_robot_task(robot_id, file_name, func_name, fn):
         except (_StepLimitError, _SandboxError) as err:
             _js_emit(json.dumps({"type": "robotError", "robotId": robot_id, "message": str(err)}, ensure_ascii=False))
         except Exception as err:
-            _js_emit(json.dumps({"type": "robotError", "robotId": robot_id, "message": f"{type(err).__name__}: {err}"}, ensure_ascii=False))
+            _js_emit(json.dumps({"type": "robotError", "robotId": robot_id, "message": _format_runtime_error(err)}, ensure_ascii=False))
         finally:
             _CURRENT_ROBOT.reset(token)
 
@@ -836,7 +848,9 @@ def _compile_script_entry(entry_file, code):
     raw_fn = ns["__script_entry__"]
 
     async def _entry(robot, factory):
-        ns["iron_mine"] = factory.get_facility("mine_iron")
+        iron_mine = factory.get_facility("mine_iron")
+        ns["mine"] = iron_mine
+        ns["iron_mine"] = iron_mine
         ns["delivery"] = factory.deliveries[0] if factory.deliveries else None
         ns["warehouse"] = factory.warehouses[0] if factory.warehouses else None
         ns["smelter"] = factory.smelters[0] if factory.smelters else None

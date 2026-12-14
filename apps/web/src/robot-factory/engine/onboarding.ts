@@ -1,3 +1,5 @@
+import { CHAPTER1_LESSONS } from './chapter1Tutorial'
+import type { Chapter1LessonId } from './chapter1Tutorial'
 import type { FactoryState } from './types'
 
 export type OnboardingStatus = 'active' | 'paused' | 'skipped' | 'completed'
@@ -7,6 +9,7 @@ export type FeatureTutorialId = 'smelter_guide' | 'warehouse_guide' | 'assembler
 export type OnboardingHighlightUi =
   | 'run-btn'
   | 'editor'
+  | 'open-editor-btn'
   | 'file-tabs'
   | 'assign-bar'
   | 'shop-tab'
@@ -16,7 +19,10 @@ export type OnboardingHighlightUi =
 
 export type OnboardingState = {
   status: OnboardingStatus
-  step: number // 1..9
+  step: number // 1..5 (Chapter 1)
+  introDialogueDone: boolean
+  editorOpenedOnce: boolean
+  learnedStepIds: Chapter1LessonId[]
   arrivedAtIronMine: boolean
   minedIronCount: number
   deliveriesInCurrentRun: number
@@ -48,6 +54,8 @@ export type UiVisibility = Readonly<{
   showAdvancedRunButtons: boolean
   /** True while forced-action tutorial spotlight/scrim locks out non-target controls. */
   guidedLockActive: boolean
+  /** True during Chapter 1 so non-essential facilities (e.g. warehouse, locked mines) stay hidden. */
+  hideNonChapter1Facilities: boolean
 }>
 
 export function computeUiVisibility(state: FactoryState): UiVisibility {
@@ -64,32 +72,24 @@ export function computeUiVisibility(state: FactoryState): UiVisibility {
       showAssignBar: true,
       showAdvancedRunButtons: true,
       guidedLockActive: false,
+      hideNonChapter1Facilities: false,
     }
   }
 
   const step = ob.step
   const tabs = new Set<'robots' | 'shop' | 'metrics' | 'achievements' | 'tutorial' | 'api'>()
-  if (step >= 5) tabs.add('metrics')
-  if (step >= 7) {
-    tabs.add('shop')
-    tabs.add('robots')
-  }
-  if (step >= 9) {
-    tabs.add('achievements')
-    tabs.add('tutorial')
-    tabs.add('api')
-  }
 
   return {
-    showFullKpis: step >= 5,
-    showSpeedBar: step >= 4,
-    showTopUtilities: step >= 9 || ob.status === 'paused',
-    showSidePanel: tabs.size > 0,
+    showFullKpis: false,
+    showSpeedBar: step >= 5,
+    showTopUtilities: ob.status === 'paused',
+    showSidePanel: false,
     visibleTabs: tabs,
-    showFileTabs: step >= 8,
-    showAssignBar: step >= 6,
-    showAdvancedRunButtons: step >= 7,
-    guidedLockActive: ob.status === 'active' && step < 9,
+    showFileTabs: false,
+    showAssignBar: false,
+    showAdvancedRunButtons: false,
+    guidedLockActive: ob.status === 'active',
+    hideNonChapter1Facilities: ob.status === 'active',
   }
 }
 
@@ -111,111 +111,63 @@ export type OnboardingStepSpec = Readonly<{
 export const ONBOARDING_STEPS: readonly OnboardingStepSpec[] = [
   {
     step: 1,
-    title: '鉄鉱山へ移動',
-    topic: '基本命令',
-    prompt: '下のエディターに 1 行だけ書いて「▶ 実行」を押し、ロボット R-1 を鉄鉱山へ動かそう！',
-    typePrompt: 'robot.move_to(iron_mine)',
-    exampleMode: 'type-along',
-    hint: 'robot.move_to(iron_mine) と入力して「▶ 実行」を押します。',
-    exampleCode: 'robot.move_to(iron_mine)\n',
-    highlightUi: ['editor', 'run-btn'],
-    highlight3d: ['mine_iron', 'robot_1'],
+    title: CHAPTER1_LESSONS[0].title,
+    topic: CHAPTER1_LESSONS[0].topic,
+    prompt: CHAPTER1_LESSONS[0].luminaLine,
+    typePrompt: null,
+    exampleMode: 'hint-only',
+    hint: 'マップ上のロボット R-1 をクリックするか、「コードエディターを開く」を押すと命令を書けるようになります。',
+    exampleCode: null,
+    highlightUi: ['open-editor-btn'],
+    highlight3d: ['robot_1'],
   },
   {
     step: 2,
-    title: '鉄鉱石を1個採掘',
-    topic: 'API',
-    prompt: '鉄鉱山に着きました！次の行に採掘の命令を 1 行足して「▶ 実行」を押そう。',
-    typePrompt: 'robot.mine(iron_mine)',
+    title: CHAPTER1_LESSONS[1].title,
+    topic: CHAPTER1_LESSONS[1].topic,
+    prompt: CHAPTER1_LESSONS[1].luminaLine,
+    typePrompt: CHAPTER1_LESSONS[1].codeExample,
     exampleMode: 'type-along',
-    hint: 'move_to の下に robot.mine(iron_mine) を足して実行します。',
-    exampleCode: 'robot.move_to(iron_mine)\nrobot.mine(iron_mine)\n',
+    hint: 'エディターに robot.move_to(mine) と入力して「▶ 実行」を押しましょう。',
+    exampleCode: 'robot.move_to(mine)\n',
     highlightUi: ['editor', 'run-btn'],
     highlight3d: ['mine_iron', 'robot_1'],
   },
   {
     step: 3,
-    title: '納品・資金獲得',
-    topic: '順次処理',
-    prompt: '掘った鉄鉱石を納品所（delivery）へ運んで売ろう！2 行足して「▶ 実行」を押します。',
-    typePrompt: 'robot.move_to(delivery)\nrobot.deliver(delivery)',
+    title: CHAPTER1_LESSONS[2].title,
+    topic: CHAPTER1_LESSONS[2].topic,
+    prompt: CHAPTER1_LESSONS[2].luminaLine,
+    typePrompt: CHAPTER1_LESSONS[2].codeExample,
     exampleMode: 'type-along',
-    hint: '採掘のあとに納品所への移動と納品を書くと、上から順に実行されて +10 Cr 増えます。',
-    exampleCode: 'robot.move_to(iron_mine)\nrobot.mine(iron_mine)\nrobot.move_to(delivery)\nrobot.deliver(delivery)\n',
+    hint: 'robot.mine(mine) を入力して「▶ 実行」を押すと鉄鉱石を採掘します。',
+    exampleCode: 'robot.mine(mine)\n',
+    highlightUi: ['editor', 'run-btn'],
+    highlight3d: ['mine_iron', 'robot_1'],
+  },
+  {
+    step: 4,
+    title: CHAPTER1_LESSONS[3].title,
+    topic: CHAPTER1_LESSONS[3].topic,
+    prompt: CHAPTER1_LESSONS[3].luminaLine,
+    typePrompt: CHAPTER1_LESSONS[3].codeExample,
+    exampleMode: 'type-along',
+    hint: 'robot.move_to(delivery) と robot.deliver(delivery) を入力して「▶ 実行」を押すと売却できます。',
+    exampleCode: 'robot.move_to(delivery)\nrobot.deliver(delivery)\n',
     highlightUi: ['editor', 'run-btn', 'money-kpi'],
     highlight3d: ['delivery_1', 'robot_1'],
   },
   {
-    step: 4,
-    title: '採掘・納品の自動化',
-    topic: 'while文',
-    prompt: 'while True: で囲んで、1 回の実行で自動的に 2 回以上納品させてみよう！',
-    typePrompt: 'while True:\n    robot.move_to(iron_mine)\n    robot.mine(iron_mine)\n    robot.move_to(delivery)\n    robot.deliver(delivery)',
+    step: 5,
+    title: CHAPTER1_LESSONS[4].title,
+    topic: CHAPTER1_LESSONS[4].topic,
+    prompt: CHAPTER1_LESSONS[4].luminaLine,
+    typePrompt: CHAPTER1_LESSONS[4].codeExample,
     exampleMode: 'type-along',
-    hint: 'while True: の下の 4 行を半角スペース 4 つで字下げして実行します（倍速も使えます）。',
-    exampleCode: 'while True:\n    robot.move_to(iron_mine)\n    robot.mine(iron_mine)\n    robot.move_to(delivery)\n    robot.deliver(delivery)\n',
+    hint: 'while True: の下の4行を半角スペース4つで字下げして「▶ 実行」を押し、自動で複数回納品させましょう。',
+    exampleCode: 'while True:\n    robot.move_to(mine)\n    robot.mine(mine)\n    robot.move_to(delivery)\n    robot.deliver(delivery)\n',
     highlightUi: ['editor', 'run-btn'],
     highlight3d: ['mine_iron', 'delivery_1'],
-  },
-  {
-    step: 5,
-    title: 'まとめて運ぶ',
-    topic: 'for文・効率化',
-    prompt: 'R-1 は最大 3 個まで積めます。採掘を複数回繰り返してから納品し、効率を上げよう！',
-    typePrompt: null,
-    exampleMode: 'hint-only',
-    hint: 'robot.mine(iron_mine) を for _ in range(3):（または while not robot.is_full():）で繰り返すと 3 個まとめて運べます。',
-    exampleCode: 'while True:\n    robot.move_to(iron_mine)\n    for _ in range(3):\n        robot.mine(iron_mine)\n    robot.move_to(delivery)\n    robot.deliver(delivery)\n',
-    highlightUi: ['editor', 'run-btn', 'metrics-tab'],
-    highlight3d: ['robot_1'],
-  },
-  {
-    step: 6,
-    title: '作業の関数化',
-    topic: '関数',
-    prompt: '一連の作業を def 関数名(robot, factory): にまとめて、ロボットに割り当てて納品しよう！',
-    typePrompt: null,
-    exampleMode: 'hint-only',
-    hint: 'def mine_iron(robot, factory): を書き、下部の「割当して実行」または def setup(factory): で factory.assign(factory.robots[0], mine_iron) を実行します。',
-    exampleCode: 'def mine_iron(robot, factory):\n    mine = factory.mines[0]\n    depot = factory.deliveries[0]\n    while True:\n        robot.move_to(mine)\n        while not robot.is_full():\n            if not robot.mine(mine).ok:\n                robot.wait(0.4)\n                break\n        robot.move_to(depot)\n        robot.deliver(depot)\n\ndef setup(factory):\n    factory.assign(factory.robots[0], mine_iron)\n',
-    highlightUi: ['editor', 'assign-bar', 'run-btn'],
-    highlight3d: ['robot_1'],
-  },
-  {
-    step: 7,
-    title: '複数ロボットの運用',
-    topic: '関数割り当て・役割分担',
-    prompt: '右の「ショップ」で 2 台目のロボット（R-2）を購入し、2 台同時に動かしてみよう！',
-    typePrompt: null,
-    exampleMode: 'hint-only',
-    hint: '「ショップ」でロボット購入後、setup(factory) で for r in factory.robots: factory.assign(r, 関数) を実行するか、「ロボット」タブで割り当てます。',
-    exampleCode: 'def mine_iron(robot, factory):\n    mine = factory.mines[0]\n    depot = factory.deliveries[0]\n    while True:\n        robot.move_to(mine)\n        while not robot.is_full():\n            if not robot.mine(mine).ok:\n                robot.wait(0.4)\n                break\n        robot.move_to(depot)\n        robot.deliver(depot)\n\ndef setup(factory):\n    for r in factory.robots:\n        factory.assign(r, mine_iron)\n',
-    highlightUi: ['shop-tab', 'robots-tab', 'run-btn'],
-    highlight3d: ['mine_iron'],
-  },
-  {
-    step: 8,
-    title: '複数ファイルで管理',
-    topic: 'import',
-    prompt: '「+ 新規ファイル」で別ファイル（例: tasks.py）を作り、main.py から import して動かそう！',
-    typePrompt: null,
-    exampleMode: 'hint-only',
-    hint: '「+ 新規ファイル」で tasks.py を作成すると自動でサンプル関数が入ります。main.py で from tasks import custom_worker を書いて実行すれば達成です！',
-    exampleCode: 'from tasks import custom_worker\n\ndef setup(factory):\n    for r in factory.robots:\n        factory.assign(r, custom_worker)\n',
-    highlightUi: ['file-tabs', 'editor', 'run-btn'],
-    highlight3d: [],
-  },
-  {
-    step: 9,
-    title: '自由な工場運営',
-    topic: '本編移行',
-    prompt: '基本操作をすべてマスターしました！資金・設備・コードはそのままで本編へ進めます。',
-    typePrompt: null,
-    exampleMode: 'hint-only',
-    hint: '本編では精錬所・製造所・レシピ購入・新しい鉱山など、解禁されるたびに操作ガイドが表示されます。',
-    exampleCode: null,
-    highlightUi: [],
-    highlight3d: [],
   },
 ] as const
 
@@ -303,9 +255,13 @@ robot.put(wh, "iron_ore", 3)
 ] as const
 
 export function createInitialOnboardingState(status: OnboardingStatus = 'active'): OnboardingState {
+  const alreadyDone = status === 'completed'
   return {
     status,
-    step: 1,
+    step: alreadyDone ? 5 : 1,
+    introDialogueDone: alreadyDone,
+    editorOpenedOnce: alreadyDone,
+    learnedStepIds: alreadyDone ? CHAPTER1_LESSONS.map(l => l.id) : [],
     arrivedAtIronMine: false,
     minedIronCount: 0,
     deliveriesInCurrentRun: 0,
@@ -326,23 +282,15 @@ export function isOnboardingStepComplete(state: FactoryState, step: number): boo
   const ob = state.onboarding
   switch (step) {
     case 1:
-      return ob.arrivedAtIronMine
+      return ob.introDialogueDone && ob.editorOpenedOnce
     case 2:
-      return ob.minedIronCount >= 1
+      return ob.arrivedAtIronMine
     case 3:
-      return state.deliveredTotal >= 1
+      return ob.minedIronCount >= 1
     case 4:
-      return ob.maxDeliveriesInSingleRun >= 2
+      return state.deliveredTotal >= 1 && state.totalRevenue > 0
     case 5:
-      return state.maxBulkDelivery >= 2
-    case 6:
-      return ob.namedFunctionDelivered
-    case 7:
-      return state.robots.length >= 2 && ob.concurrentRobotsSeen >= 2
-    case 8:
-      return ob.usedCrossFileImport && ob.crossFileImportActionDone
-    case 9:
-      return ob.status === 'completed'
+      return ob.maxDeliveriesInSingleRun >= 2
     default:
       return false
   }
@@ -384,10 +332,19 @@ export function syncOnboardingProgress(state: FactoryState): void {
   }
 
   if (ob.status === 'active') {
-    while (ob.step < 9 && isOnboardingStepComplete(state, ob.step)) {
+    while (ob.step <= CHAPTER1_LESSONS.length && isOnboardingStepComplete(state, ob.step)) {
+      const lesson = CHAPTER1_LESSONS.find(l => l.step === ob.step)
+      if (lesson && !ob.learnedStepIds.includes(lesson.id)) {
+        ob.learnedStepIds.push(lesson.id)
+      }
       ob.step += 1
     }
-    return
+    if (ob.step > CHAPTER1_LESSONS.length) {
+      ob.step = CHAPTER1_LESSONS.length
+      ob.status = 'completed'
+    } else {
+      return
+    }
   }
 
   for (const spec of FEATURE_TUTORIALS) {

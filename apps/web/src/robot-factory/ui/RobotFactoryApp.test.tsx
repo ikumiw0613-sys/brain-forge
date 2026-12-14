@@ -59,7 +59,10 @@ describe('RobotFactoryApp UI integration test', () => {
     })
 
     const dialogue = () => container.querySelector('[data-testid="rf-lumina-dialogue"]')
+    const frame = () => container.querySelector<HTMLElement>('#workspace-robot-code')!
     expect(dialogue()).not.toBeNull()
+    // Editor starts closed on STEP 1
+    expect(frame().hidden).toBe(true)
     expect(dialogue()!.textContent).toContain('ルミナ')
     expect(dialogue()!.textContent).toContain('工場管理支援AI')
     expect(dialogue()!.textContent).toContain('ようこそ、工場長。私は工場管理支援AI、ルミナです。')
@@ -70,13 +73,19 @@ describe('RobotFactoryApp UI integration test', () => {
     // Click 次へ -> 2nd intro line
     const nextBtn = () => dialogue()!.querySelector<HTMLButtonElement>('button.rf-lumina-next')!
     await act(async () => nextBtn().click())
-    expect(dialogue()!.textContent).toContain('これから、この工場の運営と自動化をサポートします。')
-    expect(portrait().dataset.expression).toBe('default')
+    expect(dialogue()!.textContent).toContain('この工場では、ロボットに命令を与えることで、資源の採掘や生産を自動化できます。')
+    expect(portrait().dataset.expression).toBe('explain')
 
     // Click 次へ on last line -> both portrait and message box disappear completely
     await act(async () => nextBtn().click())
     expect(dialogue()).toBeNull()
-    expect(window.localStorage.getItem('brain-forge:lumina-intro-seen')).toBe('1')
+
+    // Click コードエディターを開く -> opens empty editor and advances to STEP 2 (robot.move_to(mine))
+    const openEditorBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('コードエディターを開く'))!
+    await act(async () => openEditorBtn.click())
+    expect(frame().hidden).toBe(false)
+    expect(container.textContent).toContain('ロボットの移動')
+    expect(container.textContent).toContain('robot.move_to(mine)')
 
     // Reusable GuideDialogue supports custom lines and expression switching
     const onComplete = vi.fn()
@@ -171,6 +180,8 @@ describe('RobotFactoryApp UI integration test', () => {
     await act(async () => frame().querySelector<HTMLButtonElement>('[aria-label="コードエディターを最小化"]')!.click())
     await act(async () => button('リセット').click())
     await act(async () => button('初期化を実行').click())
+    expect(frame().hidden).toBe(true)
+    await act(async () => button('コードエディターを開く').click())
     expect(frame().hidden).toBe(false)
     const freshView = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!
     expect(freshView.state.doc.toString()).toBe('')
@@ -252,12 +263,18 @@ describe('RobotFactoryApp UI integration test', () => {
       )
     })
 
-    // 1. Minimal STEP 1 screen: Money (180 Cr), spotlight scrim, single-action guide, empty main.py, NO side panel or extra tabs yet
+    // 1. Minimal STEP 1 screen: Money (180 Cr), spotlight scrim, single-action guide, editor starts CLOSED, NO side panel
     expect(container.querySelector('[data-testid="rf-money"]')?.textContent).toContain('180')
     expect(container.textContent).not.toContain('Tick')
     expect(container.querySelector('[aria-label="初回チュートリアルガイド"]')).not.toBeNull()
     expect(container.querySelector('.rf-tutorial-scrim')).not.toBeNull()
     expect(container.querySelector('aside.rf-sidepanel')).toBeNull()
+    expect(container.querySelector<HTMLElement>('#workspace-robot-code')!.hidden).toBe(true)
+
+    // Open editor via STEP 1 button -> advances to STEP 2 with empty main.py
+    const openEditorBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('コードエディターを開く'))!
+    await act(async () => openEditorBtn.click())
+    expect(container.querySelector<HTMLElement>('#workspace-robot-code')!.hidden).toBe(false)
     expect(container.textContent).toContain('main.py')
     expect(container.textContent).not.toContain('tasks.py')
     expect(container.textContent).not.toContain('+ 新規ファイル')
@@ -317,7 +334,7 @@ describe('RobotFactoryApp UI integration test', () => {
 
     await clickTab('ガイド')
     expect(container.textContent).toContain('初回チュートリアル')
-    expect(container.textContent).toContain('鉄鉱山へ移動')
+    expect(container.textContent).toContain('ロボットの移動')
 
     await clickTab('API')
     expect(container.textContent).toContain('robot.move_to(target)')

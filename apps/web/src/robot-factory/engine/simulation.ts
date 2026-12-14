@@ -205,6 +205,7 @@ export function cloneFactoryState(state: FactoryState): FactoryState {
     comparisonBaseline: state.comparisonBaseline ? { ...state.comparisonBaseline } : null,
     onboarding: {
       ...state.onboarding,
+      learnedStepIds: [...state.onboarding.learnedStepIds],
       dismissedFeatureTutorials: [...state.onboarding.dismissedFeatureTutorials],
       completedFeatureTutorials: [...state.onboarding.completedFeatureTutorials],
     },
@@ -609,8 +610,8 @@ export function updateOnboardingStatus(
   } else {
     next.onboarding.status = status
     if (status === 'completed') {
-      next.onboarding.step = 9
-      pushEvent(next, 'チュートリアル完了！自由な自律工場運営をスタートしました。', 'achievement')
+      next.onboarding.step = 5
+      pushEvent(next, '第1章チュートリアル完了！自由な自律工場運営をスタートしました。', 'achievement')
       syncOnboardingProgress(next)
     } else if (status === 'skipped') {
       pushEvent(next, 'チュートリアルをスキップしました（ガイドタブからいつでも再開できます）', 'info')
@@ -620,6 +621,23 @@ export function updateOnboardingStatus(
       syncOnboardingProgress(next)
     }
   }
+  return next
+}
+
+export function completeOnboardingIntroDialogue(state: FactoryState): FactoryState {
+  if (state.onboarding.introDialogueDone) return state
+  const next = cloneFactoryState(state)
+  next.onboarding.introDialogueDone = true
+  syncOnboardingProgress(next)
+  return next
+}
+
+export function markOnboardingEditorOpened(state: FactoryState): FactoryState {
+  if (state.onboarding.editorOpenedOnce && state.onboarding.introDialogueDone) return state
+  const next = cloneFactoryState(state)
+  next.onboarding.introDialogueDone = true
+  next.onboarding.editorOpenedOnce = true
+  syncOnboardingProgress(next)
   return next
 }
 

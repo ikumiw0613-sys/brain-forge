@@ -11,7 +11,7 @@ import { CodeWorkspace } from './CodeWorkspace'
 import type { ExternalCodeEdits } from './CodeWorkspace'
 import { FacilityGroupsPanel } from './FacilityGroupsPanel'
 import { GuideDialogue } from './GuideDialogue'
-import { LUMINA_INTRO_DIALOGUE } from './luminaGuide'
+import { LUMINA_CHAPTER1_CLEAR_DIALOGUE, LUMINA_INTRO_DIALOGUE } from './luminaGuide'
 import { FeatureTutorialBanner, OnboardingGuide } from './OnboardingGuide'
 import { RobotCodeWindow, robotCodeWindowId } from './RobotCodeWindow'
 import { SidePanels } from './SidePanels'
@@ -28,26 +28,6 @@ const useDevelopmentTools = __ROBOT_PLAYTEST__ ? usePlaytestTools : () => {}
 const RobotFactory3D = lazy(() =>
   import('../scene3d/RobotFactory3D').then(mod => ({ default: mod.RobotFactory3D })),
 )
-
-const LUMINA_INTRO_SEEN_KEY = 'brain-forge:lumina-intro-seen'
-
-function readLuminaIntroSeen(playtest: boolean): boolean {
-  try {
-    return window[playtest ? 'sessionStorage' : 'localStorage'].getItem(LUMINA_INTRO_SEEN_KEY) === '1'
-  } catch {
-    return false
-  }
-}
-
-function writeLuminaIntroSeen(playtest: boolean, seen: boolean): void {
-  try {
-    const storage = window[playtest ? 'sessionStorage' : 'localStorage']
-    if (seen) storage.setItem(LUMINA_INTRO_SEEN_KEY, '1')
-    else storage.removeItem(LUMINA_INTRO_SEEN_KEY)
-  } catch {
-    // Ignore storage errors in restricted browsing modes.
-  }
-}
 
 function formatClock(sec: number): string {
   const m = Math.floor(sec / 60)
@@ -68,20 +48,21 @@ export function RobotFactoryApp({
   const [selection, setSelection] = useState<MapSelection>({ kind: 'robot', id: 'robot_1' })
   const [placement, setPlacement] = useState<PlacementIntent>({ mode: 'none' })
   const { status: onboardingStatus, step: onboardingStep } = game.state.onboarding
-  const guidedTab = onboardingStatus === 'active'
-    ? onboardingStep === 5 ? 'metrics' : onboardingStep === 7 ? 'shop' : null
-    : null
   const [sidePanel, setSidePanel] = useState<SidePanelLayout>(() =>
-    guidedTab ? { tab: guidedTab, open: true } : loadSidePanelLayout(playtest) ?? { tab: 'robots', open: true },
+    loadSidePanelLayout(playtest) ?? { tab: 'robots', open: true },
   )
-  const previousGuidedTab = useRef(guidedTab)
-  const [editorOpen, setEditorOpen] = useState(true)
+  const [editorOpen, setEditorOpen] = useState(() => !(
+    game.state.onboarding.status === 'active'
+    && game.state.onboarding.step === 1
+    && !game.state.onboarding.editorOpenedOnce
+  ))
   const [editorRevision, setEditorRevision] = useState(0)
   const editorToggle = useRef<HTMLButtonElement>(null)
   const [groupsOpen, setGroupsOpen] = useState(false)
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null)
   const [confirmReset, setConfirmReset] = useState(false)
-  const [luminaIntroSeen, setLuminaIntroSeen] = useState(() => readLuminaIntroSeen(playtest))
+  const [showChapter1ClearDialogue, setShowChapter1ClearDialogue] = useState(false)
+  const prevOnboardingStatus = useRef(onboardingStatus)
   const [externalCodeEdits, setExternalCodeEdits] = useState<ExternalCodeEdits>()
   const queueExternalCodeEdit = (file: string, code: string) => {
     setExternalCodeEdits(current => ({ files: { ...current?.files, [file]: code }, activeFile: file }))
@@ -117,15 +98,24 @@ export function RobotFactoryApp({
       }
     : null
 
-  // Auto-open the relevant side tab when entering guided steps that introduce it
   useEffect(() => {
-    if (guidedTab && previousGuidedTab.current !== guidedTab) {
-      setSidePanel({ tab: guidedTab, open: true })
+    if (prevOnboardingStatus.current === 'active' && onboardingStatus === 'completed') {
+      setShowChapter1ClearDialogue(true)
     }
-    previousGuidedTab.current = guidedTab
-  }, [guidedTab])
+    prevOnboardingStatus.current = onboardingStatus
+  }, [onboardingStatus])
 
   useEffect(() => saveSidePanelLayout(sidePanel, playtest), [sidePanel, playtest])
+
+  const handleOpenTutorialEditor = () => {
+    setEditorOpen(true)
+    game.markEditorOpened()
+  }
+
+  const handleSkipOnboarding = () => {
+    game.skipOnboarding()
+    setEditorOpen(true)
+  }
 
   const handleApplyTutorialExample = (code: string) => {
     game.saveFile('main.py', code)
@@ -151,6 +141,9 @@ export function RobotFactoryApp({
   const handleSelect = (sel: MapSelection) => {
     setSelection(sel)
     if (sel?.kind === 'robot') {
+      if (onboardingStatus === 'active' && onboardingStep === 1 && game.state.onboarding.introDialogueDone && !game.state.onboarding.editorOpenedOnce) {
+        handleOpenTutorialEditor()
+      }
       setSidePanel(current => current.open && current.tab !== 'robots' ? { ...current, tab: 'robots' } : current)
     }
   }
@@ -161,6 +154,7 @@ export function RobotFactoryApp({
       selection={selection}
       placement={placement}
       groupHighlight={groupHighlight}
+      hideNonChapter1Facilities={visibility.hideNonChapter1Facilities}
       onSelect={handleSelect}
       onPlaceCell={handlePlaceCell}
     />
@@ -231,7 +225,7 @@ export function RobotFactoryApp({
 
           {game.state.onboarding.status === 'paused' && (
             <button type="button" className="rf-btn rf-btn-primary" onClick={game.resumeOnboarding}>
-              🎓 チュートリアル再開 (STEP {game.state.onboarding.step}/9)
+              🎓 チュートリアル再開 (STEP {game.state.onboarding.step}/{ONBOARDING_STEPS.length})
             </button>
           )}
 
@@ -268,11 +262,10 @@ export function RobotFactoryApp({
                     className="rf-btn rf-btn-danger"
                     onClick={() => {
                       game.resetGame()
-                      setEditorOpen(true)
+                      setEditorOpen(false)
                       setExternalCodeEdits(undefined)
                       setEditorRevision(revision => revision + 1)
-                      setLuminaIntroSeen(false)
-                      writeLuminaIntroSeen(playtest, false)
+                      setShowChapter1ClearDialogue(false)
                       setSelection({ kind: 'robot', id: 'robot_1' })
                       setPlacement({ mode: 'none' })
                       setGroupsOpen(false)
@@ -315,9 +308,9 @@ export function RobotFactoryApp({
         <OnboardingGuide
           state={game.state}
           onApplyExample={handleApplyTutorialExample}
+          onOpenEditor={handleOpenTutorialEditor}
           onPause={game.pauseOnboarding}
-          onSkip={game.skipOnboarding}
-          onComplete={game.completeOnboarding}
+          onSkip={handleSkipOnboarding}
         />
       ) : game.state.onboarding.activeFeatureTutorial ? (
         <FeatureTutorialBanner
@@ -338,6 +331,7 @@ export function RobotFactoryApp({
                   placement={placement}
                   highlightedIds={highlight3d}
                   groupHighlight={groupHighlight}
+                  hideNonChapter1Facilities={visibility.hideNonChapter1Facilities}
                   onSelect={handleSelect}
                   onPlaceCell={handlePlaceCell}
                 />
@@ -449,11 +443,13 @@ export function RobotFactoryApp({
 
       <GuideDialogue
         lines={LUMINA_INTRO_DIALOGUE}
-        open={!luminaIntroSeen && game.state.onboarding.status === 'active' && game.state.onboarding.step === 1}
-        onComplete={() => {
-          setLuminaIntroSeen(true)
-          writeLuminaIntroSeen(playtest, true)
-        }}
+        open={game.state.onboarding.status === 'active' && game.state.onboarding.step === 1 && !game.state.onboarding.introDialogueDone}
+        onComplete={game.completeIntroDialogue}
+      />
+      <GuideDialogue
+        lines={LUMINA_CHAPTER1_CLEAR_DIALOGUE}
+        open={showChapter1ClearDialogue}
+        onComplete={() => setShowChapter1ClearDialogue(false)}
       />
     </div>
   )

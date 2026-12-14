@@ -10,11 +10,13 @@ import {
   buildPythonSnapshot,
   bulkAssignRobotGroup as bulkAssignRobotGroupState,
   bulkAssignRobotProgram as bulkAssignRobotProgramState,
+  completeOnboardingIntroDialogue,
   createEfficiencySnapshot,
   createFacilityGroup,
   createInitialFactoryState,
   deleteFacilityGroup,
   dismissFeatureTutorial,
+  markOnboardingEditorOpened,
   moveFacility,
   openFeatureTutorial,
   purchaseFacility,
@@ -513,6 +515,14 @@ export function useRobotFactory(
     commit(updateOnboardingStatus(stateRef.current, 'active', true), true)
   }, [commit])
 
+  const completeIntroDialogue = useCallback(() => {
+    commit(completeOnboardingIntroDialogue(stateRef.current), true)
+  }, [commit])
+
+  const markEditorOpened = useCallback(() => {
+    commit(markOnboardingEditorOpened(stateRef.current), true)
+  }, [commit])
+
   const openFeatureGuide = useCallback((id: FeatureTutorialId) => {
     commit(openFeatureTutorial(stateRef.current, id), true)
   }, [commit])
@@ -579,6 +589,8 @@ export function useRobotFactory(
     skipOnboarding,
     completeOnboarding,
     restartOnboarding,
+    completeIntroDialogue,
+    markEditorOpened,
     openFeatureGuide,
     dismissFeatureGuide,
     manualSave,

@@ -10,6 +10,8 @@ import {
   isItemId,
 } from './config'
 import type { FacilityType, ItemId } from './config'
+import { CHAPTER1_LESSONS } from './chapter1Tutorial'
+import type { Chapter1LessonId } from './chapter1Tutorial'
 import { FEATURE_TUTORIALS, createInitialOnboardingState } from './onboarding'
 import type { FeatureTutorialId, OnboardingState, OnboardingStatus } from './onboarding'
 import { createInitialFactoryState } from './simulation'
@@ -364,16 +366,33 @@ function sanitizeOnboarding(raw: unknown, deliveredTotal: number): OnboardingSta
     return createInitialOnboardingState(deliveredTotal > 0 ? 'completed' : 'active')
   }
   const o = raw as Partial<OnboardingState>
-  const validStatus: OnboardingStatus =
+  let validStatus: OnboardingStatus =
     o.status === 'active' || o.status === 'paused' || o.status === 'skipped' || o.status === 'completed'
       ? o.status
       : 'active'
-  const step = isNonNegInt(o.step) && o.step >= 1 && o.step <= 9 ? o.step : 1
+  const rawStep = isNonNegInt(o.step) && o.step >= 1 ? o.step : 1
+  if (validStatus === 'active' && rawStep > CHAPTER1_LESSONS.length) {
+    validStatus = 'completed'
+  }
+  const step = Math.min(CHAPTER1_LESSONS.length, rawStep)
   const validFeatureIds = new Set<string>(FEATURE_TUTORIALS.map(t => t.id))
   const isFeatureId = (v: unknown): v is FeatureTutorialId => typeof v === 'string' && validFeatureIds.has(v)
+  const validLessonIds = new Set<string>(CHAPTER1_LESSONS.map(l => l.id))
+  const isLessonId = (v: unknown): v is Chapter1LessonId => typeof v === 'string' && validLessonIds.has(v)
+  const introDialogueDone = typeof o.introDialogueDone === 'boolean'
+    ? o.introDialogueDone
+    : (step > 1 || validStatus === 'completed')
+  const editorOpenedOnce = typeof o.editorOpenedOnce === 'boolean'
+    ? o.editorOpenedOnce
+    : (step > 1 || validStatus === 'completed')
   return {
     status: validStatus,
     step,
+    introDialogueDone,
+    editorOpenedOnce,
+    learnedStepIds: Array.isArray(o.learnedStepIds)
+      ? o.learnedStepIds.filter(isLessonId)
+      : [],
     arrivedAtIronMine: Boolean(o.arrivedAtIronMine),
     minedIronCount: isNonNegInt(o.minedIronCount) ? o.minedIronCount : 0,
     deliveriesInCurrentRun: 0,

@@ -402,6 +402,7 @@ export function RobotFactory3D({
   placement,
   highlightedIds = [],
   groupHighlight = null,
+  hideNonChapter1Facilities = false,
   onSelect,
   onPlaceCell,
 }: {
@@ -410,10 +411,16 @@ export function RobotFactory3D({
   placement: PlacementIntent
   highlightedIds?: readonly string[]
   groupHighlight?: GroupHighlight
+  hideNonChapter1Facilities?: boolean
   onSelect: (sel: MapSelection) => void
   onPlaceCell: (x: number, y: number) => void
 }) {
-  const lockedMines = FIXED_MINES.filter(m => !state.facilities.some(f => f.id === m.id))
+  const visibleFacilities = hideNonChapter1Facilities
+    ? state.facilities.filter(f => f.id === 'mine_iron' || f.id === 'delivery_1')
+    : state.facilities
+  const lockedMines = hideNonChapter1Facilities
+    ? []
+    : FIXED_MINES.filter(m => !state.facilities.some(f => f.id === m.id))
   const hoverEnabled = placement.mode === 'none'
 
   return (
@@ -434,7 +441,7 @@ export function RobotFactory3D({
           onClearSelection={() => onSelect(null)}
         />
 
-        {state.facilities.map(fac => (
+        {visibleFacilities.map(fac => (
           <FacilityMesh
             key={fac.id}
             facility={fac}

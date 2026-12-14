@@ -7,8 +7,8 @@ import { listPlayerFunctions } from '../python/robotPythonRuntime'
 import type { RobotPythonStatus } from '../python/robotPythonRuntime'
 
 const ROBOT_API_COMPLETIONS: readonly PythonCompletionItem[] = [
-  { label: 'robot.move_to', apply: 'robot.move_to(iron_mine)', detail: '設備・座標へ移動', info: 'robot.move_to(target): 指定した設備または (x, y) へ自動経路で移動します。', type: 'method' },
-  { label: 'robot.mine', apply: 'robot.mine(iron_mine)', detail: '採掘所で鉱石を掘る', info: 'robot.mine(mine): 採掘所で鉱石を1個掘り、ActionResult(ok, reason) を返します。', type: 'method' },
+  { label: 'robot.move_to', apply: 'robot.move_to(mine)', detail: '設備・座標へ移動', info: 'robot.move_to(target): 指定した設備または (x, y) へ自動経路で移動します。', type: 'method' },
+  { label: 'robot.mine', apply: 'robot.mine(mine)', detail: '採掘所で鉱石を掘る', info: 'robot.mine(mine): 採掘所で鉱石を1個掘り、ActionResult(ok, reason) を返します。', type: 'method' },
   { label: 'robot.deliver', apply: 'robot.deliver(delivery)', detail: '納品所へ納品して資金獲得', info: 'robot.deliver(delivery): 積載物を納品所へ渡し資金を獲得します。', type: 'method' },
   { label: 'robot.take', apply: 'robot.take(smelter, count=3)', detail: '設備から物資を取得', info: 'item省略時は資源の定義順で最初の1種類を取得します。', type: 'method' },
   { label: 'robot.put', apply: 'robot.put(warehouse)', detail: '設備へ物資を搬入', info: 'robot.put(facility, item=None, count=1): 設備の入力在庫へ搬入します。', type: 'method' },
@@ -34,6 +34,7 @@ const ROBOT_API_COMPLETIONS: readonly PythonCompletionItem[] = [
   { label: 'factory.smelters', detail: '精錬所一覧', type: 'property' },
   { label: 'factory.assemblers', detail: '製造所一覧', type: 'property' },
   { label: 'factory.shared', detail: '全ロボット共有辞書', type: 'property' },
+  { label: 'mine', detail: '鉄鉱山（チュートリアル用）', info: '第1章チュートリアル・1行スクリプト用の鉄鉱山オブジェクトです。', type: 'variable' },
   { label: 'iron_mine', detail: '鉄鉱山（ショートカット）', info: '1行スクリプト用の鉄鉱山オブジェクトです。', type: 'variable' },
   { label: 'delivery', detail: '納品所 #1（ショートカット）', info: '1行スクリプト用の納品所オブジェクトです。', type: 'variable' },
   { label: 'warehouse', detail: '倉庫 #1（ショートカット）', info: '1行スクリプト用の倉庫オブジェクトです。', type: 'variable' },
