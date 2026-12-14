@@ -136,42 +136,68 @@ export function OnboardingGuide({
             </button>
           </div>
         ) : smeltMicro ? (
-          <div className="rf-guide-type-row">
-            <span className="rf-guide-label">{smeltMicro.label}:</span>
-            <pre className="rf-guide-inline-code">{smeltMicro.codePrompt}</pre>
-            <span className="rf-muted">{smeltMicro.hint}</span>
+          <div className="rf-guide-anatomy-wrap">
+            <div className="rf-guide-type-row">
+              <span className="rf-guide-label">{smeltMicro.label}:</span>
+              <pre className="rf-guide-inline-code">{smeltMicro.codePrompt}</pre>
+              <span className="rf-muted">{smeltMicro.hint}</span>
+            </div>
+            {smeltMicro.subStep === 2 && (
+              <div className="rf-command-anatomy" aria-label="引数のしくみ">
+                <span className="rf-anatomy-part" data-role="action"><code>put</code><small>搬入する命令</small></span>
+                <span className="rf-anatomy-part" data-role="arg1"><code>smelter</code><small>搬入先の精錬所</small></span>
+                <span className="rf-anatomy-part" data-role="arg2"><code>count=3</code><small>搬入する個数</small></span>
+              </div>
+            )}
+            {smeltMicro.subStep === 4 && (
+              <div className="rf-command-anatomy" aria-label="waitの2つの使い方">
+                <span className="rf-anatomy-part" data-role="arg1"><code>robot.wait(3)</code><small>数値 → 3秒間の時間待機</small></span>
+                <span className="rf-anatomy-part" data-role="action"><code>robot.wait(smelter)</code><small>設備 → 加工完了まで待機</small></span>
+              </div>
+            )}
           </div>
         ) : currentStep.exampleMode === 'type-along' && currentStep.typePrompt ? (
-          <div className="rf-guide-type-row">
-            <span className="rf-guide-label">入力するコード:</span>
-            <pre className="rf-guide-inline-code">{currentStep.typePrompt}</pre>
-            {currentStep.exampleCode && (
-              !confirmApply ? (
-                <button
-                  type="button"
-                  className="rf-btn rf-btn-xs"
-                  onClick={() => setConfirmApply(true)}
-                  title="入力に迷った場合は main.py に自動入力できます"
-                >
-                  入力補助
-                </button>
-              ) : (
-                <span className="rf-reset-group">
+          <div className="rf-guide-anatomy-wrap">
+            <div className="rf-guide-type-row">
+              <span className="rf-guide-label">入力するコード:</span>
+              <pre className="rf-guide-inline-code">{currentStep.typePrompt}</pre>
+              {currentStep.exampleCode && (
+                !confirmApply ? (
                   <button
                     type="button"
-                    className="rf-btn rf-btn-xs rf-btn-primary"
-                    onClick={() => {
-                      onApplyExample(currentStep.exampleCode!)
-                      setConfirmApply(false)
-                    }}
+                    className="rf-btn rf-btn-xs"
+                    onClick={() => setConfirmApply(true)}
+                    title="入力に迷った場合は main.py に自動入力できます"
                   >
-                    main.py に入力
+                    入力補助
                   </button>
-                  <button type="button" className="rf-btn rf-btn-xs" onClick={() => setConfirmApply(false)}>
-                    取消
-                  </button>
-                </span>
-              )
+                ) : (
+                  <span className="rf-reset-group">
+                    <button
+                      type="button"
+                      className="rf-btn rf-btn-xs rf-btn-primary"
+                      onClick={() => {
+                        onApplyExample(currentStep.exampleCode!)
+                        setConfirmApply(false)
+                      }}
+                    >
+                      main.py に入力
+                    </button>
+                    <button type="button" className="rf-btn rf-btn-xs" onClick={() => setConfirmApply(false)}>
+                      取消
+                    </button>
+                  </span>
+                )
+              )}
+            </div>
+            {currentStep.step === 2 && (
+              <div className="rf-command-anatomy" aria-label="命令の基本構造">
+                <span className="rf-anatomy-part" data-role="subject"><code>robot</code><small>命令を出す対象</small></span>
+                <span className="rf-anatomy-part" data-role="dot"><code>.</code><small>対象と命令をつなぐ</small></span>
+                <span className="rf-anatomy-part" data-role="action"><code>move_to</code><small>移動する命令</small></span>
+                <span className="rf-anatomy-part" data-role="parens"><code>()</code><small>情報を渡す場所</small></span>
+                <span className="rf-anatomy-part" data-role="arg1"><code>mine / iron_mine</code><small>移動先の鉄鉱山</small></span>
+              </div>
             )}
           </div>
         ) : (

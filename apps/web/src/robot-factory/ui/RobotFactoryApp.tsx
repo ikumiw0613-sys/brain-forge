@@ -89,10 +89,13 @@ export function RobotFactoryApp({
     return () => window.clearTimeout(timer)
   }, [latestEventKey])
   const visibility = computeUiVisibility(game.state)
-  const activeSideTab = visibility.visibleTabs.has(sidePanel.tab)
-    ? sidePanel.tab
-    : (visibility.visibleTabs.values().next().value ?? 'robots')
+  const activeSideTab = sidePanel.tab === 'api' && sidePanel.open
+    ? 'api'
+    : visibility.visibleTabs.has(sidePanel.tab)
+      ? sidePanel.tab
+      : (visibility.visibleTabs.values().next().value ?? 'robots')
   const sidePanelOpen = sidePanel.open && !groupsOpen
+  const showSidePanelHost = visibility.showSidePanel || (sidePanelOpen && sidePanel.tab === 'api')
   const activeStepSpec = game.state.onboarding.status === 'active'
     ? ONBOARDING_STEPS.find(s => s.step === game.state.onboarding.step) ?? null
     : null
@@ -393,6 +396,14 @@ export function RobotFactoryApp({
               onStartAll={game.startAllAssigned}
               onStopAll={game.stopAll}
               onStartRobot={game.startRobot}
+              onOpenApiReference={() => {
+                setGroupsOpen(false)
+                setSidePanel(curr => (
+                  curr.open && curr.tab === 'api'
+                    ? { ...curr, open: false }
+                    : { tab: 'api', open: true }
+                ))
+              }}
             />
           </RobotCodeWindow>
         </div>
@@ -412,7 +423,7 @@ export function RobotFactoryApp({
             onClose={() => setGroupsOpen(false)}
           />
         )}
-        {visibility.showSidePanel && (
+        {showSidePanelHost && (
           <SidePanels
             tab={activeSideTab}
             open={sidePanelOpen}

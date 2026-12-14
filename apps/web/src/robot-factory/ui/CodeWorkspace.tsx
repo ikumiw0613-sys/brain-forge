@@ -1,22 +1,22 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { PythonCodeEditor } from '../../factory/python/PythonCodeEditor'
 import type { PythonCompletionItem } from '../../factory/python/PythonCodeEditor'
 import type { OnboardingHighlightUi } from '../engine/onboarding'
+import { ROBOT_API_CATALOG, getAvailableScriptVariables } from '../engine/robotApiCatalog'
 import type { FactoryState, ProgramAssignment } from '../engine/types'
 import { listPlayerFunctions } from '../python/robotPythonRuntime'
 import type { RobotPythonStatus } from '../python/robotPythonRuntime'
 
-const ROBOT_API_COMPLETIONS: readonly PythonCompletionItem[] = [
-  { label: 'robot.move_to', apply: 'robot.move_to(mine)', detail: '設備・座標へ移動', info: 'robot.move_to(target): 指定した設備または (x, y) へ自動経路で移動します。', type: 'method' },
-  { label: 'robot.mine', apply: 'robot.mine(mine)', detail: '採掘所で鉱石を掘る', info: 'robot.mine(mine): 採掘所で鉱石を1個掘り、ActionResult(ok, reason) を返します。', type: 'method' },
-  { label: 'robot.deliver', apply: 'robot.deliver(delivery)', detail: '納品所へ納品して資金獲得', info: 'robot.deliver(delivery): 積載物を納品所へ渡し資金を獲得します。', type: 'method' },
-  { label: 'robot.take', apply: 'robot.take(smelter, count=3)', detail: '設備から物資を取得', info: 'item省略時は資源の定義順で最初の1種類を取得します。', type: 'method' },
-  { label: 'robot.put', apply: 'robot.put(warehouse)', detail: '設備へ物資を搬入', info: 'robot.put(facility, item=None, count=1): 設備の入力在庫へ搬入します。', type: 'method' },
-  { label: 'robot.start', apply: 'robot.start(smelter)', detail: '精錬所・製造所を起動', info: 'recipe省略時は素材が足りる解禁済みレシピを定義順に選びます。', type: 'method' },
-  { label: 'robot.wait', apply: 'robot.wait(smelter)', detail: '秒数または設備完了まで待機', info: 'robot.wait(seconds_or_facility): 数値を渡すと指定秒数待機、設備（smelter 等）を渡すと加工完了まで待機します。', type: 'method' },
-  { label: 'robot.is_full', apply: 'robot.is_full()', detail: '積載が満杯か判定', info: '積載数 >= 容量 のとき True を返します。', type: 'method' },
-  { label: 'robot.is_empty', apply: 'robot.is_empty()', detail: '積載が空か判定', info: '積載数が 0 のとき True を返します。', type: 'method' },
-  { label: 'robot.cargo_count', apply: 'robot.cargo_count()', detail: '積載個数を取得', info: 'robot.cargo_count(item=None): 積載中の総数または指定資源の個数を返します。', type: 'method' },
+const STATIC_ROBOT_COMPLETIONS: readonly PythonCompletionItem[] = [
+  ...ROBOT_API_CATALOG.map(item => ({
+    label: item.fullName,
+    apply: item.completionApply,
+    detail: item.shortDesc,
+    info: item.description,
+    signature: item.signature,
+    params: item.params,
+    type: item.completionType,
+  })),
   { label: 'robot.group', detail: '所属グループ参照', info: 'robot.group: このロボットが所属する設備グループ（未所属時は安全な空グループ）。', type: 'property' },
   { label: 'robot.group.name', detail: '所属グループ名', info: 'robot.group.name: 所属グループの名前（未所属時は空文字 ""）。', type: 'property' },
   { label: 'robot.group.facilities', detail: '所属グループの全設備', info: 'robot.group.facilities: 所属グループに含まれる全設備のリスト。', type: 'property' },
@@ -25,8 +25,6 @@ const ROBOT_API_COMPLETIONS: readonly PythonCompletionItem[] = [
   { label: 'robot.group.warehouses', detail: '所属グループの倉庫', info: 'robot.group.warehouses: 所属グループ内の倉庫だけのリスト。', type: 'property' },
   { label: 'robot.group.assemblers', detail: '所属グループの製造所', info: 'robot.group.assemblers: 所属グループ内の製造所だけのリスト。', type: 'property' },
   { label: 'robot.group.deliveries', detail: '所属グループの納品所', info: 'robot.group.deliveries: 所属グループ内の納品所だけのリスト。', type: 'property' },
-  { label: 'factory.assign', apply: 'factory.assign(robot, )', detail: 'ロボットに関数を割当', info: 'factory.assign(robot, fn): 指定ロボットに作業関数を割り当てて起動します。', type: 'method' },
-  { label: 'factory.get_group', apply: 'factory.get_group("iron_smelters")', detail: '設備グループを取得', info: 'factory.get_group(name): 指定した設備グループに所属する設備リストを返します（未定義・空の場合は空リスト）。', type: 'method' },
   { label: 'factory.robots', detail: '所有ロボット一覧', type: 'property' },
   { label: 'factory.mines', detail: '採掘所一覧', type: 'property' },
   { label: 'factory.deliveries', detail: '納品所一覧', type: 'property' },
@@ -34,11 +32,6 @@ const ROBOT_API_COMPLETIONS: readonly PythonCompletionItem[] = [
   { label: 'factory.smelters', detail: '精錬所一覧', type: 'property' },
   { label: 'factory.assemblers', detail: '製造所一覧', type: 'property' },
   { label: 'factory.shared', detail: '全ロボット共有辞書', type: 'property' },
-  { label: 'mine', detail: '鉄鉱山（チュートリアル用）', info: '第1章チュートリアル・1行スクリプト用の鉄鉱山オブジェクトです。', type: 'variable' },
-  { label: 'iron_mine', detail: '鉄鉱山（ショートカット）', info: '1行スクリプト用の鉄鉱山オブジェクトです。', type: 'variable' },
-  { label: 'delivery', detail: '納品所 #1（ショートカット）', info: '1行スクリプト用の納品所オブジェクトです。', type: 'variable' },
-  { label: 'smelter', detail: '精錬所（チュートリアル用）', info: '第2章チュートリアル・1行スクリプト用の精錬所オブジェクトです。', type: 'variable' },
-  { label: 'warehouse', detail: '倉庫 #1（ショートカット）', info: '1行スクリプト用の倉庫オブジェクトです。', type: 'variable' },
 ]
 
 export type ExternalCodeEdits = { files: Record<string, string>; activeFile: string }
@@ -62,6 +55,7 @@ export function CodeWorkspace({
   onStartAll,
   onStopAll,
   onStartRobot,
+  onOpenApiReference,
 }: {
   state: FactoryState
   selectedRobotId: string | null
@@ -81,6 +75,7 @@ export function CodeWorkspace({
   onStartAll: (filesOverride?: Record<string, string>) => void
   onStopAll: () => void
   onStartRobot: (robotId: string, assignment: ProgramAssignment, filesOverride?: Record<string, string>) => void
+  onOpenApiReference?: () => void
 }) {
   const fileNames = Object.keys(state.files).sort((a, b) => (a === 'main.py' ? -1 : b === 'main.py' ? 1 : a.localeCompare(b)))
   const [activeFile, setActiveFile] = useState<string>(() => (fileNames.includes('main.py') ? 'main.py' : fileNames[0] ?? 'main.py'))
@@ -156,6 +151,17 @@ export function CodeWorkspace({
   }
 
   const selectedRobot = state.robots.find(r => r.id === quickRobotId) ?? state.robots[0] ?? null
+  const completions = useMemo<readonly PythonCompletionItem[]>(() => {
+    const vars = getAvailableScriptVariables(state, state.onboarding.status === 'active')
+    const varItems: PythonCompletionItem[] = []
+    for (const v of vars) {
+      varItems.push({ label: v.name, detail: v.meaning, info: v.detail, type: 'variable' })
+      if (v.alias) {
+        varItems.push({ label: v.alias, detail: v.meaning, info: v.detail, type: 'variable' })
+      }
+    }
+    return [...STATIC_ROBOT_COMPLETIONS, ...varItems]
+  }, [state])
   const isWorkspaceHighlighted = highlightUi.includes('editor')
     || highlightUi.includes('run-btn')
     || highlightUi.includes('file-tabs')
@@ -232,6 +238,16 @@ export function CodeWorkspace({
         )}
 
         <div className="rf-run-actions">
+          {onOpenApiReference && (
+            <button
+              type="button"
+              className="rf-btn rf-btn-xs"
+              onClick={onOpenApiReference}
+              title="APIリファレンスと使える変数を確認"
+            >
+              ? API
+            </button>
+          )}
           <button
             type="button"
             className="rf-btn rf-btn-primary"
@@ -276,7 +292,7 @@ export function CodeWorkspace({
           code={currentCode}
           onChange={nextCode => setDrafts(prev => ({ ...prev, [activeFile]: nextCode }))}
           label={`${activeFile} の Python コード`}
-          completions={ROBOT_API_COMPLETIONS}
+          completions={completions}
         />
       </div>
 

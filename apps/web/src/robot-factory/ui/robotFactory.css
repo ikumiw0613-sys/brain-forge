@@ -1433,6 +1433,131 @@
   display: none;
 }
 
+/* === Beginner API Learning Aids (Anatomy, API Search, Variables, Hover/Signature Tooltips) === */
+.rf-guide-anatomy-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rf-command-anatomy {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rf-anatomy-part {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 9px;
+  border-radius: 6px;
+  background: rgba(10, 20, 34, 0.88);
+  border: 1px solid #355775;
+  border-bottom-width: 3px;
+}
+
+.rf-anatomy-part code {
+  font: 700 0.92rem Consolas, monospace;
+  color: #f0f9ff;
+}
+
+.rf-anatomy-part small {
+  font-size: 0.78rem;
+  color: #b7d7f0;
+}
+
+.rf-anatomy-part[data-role="subject"] { border-bottom-color: #58e6d9; border-style: solid; }
+.rf-anatomy-part[data-role="dot"] { border-bottom-color: #9fb8cc; border-style: dotted; }
+.rf-anatomy-part[data-role="action"] { border-bottom-color: #ffd166; border-style: solid; }
+.rf-anatomy-part[data-role="parens"] { border-bottom-color: #b39ddb; border-style: dashed; }
+.rf-anatomy-part[data-role="arg1"] { border-bottom-color: #7ee787; border-style: solid; }
+.rf-anatomy-part[data-role="arg2"] { border-bottom-color: #79c0ff; border-style: double; }
+
+.rf-api-search-row input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid #355470;
+  background: #0a121c;
+  color: #eef7ff;
+  font-size: 0.9rem;
+}
+
+.rf-var-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+  margin-top: 6px;
+}
+
+.rf-var-table th,
+.rf-var-table td {
+  text-align: left;
+  padding: 5px 8px;
+  border-bottom: 1px solid rgba(88, 230, 217, 0.14);
+}
+
+.rf-var-table th {
+  color: #9ec4e0;
+  font-weight: 700;
+}
+
+.rf-api-params {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 0.86rem;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.rf-api-notes {
+  margin-top: 6px;
+  font-size: 0.84rem;
+}
+
+.rf-api-notes summary {
+  cursor: pointer;
+  color: #9ed5f7;
+  font-weight: 650;
+}
+
+.rf-cm-doc-tooltip {
+  max-width: 340px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #102033;
+  border: 1px solid #58e6d9;
+  color: #eef8ff;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+}
+
+.rf-cm-doc-sig {
+  font: 700 0.88rem Consolas, monospace;
+  color: #8cf2dc;
+  margin-bottom: 3px;
+}
+
+.rf-cm-doc-desc {
+  color: #d7ebf9;
+}
+
+.rf-cm-doc-params {
+  margin: 5px 0 0;
+  padding-left: 16px;
+  font-size: 0.8rem;
+  color: #b4d2e8;
+}
+
+.rf-cm-doc-params li[data-active="true"] {
+  color: #ffd166;
+  font-weight: 700;
+}
+
 @media (max-width: 720px) {
   .rf-topbar {
     padding: 8px 10px;

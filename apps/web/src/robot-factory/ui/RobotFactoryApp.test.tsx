@@ -83,12 +83,20 @@ describe('RobotFactoryApp UI integration test', () => {
     await act(async () => nextBtn().click())
     expect(dialogue()).toBeNull()
 
-    // Click コードエディターを開く -> opens empty editor and advances to STEP 2 (robot.move_to(mine))
+    // Click コードエディターを開く -> opens empty editor and advances to STEP 2 (robot.move_to(mine) + command anatomy)
     const openEditorBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('コードエディターを開く'))!
     await act(async () => openEditorBtn.click())
     expect(frame().hidden).toBe(false)
     expect(container.textContent).toContain('ロボットの移動')
     expect(container.textContent).toContain('robot.move_to(mine)')
+    expect(container.querySelector('[aria-label="命令の基本構造"]')?.textContent).toContain('命令を出す対象')
+
+    // ? API button opens API Reference directly from editor with available variables (no smelter yet)
+    const quickApiBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.trim() === '? API')!
+    await act(async () => quickApiBtn.click())
+    const varTable = container.querySelector('[aria-label="利用可能な変数一覧"]')!
+    expect(varTable.textContent).toContain('iron_mine')
+    expect(varTable.textContent).not.toContain('smelter')
 
     // Reusable GuideDialogue supports custom lines and expression switching
     const onComplete = vi.fn()
@@ -386,6 +394,15 @@ describe('RobotFactoryApp UI integration test', () => {
     expect(container.textContent).toContain('robot.group')
     expect(container.textContent).toContain('factory.get_group(name)')
     expect(container.textContent).toContain('factory.shared')
+    // Search API by Japanese description ("搬入" -> put)
+    const apiSearch = container.querySelector<HTMLInputElement>('input[aria-label="APIを検索"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(apiSearch, '搬入')
+      apiSearch.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(container.textContent).toContain('put() — 資源を搬入する')
+    expect(container.textContent).not.toContain('move_to() — 設備へ移動する')
 
     // 3. Facility Groups panel opens only on demand, supports create/toggle/rename/delete & Python snippet
     expect(container.querySelector('[aria-label="設備グループ管理"]')).toBeNull()

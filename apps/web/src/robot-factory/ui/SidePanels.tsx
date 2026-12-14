@@ -10,6 +10,7 @@ import {
 } from '../engine/config'
 import type { BuildableFacilityType } from '../engine/config'
 import { ALL_TUTORIAL_LESSONS, TUTORIAL_REVIEW_EXTRAS } from '../engine/chapter1Tutorial'
+import { ROBOT_API_CATALOG, getAvailableScriptVariables } from '../engine/robotApiCatalog'
 import {
   FEATURE_TUTORIALS,
   ONBOARDING_STEPS,
@@ -112,6 +113,7 @@ export function SidePanels({
   onOpenFeatureGuide: (id: FeatureTutorialId) => void
 }) {
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [apiSearch, setApiSearch] = useState('')
   const [robotFilter, setRobotFilter] = useState<string>('all')
   const [bulkSelectedIds, setBulkSelectedIds] = useState<readonly string[]>([])
   const [bulkGroupId, setBulkGroupId] = useState<string>('')
@@ -815,43 +817,147 @@ export function SidePanels({
         )}
 
         {/* TAB: API REFERENCE */}
-        {activeTab === 'api' && (
-          <div className="rf-stack rf-api-doc">
-            <h3>ロボット基本動作（7種類）</h3>
-            <p className="rf-muted">すべての動作は <code>ActionResult(ok, reason, item, count)</code> を返します（<code>if not res.ok:</code> で通常の失敗を判別可能）。</p>
-            <ul>
-              <li><code>robot.move_to(target)</code> — 設備または <code>(x, y)</code> へ移動（経路・回避は自動）</li>
-              <li><code>robot.mine(mine)</code> — 採掘所で採掘（同時上限あり・失敗理由: <code>mine_full</code>, <code>full</code>, <code>too_far</code>）</li>
-              <li><code>robot.take(facility, item=None, count=1)</code> — 倉庫/精錬所/製造所から取得</li>
-              <li><code>robot.put(facility, item=None, count=1)</code> — 設備へ搬入（納品所なら納品）</li>
-              <li><code>robot.start(facility, recipe=None)</code> — 精錬所/製造所を独立稼働開始</li>
-              <li><code>robot.deliver(delivery, item=None, count=None)</code> — 納品して資金獲得</li>
-              <li>省略時の選択順: <code>start</code> は解禁済みで素材が足りるレシピの定義順。<code>take</code> と <code>put</code> は資源の定義順で最初の1種類。<code>deliver</code> は全種類を納品します。</li>
-              <li><code>robot.mine()</code> は最寄りの採掘所を選びます。<code>robot.cargo_count()</code> は全種類の積載数の合計です。</li>
-              <li><code>robot.wait(seconds_or_facility)</code> — 秒数待機（例: <code>robot.wait(3)</code>）または設備の加工完了まで待機（例: <code>robot.wait(smelter)</code>）</li>
-            </ul>
+        {activeTab === 'api' && (() => {
+          const query = apiSearch.trim().toLowerCase()
+          const isLearnedApi = (learnedInStep: number | null) =>
+            learnedInStep !== null && (state.onboarding.status !== 'active' || state.onboarding.step >= learnedInStep)
+          const sortedCatalog = [...ROBOT_API_CATALOG].sort((a, b) => {
+            const aLearned = isLearnedApi(a.learnedInStep) ? 0 : 1
+            const bLearned = isLearnedApi(b.learnedInStep) ? 0 : 1
+            return aLearned - bLearned
+          })
+          const filteredCatalog = sortedCatalog.filter(item => {
+            if (!query) return true
+            return (
+              item.name.toLowerCase().includes(query)
+              || item.fullName.toLowerCase().includes(query)
+              || item.shortDesc.toLowerCase().includes(query)
+              || item.description.toLowerCase().includes(query)
+            )
+          })
+          const availableVars = getAvailableScriptVariables(state, state.onboarding.status === 'active')
+          return (
+            <div className="rf-stack rf-api-doc">
+              <div className="rf-api-search-row">
+                <input
+                  type="search"
+                  value={apiSearch}
+                  placeholder="命令名・日本語で検索（例: put, 搬入, 待機）"
+                  aria-label="APIを検索"
+                  onChange={e => setApiSearch(e.target.value)}
+                />
+              </div>
 
-            <h3>ロボット・工場参照 API</h3>
-            <ul>
-              <li><code>robot.x, robot.y, robot.cargo, robot.capacity, robot.cargo_count(item), robot.is_full(), robot.is_empty()</code></li>
-              <li><code>robot.group</code> — 所属グループ（<code>.name</code> / <code>.facilities</code> / <code>.mines</code> / <code>.smelters</code> / <code>.warehouses</code> / <code>.assemblers</code> / <code>.deliveries</code>、未所属時は空リスト）</li>
-              <li><code>factory.mines / warehouses / smelters / assemblers / deliveries / robots / recipes</code></li>
-              <li><code>factory.get_group(name)</code> — 設備グループに所属する設備リストを取得（空・未定義なら <code>[]</code>）</li>
-              <li><code>factory.money, factory.total_revenue, factory.time</code>（秒）</li>
-              <li><code>factory.shared</code> — 全ロボット共有の辞書（独自の役割分担・予約・キューに利用可）</li>
-              <li><code>factory.assign(robot, fn)</code> — Python からロボットへ関数を割り当て</li>
-              <li><code>facility.busy, facility.progress, facility.input_count(item), facility.output_count(item), facility.active_workers, facility.max_workers</code></li>
-            </ul>
+              <div className="rf-card">
+                <h4>いま使える変数（簡易実行モード）</h4>
+                <table className="rf-var-table" aria-label="利用可能な変数一覧">
+                  <thead>
+                    <tr>
+                      <th>変数</th>
+                      <th>意味</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {availableVars.map(v => (
+                      <tr key={v.name}>
+                        <td>
+                          <code>{v.name}</code>
+                          {v.alias && <> / <code>{v.alias}</code></>}
+                        </td>
+                        <td>{v.meaning}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
 
-            <h3>資源・レシピ ID 一覧</h3>
-            <p className="rf-muted">
-              資源: <code>iron_ore</code>, <code>copper_ore</code>, <code>coal</code>, <code>iron_ingot</code>, <code>copper_ingot</code>, <code>steel_ingot</code>, <code>gear</code>, <code>copper_wire</code>, <code>circuit</code>, <code>frame</code>
-            </p>
-            <p className="rf-muted">
-              安全制限: 自分の <code>.py</code> ファイル間 <code>import</code> および <code>math / collections / heapq / bisect / random</code> を利用可能。基本動作を含まない無限ループはそのロボットのみ自動停止します。
-            </p>
-          </div>
-        )}
+              <h3>命令リファレンス ({filteredCatalog.length} 件)</h3>
+              <p className="rf-muted">すべての動作は <code>ActionResult(ok, reason, item, count)</code> を返します。</p>
+              {filteredCatalog.length === 0 && (
+                <p className="rf-muted">一致する命令が見つかりません。</p>
+              )}
+              {filteredCatalog.map(item => {
+                const learned = isLearnedApi(item.learnedInStep)
+                const copyKey = `api:${item.id}`
+                return (
+                  <div key={item.id} className="rf-card rf-api-card">
+                    <div className="rf-card-head">
+                      <strong>{item.name}() — {item.shortDesc}</strong>
+                      {learned && <span className="rf-pill" data-member-badge="true">✓ 学習済</span>}
+                    </div>
+                    <p className="rf-muted"><code>{item.signature}</code></p>
+                    <p className="rf-muted">{item.description}</p>
+
+                    <div className="rf-guide-example">
+                      <div className="rf-guide-example-head">
+                        <strong>使用例</strong>
+                        <button
+                          type="button"
+                          className="rf-btn rf-btn-xs"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(item.example).catch(() => {})
+                            setCopiedId(copyKey)
+                            window.setTimeout(() => setCopiedId(curr => (curr === copyKey ? null : curr)), 1600)
+                          }}
+                        >
+                          {copiedId === copyKey ? '✓ コピー済' : 'コピー'}
+                        </button>
+                      </div>
+                      <pre>{item.example}</pre>
+                    </div>
+
+                    {item.params.length > 0 && (
+                      <ul className="rf-api-params">
+                        {item.params.map(p => (
+                          <li key={p.name}>
+                            <code>{p.name}</code>（{p.required ? '必須' : '省略可'}）: {p.meaning}
+                            {p.defaultBehavior && <span className="rf-muted">〔省略時: {p.defaultBehavior}〕</span>}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+
+                    {(item.preconditions.length > 0 || item.commonFailures.length > 0) && (
+                      <details className="rf-api-notes">
+                        <summary>条件・よくある失敗 ({item.commonFailures.length})</summary>
+                        {item.preconditions.length > 0 && (
+                          <ul>
+                            {item.preconditions.map((cond, i) => <li key={i}>条件: {cond}</li>)}
+                          </ul>
+                        )}
+                        {item.commonFailures.length > 0 && (
+                          <ul>
+                            {item.commonFailures.map(f => (
+                              <li key={f.reason}><code>{f.reason}</code>: {f.cause}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </details>
+                    )}
+                  </div>
+                )
+              })}
+
+              <h3>ロボット・工場参照 API</h3>
+              <ul>
+                <li><code>robot.x, robot.y, robot.cargo, robot.capacity, robot.cargo_count(item), robot.is_full(), robot.is_empty()</code></li>
+                <li><code>robot.group</code> — 所属グループ（<code>.name</code> / <code>.facilities</code> / <code>.mines</code> / <code>.smelters</code> / <code>.warehouses</code> / <code>.assemblers</code> / <code>.deliveries</code>）</li>
+                <li><code>factory.mines / warehouses / smelters / assemblers / deliveries / robots / recipes</code></li>
+                <li><code>factory.get_group(name)</code> — 設備グループに所属する設備リストを取得（空・未定義なら <code>[]</code>）</li>
+                <li><code>factory.money, factory.total_revenue, factory.time</code>（秒） / <code>factory.shared</code>（全ロボット共有辞書）</li>
+                <li><code>facility.busy, facility.progress, facility.input_count(item), facility.output_count(item), facility.active_workers, facility.max_workers</code></li>
+              </ul>
+
+              <h3>資源・レシピ ID 一覧</h3>
+              <p className="rf-muted">
+                資源: <code>iron_ore</code>, <code>copper_ore</code>, <code>coal</code>, <code>iron_ingot</code>, <code>copper_ingot</code>, <code>steel_ingot</code>, <code>gear</code>, <code>copper_wire</code>, <code>circuit</code>, <code>frame</code>
+              </p>
+              <p className="rf-muted">
+                安全制限: 自分の <code>.py</code> ファイル間 <code>import</code> および <code>math / collections / heapq / bisect / random</code> を利用可能。基本動作を含まない無限ループはそのロボットのみ自動停止します。
+              </p>
+            </div>
+          )
+        })()}
       </div>
     </aside>
   )
