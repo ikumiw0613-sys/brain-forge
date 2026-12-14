@@ -1,6 +1,13 @@
 import { useState } from 'react'
-import { FEATURE_TUTORIALS, ONBOARDING_STEPS, isOnboardingStepComplete } from '../engine/onboarding'
+import {
+  FEATURE_TUTORIALS,
+  ONBOARDING_STEPS,
+  computeSteadyEfficiency,
+  getActiveSmeltMicroStep,
+  isOnboardingStepComplete,
+} from '../engine/onboarding'
 import type { FeatureTutorialId } from '../engine/onboarding'
+import { computeMetrics } from '../engine/simulation'
 import type { FactoryState } from '../engine/types'
 import { LUMINA_CHARACTER, resolveLuminaPortrait } from './luminaGuide'
 
@@ -8,17 +15,33 @@ export function OnboardingGuide({
   state,
   onApplyExample,
   onOpenEditor,
+  onRecordCh2Baseline,
+  onConfirmCh2Comparison,
   onPause,
   onSkip,
 }: {
   state: FactoryState
   onApplyExample: (code: string) => void
   onOpenEditor: () => void
+  onRecordCh2Baseline: () => void
+  onConfirmCh2Comparison: () => void
   onPause: () => void
   onSkip: () => void
 }) {
   const [confirmApply, setConfirmApply] = useState(false)
   const currentStep = ONBOARDING_STEPS.find(s => s.step === state.onboarding.step) ?? ONBOARDING_STEPS[0]
+  const isChapter2 = currentStep.step >= 6
+  const chapterSteps = ONBOARDING_STEPS.filter(s => (isChapter2 ? s.step >= 6 : s.step <= 5))
+  const chapterStepNum = isChapter2 ? currentStep.step - 5 : currentStep.step
+  const smeltMicro = currentStep.step === 10 ? getActiveSmeltMicroStep(state) : null
+
+  const liveMetrics = computeMetrics(state)
+  const liveSteady = computeSteadyEfficiency(state.recentDeliveries)
+  const ch2Baseline = state.onboarding.ch2Baseline
+  const ch2Improved = computeSteadyEfficiency(state.onboarding.ch2ImprovedSamples)
+  const improvementPct = ch2Baseline && ch2Improved && ch2Baseline.revenuePerMin > 0
+    ? Math.round(((ch2Improved.revenuePerMin - ch2Baseline.revenuePerMin) / ch2Baseline.revenuePerMin) * 100)
+    : null
 
   return (
     <section className="rf-guide-spotlight" aria-label="初回チュートリアルガイド">
@@ -31,17 +54,19 @@ export function OnboardingGuide({
           />
           <div className="rf-guide-text">
             <div className="rf-guide-meta">
-              <span className="rf-guide-step-pill">第1章 STEP {currentStep.step} / {ONBOARDING_STEPS.length}</span>
-              <span className="rf-guide-topic">{currentStep.topic}</span>
+              <span className="rf-guide-step-pill">
+                第{isChapter2 ? 2 : 1}章 STEP {chapterStepNum} / {chapterSteps.length}
+              </span>
+              <span className="rf-guide-topic">{smeltMicro ? smeltMicro.label : currentStep.topic}</span>
               <strong>{LUMINA_CHARACTER.name}：{currentStep.title}</strong>
             </div>
-            <p className="rf-guide-speech">{currentStep.prompt}</p>
+            <p className="rf-guide-speech">{smeltMicro ? smeltMicro.luminaLine : currentStep.prompt}</p>
           </div>
         </div>
 
         <div className="rf-guide-actions">
           <div className="rf-guide-dots" aria-label="進行状況">
-            {ONBOARDING_STEPS.map(s => {
+            {chapterSteps.map((s, idx) => {
               const done = s.step < currentStep.step || isOnboardingStepComplete(state, s.step)
               return (
                 <span
@@ -50,7 +75,7 @@ export function OnboardingGuide({
                   data-done={done || undefined}
                   data-current={s.step === currentStep.step || undefined}
                 >
-                  {done ? '✓' : s.step}
+                  {done ? '✓' : idx + 1}
                 </span>
               )
             })}
@@ -73,6 +98,48 @@ export function OnboardingGuide({
             >
               コードエディターを開く
             </button>
+          </div>
+        ) : currentStep.step === 6 ? (
+          <div className="rf-guide-finish-row">
+            <span>
+              現在の売上効率: <strong>{(liveSteady?.revenuePerMin ?? liveMetrics.revenuePerMin).toFixed(1)} Cr/分</strong>
+              {' / '}1回あたり <strong>{(liveSteady?.avgItemsPerDelivery ?? 1).toFixed(1)} 個</strong>
+            </span>
+            <button type="button" className="rf-btn rf-btn-primary" onClick={onRecordCh2Baseline}>
+              基準値を記録して次へ
+            </button>
+          </div>
+        ) : currentStep.step === 8 ? (
+          <div className="rf-guide-finish-row">
+            {ch2Baseline && ch2Improved ? (
+              <span>
+                Cr/分: {ch2Baseline.revenuePerMin.toFixed(1)} → <strong>{ch2Improved.revenuePerMin.toFixed(1)}</strong>
+                {' · '}1回納品数: {ch2Baseline.avgItemsPerDelivery.toFixed(1)} → <strong>{ch2Improved.avgItemsPerDelivery.toFixed(1)} 個</strong>
+                {improvementPct !== null && (
+                  <>
+                    {' · '}改善率: <strong>{improvementPct >= 0 ? `+${improvementPct}%` : `${improvementPct}%`}</strong>
+                  </>
+                )}
+              </span>
+            ) : (
+              <span>
+                安定した比較のため、まとめ運びのサイクルを計測中（{state.onboarding.ch2ImprovedSamples.length} / 2 回完了）…
+              </span>
+            )}
+            <button
+              type="button"
+              className="rf-btn rf-btn-primary"
+              disabled={!ch2Improved}
+              onClick={onConfirmCh2Comparison}
+            >
+              確認して次へ
+            </button>
+          </div>
+        ) : smeltMicro ? (
+          <div className="rf-guide-type-row">
+            <span className="rf-guide-label">{smeltMicro.label}:</span>
+            <pre className="rf-guide-inline-code">{smeltMicro.codePrompt}</pre>
+            <span className="rf-muted">{smeltMicro.hint}</span>
           </div>
         ) : currentStep.exampleMode === 'type-along' && currentStep.typePrompt ? (
           <div className="rf-guide-type-row">
@@ -111,6 +178,35 @@ export function OnboardingGuide({
           <div className="rf-guide-hint-row">
             <span className="rf-guide-label">ヒント:</span>
             <span>{currentStep.hint}</span>
+            {currentStep.exampleCode && (
+              <details className="rf-guide-spoiler-inline">
+                <summary>コード例を見る</summary>
+                <div className="rf-guide-spoiler-body">
+                  <pre>{currentStep.exampleCode.trim()}</pre>
+                  {!confirmApply ? (
+                    <button type="button" className="rf-btn rf-btn-xs" onClick={() => setConfirmApply(true)}>
+                      入力補助
+                    </button>
+                  ) : (
+                    <span className="rf-reset-group">
+                      <button
+                        type="button"
+                        className="rf-btn rf-btn-xs rf-btn-primary"
+                        onClick={() => {
+                          onApplyExample(currentStep.exampleCode!)
+                          setConfirmApply(false)
+                        }}
+                      >
+                        main.py に入力
+                      </button>
+                      <button type="button" className="rf-btn rf-btn-xs" onClick={() => setConfirmApply(false)}>
+                        取消
+                      </button>
+                    </span>
+                  )}
+                </div>
+              </details>
+            )}
           </div>
         )}
       </div>

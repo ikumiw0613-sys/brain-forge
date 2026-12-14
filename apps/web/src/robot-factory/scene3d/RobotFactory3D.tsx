@@ -416,7 +416,7 @@ export function RobotFactory3D({
   onPlaceCell: (x: number, y: number) => void
 }) {
   const visibleFacilities = hideNonChapter1Facilities
-    ? state.facilities.filter(f => f.id === 'mine_iron' || f.id === 'delivery_1')
+    ? state.facilities.filter(f => f.id === 'mine_iron' || f.id === 'delivery_1' || f.type === 'smelter')
     : state.facilities
   const lockedMines = hideNonChapter1Facilities
     ? []

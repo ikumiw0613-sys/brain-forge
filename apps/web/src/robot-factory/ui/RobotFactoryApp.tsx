@@ -11,7 +11,7 @@ import { CodeWorkspace } from './CodeWorkspace'
 import type { ExternalCodeEdits } from './CodeWorkspace'
 import { FacilityGroupsPanel } from './FacilityGroupsPanel'
 import { GuideDialogue } from './GuideDialogue'
-import { LUMINA_CHAPTER1_CLEAR_DIALOGUE, LUMINA_INTRO_DIALOGUE } from './luminaGuide'
+import { LUMINA_CHAPTER2_CLEAR_DIALOGUE, LUMINA_CHAPTER2_START_DIALOGUE, LUMINA_INTRO_DIALOGUE } from './luminaGuide'
 import { FeatureTutorialBanner, OnboardingGuide } from './OnboardingGuide'
 import { RobotCodeWindow, robotCodeWindowId } from './RobotCodeWindow'
 import { SidePanels } from './SidePanels'
@@ -61,8 +61,10 @@ export function RobotFactoryApp({
   const [groupsOpen, setGroupsOpen] = useState(false)
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null)
   const [confirmReset, setConfirmReset] = useState(false)
-  const [showChapter1ClearDialogue, setShowChapter1ClearDialogue] = useState(false)
+  const [showChapter2StartDialogue, setShowChapter2StartDialogue] = useState(false)
+  const [showChapter2ClearDialogue, setShowChapter2ClearDialogue] = useState(false)
   const prevOnboardingStatus = useRef(onboardingStatus)
+  const prevOnboardingStep = useRef(onboardingStep)
   const [externalCodeEdits, setExternalCodeEdits] = useState<ExternalCodeEdits>()
   const queueExternalCodeEdit = (file: string, code: string) => {
     setExternalCodeEdits(current => ({ files: { ...current?.files, [file]: code }, activeFile: file }))
@@ -99,11 +101,18 @@ export function RobotFactoryApp({
     : null
 
   useEffect(() => {
+    if (onboardingStatus === 'active' && prevOnboardingStep.current === 5 && onboardingStep === 6) {
+      setShowChapter2StartDialogue(true)
+    }
+    if (onboardingStatus === 'active' && prevOnboardingStep.current !== 9 && onboardingStep === 9) {
+      setSidePanel({ tab: 'shop', open: true })
+    }
     if (prevOnboardingStatus.current === 'active' && onboardingStatus === 'completed') {
-      setShowChapter1ClearDialogue(true)
+      setShowChapter2ClearDialogue(true)
     }
     prevOnboardingStatus.current = onboardingStatus
-  }, [onboardingStatus])
+    prevOnboardingStep.current = onboardingStep
+  }, [onboardingStatus, onboardingStep])
 
   useEffect(() => saveSidePanelLayout(sidePanel, playtest), [sidePanel, playtest])
 
@@ -265,7 +274,8 @@ export function RobotFactoryApp({
                       setEditorOpen(false)
                       setExternalCodeEdits(undefined)
                       setEditorRevision(revision => revision + 1)
-                      setShowChapter1ClearDialogue(false)
+                      setShowChapter2StartDialogue(false)
+                      setShowChapter2ClearDialogue(false)
                       setSelection({ kind: 'robot', id: 'robot_1' })
                       setPlacement({ mode: 'none' })
                       setGroupsOpen(false)
@@ -309,6 +319,8 @@ export function RobotFactoryApp({
           state={game.state}
           onApplyExample={handleApplyTutorialExample}
           onOpenEditor={handleOpenTutorialEditor}
+          onRecordCh2Baseline={game.recordCh2Baseline}
+          onConfirmCh2Comparison={game.confirmCh2Comparison}
           onPause={game.pauseOnboarding}
           onSkip={handleSkipOnboarding}
         />
@@ -447,9 +459,14 @@ export function RobotFactoryApp({
         onComplete={game.completeIntroDialogue}
       />
       <GuideDialogue
-        lines={LUMINA_CHAPTER1_CLEAR_DIALOGUE}
-        open={showChapter1ClearDialogue}
-        onComplete={() => setShowChapter1ClearDialogue(false)}
+        lines={LUMINA_CHAPTER2_START_DIALOGUE}
+        open={showChapter2StartDialogue}
+        onComplete={() => setShowChapter2StartDialogue(false)}
+      />
+      <GuideDialogue
+        lines={LUMINA_CHAPTER2_CLEAR_DIALOGUE}
+        open={showChapter2ClearDialogue}
+        onComplete={() => setShowChapter2ClearDialogue(false)}
       />
     </div>
   )

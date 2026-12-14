@@ -9,6 +9,7 @@ import {
   getNextRobotPrice,
 } from '../engine/config'
 import type { BuildableFacilityType } from '../engine/config'
+import { ALL_TUTORIAL_LESSONS } from '../engine/chapter1Tutorial'
 import {
   FEATURE_TUTORIALS,
   ONBOARDING_STEPS,
@@ -707,9 +708,32 @@ export function SidePanels({
           </div>
         )}
 
-        {/* TAB: TUTORIAL */}
+        {/* TAB: TUTORIAL & LEARNED REVIEW */}
         {activeTab === 'tutorial' && (
           <div className="rf-stack">
+            <div className="rf-section-head">
+              <h3>学習済みの復習 ({state.onboarding.learnedStepIds.length} / {ALL_TUTORIAL_LESSONS.length})</h3>
+            </div>
+            {state.onboarding.learnedStepIds.length === 0 ? (
+              <p className="rf-muted">チュートリアルを進めると、学習済みの命令とコード例をいつでもここで復習できます。</p>
+            ) : (
+              ALL_TUTORIAL_LESSONS.filter(lesson => state.onboarding.learnedStepIds.includes(lesson.id)).map(lesson => (
+                <details key={lesson.id} className="rf-card rf-review-card">
+                  <summary className="rf-card-head">
+                    <strong>✓ 第{lesson.chapter}章 STEP {lesson.chapterStep}: {lesson.title}</strong>
+                    <span className="rf-pill">{lesson.topic}</span>
+                  </summary>
+                  <p className="rf-muted"><strong>ルミナ:</strong> 「{lesson.luminaLine}」</p>
+                  <p className="rf-muted"><strong>使い方:</strong> {lesson.usage}</p>
+                  {lesson.codeExample && (
+                    <div className="rf-guide-example">
+                      <pre>{lesson.codeExample}</pre>
+                    </div>
+                  )}
+                </details>
+              ))
+            )}
+
             <div className="rf-section-head">
               <h3>初回チュートリアル ({ONBOARDING_STEPS.filter(s => isOnboardingStepComplete(state, s.step)).length} / {ONBOARDING_STEPS.length})</h3>
               <div className="rf-reset-group">

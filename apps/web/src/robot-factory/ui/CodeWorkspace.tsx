@@ -37,6 +37,7 @@ const ROBOT_API_COMPLETIONS: readonly PythonCompletionItem[] = [
   { label: 'mine', detail: '鉄鉱山（チュートリアル用）', info: '第1章チュートリアル・1行スクリプト用の鉄鉱山オブジェクトです。', type: 'variable' },
   { label: 'iron_mine', detail: '鉄鉱山（ショートカット）', info: '1行スクリプト用の鉄鉱山オブジェクトです。', type: 'variable' },
   { label: 'delivery', detail: '納品所 #1（ショートカット）', info: '1行スクリプト用の納品所オブジェクトです。', type: 'variable' },
+  { label: 'smelter', detail: '精錬所（チュートリアル用）', info: '第2章チュートリアル・1行スクリプト用の精錬所オブジェクトです。', type: 'variable' },
   { label: 'warehouse', detail: '倉庫 #1（ショートカット）', info: '1行スクリプト用の倉庫オブジェクトです。', type: 'variable' },
 ]
 

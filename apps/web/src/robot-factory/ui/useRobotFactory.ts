@@ -11,6 +11,7 @@ import {
   bulkAssignRobotGroup as bulkAssignRobotGroupState,
   bulkAssignRobotProgram as bulkAssignRobotProgramState,
   completeOnboardingIntroDialogue,
+  confirmChapter2Comparison,
   createEfficiencySnapshot,
   createFacilityGroup,
   createInitialFactoryState,
@@ -22,6 +23,7 @@ import {
   purchaseFacility,
   purchaseRecipe,
   purchaseRobot,
+  recordChapter2Baseline,
   recordOnboardingCrossFileImport,
   removeFacility,
   removeFacilityFromGroup as removeFacilityFromGroupState,
@@ -523,6 +525,14 @@ export function useRobotFactory(
     commit(markOnboardingEditorOpened(stateRef.current), true)
   }, [commit])
 
+  const recordCh2Baseline = useCallback(() => {
+    commit(recordChapter2Baseline(stateRef.current), true)
+  }, [commit])
+
+  const confirmCh2Comparison = useCallback(() => {
+    commit(confirmChapter2Comparison(stateRef.current), true)
+  }, [commit])
+
   const openFeatureGuide = useCallback((id: FeatureTutorialId) => {
     commit(openFeatureTutorial(stateRef.current, id), true)
   }, [commit])
@@ -591,6 +601,8 @@ export function useRobotFactory(
     restartOnboarding,
     completeIntroDialogue,
     markEditorOpened,
+    recordCh2Baseline,
+    confirmCh2Comparison,
     openFeatureGuide,
     dismissFeatureGuide,
     manualSave,

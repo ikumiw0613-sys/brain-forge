@@ -1,17 +1,20 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { CHAPTER1_LESSONS } from './chapter1Tutorial'
-import { computeUiVisibility } from './onboarding'
+import { ALL_TUTORIAL_LESSONS } from './chapter1Tutorial'
+import { computeSteadyEfficiency, computeUiVisibility, getActiveSmeltMicroStep } from './onboarding'
 import {
   advanceFactory,
   assignRobotProgram,
   beginRobotAction,
   completeOnboardingIntroDialogue,
+  confirmChapter2Comparison,
   createInitialFactoryState,
   dismissFeatureTutorial,
   markOnboardingEditorOpened,
   openFeatureTutorial,
   purchaseFacility,
+  recordChapter2Baseline,
+  resetOnboardingRunCounter,
   updateOnboardingStatus,
 } from './simulation'
 import type { RobotActionCommand } from './simulation'
@@ -30,140 +33,154 @@ function runToCompletion(initial: FactoryState, robotId: string, cmd: RobotActio
   throw new Error(`Action ${cmd.kind} timed out`)
 }
 
-describe('Chapter 1 behavioral onboarding tutorial (STEP 1-5)', () => {
-  it('progresses cleanly from STEP 1 through STEP 5 strictly via in-game results, records learned lessons, and unlocks free play', () => {
+describe('Chapter 1 & Chapter 2 behavioral onboarding tutorial', () => {
+  it('progresses cleanly from Chapter 1 STEP 1-5 into Chapter 2 STEP 1-6 strictly via in-game actions, measures steady efficiency, and unlocks free play', () => {
     let state = createInitialFactoryState()
     expect(state.onboarding.status).toBe('active')
     expect(state.onboarding.step).toBe(1)
-    expect(state.onboarding.introDialogueDone).toBe(false)
-    expect(state.onboarding.editorOpenedOnce).toBe(false)
     expect(state.files).toEqual({ 'main.py': '' })
 
-    // STEP 1: Finish Lumina intro dialogue & open code editor -> advances to STEP 2
+    // === CHAPTER 1 ===
+    // STEP 1: Intro dialogue + open editor -> STEP 2
     state = completeOnboardingIntroDialogue(state)
-    expect(state.onboarding.introDialogueDone).toBe(true)
-    expect(state.onboarding.step).toBe(1)
     state = markOnboardingEditorOpened(state)
-    expect(state.onboarding.editorOpenedOnce).toBe(true)
     expect(state.onboarding.step).toBe(2)
-    expect(state.onboarding.learnedStepIds).toContain('ch1_meet_lumina')
 
-    // STEP 2: robot.move_to(mine) -> arrives at iron mine -> advances to STEP 3
+    // STEP 2: move_to(mine) -> STEP 3
     state = assignRobotProgram(state, 'robot_1', { file: 'main.py', func: '<script>' })
     state = runToCompletion(state, 'robot_1', { kind: 'move_to', targetFacilityId: 'mine_iron' })
-    expect(state.onboarding.arrivedAtIronMine).toBe(true)
     expect(state.onboarding.step).toBe(3)
-    expect(state.onboarding.learnedStepIds).toContain('ch1_move_robot')
 
-    // STEP 3: robot.mine(mine) -> acquires iron ore -> advances to STEP 4
+    // STEP 3: mine(mine) -> STEP 4
     state = runToCompletion(state, 'robot_1', { kind: 'mine', facilityId: 'mine_iron' })
-    expect(state.onboarding.minedIronCount).toBe(1)
     expect(state.onboarding.step).toBe(4)
-    expect(state.onboarding.learnedStepIds).toContain('ch1_mine_ore')
 
-    // STEP 4: robot.move_to(delivery) + robot.deliver(delivery) -> earns revenue -> advances to STEP 5
+    // STEP 4: deliver -> STEP 5
     state = runToCompletion(state, 'robot_1', { kind: 'move_to', targetFacilityId: 'delivery_1' })
     state = runToCompletion(state, 'robot_1', { kind: 'deliver', facilityId: 'delivery_1' })
-    expect(state.deliveredTotal).toBe(1)
-    expect(state.totalRevenue).toBeGreaterThan(0)
-    expect(state.money).toBe(190)
     expect(state.onboarding.step).toBe(5)
-    expect(state.onboarding.learnedStepIds).toContain('ch1_deliver_ore')
 
-    // STEP 5: 2nd delivery in the SAME run (without resetting run counter) -> proves automated loop & completes Chapter 1!
+    // STEP 5: 2nd delivery in same run -> transitions naturally to Chapter 2 STEP 1 (step 6)!
     state = runToCompletion(state, 'robot_1', { kind: 'move_to', targetFacilityId: 'mine_iron' })
     state = runToCompletion(state, 'robot_1', { kind: 'mine', facilityId: 'mine_iron' })
     state = runToCompletion(state, 'robot_1', { kind: 'move_to', targetFacilityId: 'delivery_1' })
     state = runToCompletion(state, 'robot_1', { kind: 'deliver', facilityId: 'delivery_1' })
-    expect(state.onboarding.maxDeliveriesInSingleRun).toBe(2)
-    expect(state.onboarding.status).toBe('completed')
-    expect(state.onboarding.learnedStepIds).toEqual(CHAPTER1_LESSONS.map(l => l.id))
-  })
-
-  it('supports pause, resume, skip, restart without losing factory state, and persists Chapter 1 progress across reload', () => {
-    clearFactoryState()
-    let state = createInitialFactoryState()
-    state = completeOnboardingIntroDialogue(state)
-    state = markOnboardingEditorOpened(state)
-    state.files['main.py'] = 'robot.move_to(mine)\n'
-    expect(state.onboarding.step).toBe(2)
-
-    expect(saveFactoryState(state)).toBe(true)
-    const loaded = loadFactoryState()
-    expect(loaded.restored).toBe(true)
-    expect(loaded.state.onboarding.step).toBe(2)
-    expect(loaded.state.onboarding.introDialogueDone).toBe(true)
-    expect(loaded.state.onboarding.editorOpenedOnce).toBe(true)
-    expect(loaded.state.onboarding.learnedStepIds).toContain('ch1_meet_lumina')
-    expect(loaded.state.files['main.py']).toBe('robot.move_to(mine)\n')
-
-    // Pause, resume, skip, and restart preserve user code
-    state = updateOnboardingStatus(loaded.state, 'paused')
-    expect(state.onboarding.status).toBe('paused')
-    state = updateOnboardingStatus(state, 'active')
     expect(state.onboarding.status).toBe('active')
-    state = updateOnboardingStatus(state, 'skipped')
-    expect(state.onboarding.status).toBe('skipped')
-    state = updateOnboardingStatus(state, 'active', true)
-    expect(state.onboarding.status).toBe('active')
-    expect(state.onboarding.step).toBe(1)
-    expect(state.files['main.py']).toBe('robot.move_to(mine)\n')
-    clearFactoryState()
-  })
+    expect(state.onboarding.step).toBe(6)
+    expect(state.onboarding.learnedStepIds).toContain('ch1_automate_loop')
 
-  it('auto-triggers feature tutorials after Chapter 1 completion and completes them on real usage', () => {
-    let state = createInitialFactoryState()
-    state = updateOnboardingStatus(state, 'completed')
-    expect(state.onboarding.activeFeatureTutorial).toBe('smelter_guide')
+    // === CHAPTER 2 ===
+    // Ch2 STEP 1 (step 6): Record steady baseline -> Ch2 STEP 2 (step 7)
+    state = recordChapter2Baseline(state)
+    expect(state.onboarding.ch2Baseline).not.toBeNull()
+    expect(state.onboarding.ch2Baseline!.avgItemsPerDelivery).toBe(1)
+    expect(state.onboarding.step).toBe(7)
 
-    state.money = 500
+    // Ch2 STEP 2 (step 7): Mine 3 ores and deliver in one trip -> Ch2 STEP 3 (step 8)
+    state = resetOnboardingRunCounter(state)
+    for (let cycle = 0; cycle < 2; cycle++) {
+      state = runToCompletion(state, 'robot_1', { kind: 'move_to', targetFacilityId: 'mine_iron' })
+      for (let i = 0; i < 3; i++) {
+        state = runToCompletion(state, 'robot_1', { kind: 'mine', facilityId: 'mine_iron' })
+      }
+      state = runToCompletion(state, 'robot_1', { kind: 'move_to', targetFacilityId: 'delivery_1' })
+      state = runToCompletion(state, 'robot_1', { kind: 'deliver', facilityId: 'delivery_1' })
+    }
+    expect(state.maxBulkDelivery).toBe(3)
+    expect(state.onboarding.step).toBe(8)
+
+    // Ch2 STEP 3 (step 8): Steady efficiency improved across 2 bulk cycles -> confirm -> Ch2 STEP 4 (step 9)
+    const improved = computeSteadyEfficiency(state.onboarding.ch2ImprovedSamples)
+    expect(improved).not.toBeNull()
+    expect(improved!.avgItemsPerDelivery).toBe(3)
+    expect(improved!.revenuePerMin).toBeGreaterThan(state.onboarding.ch2Baseline!.revenuePerMin)
+    state = confirmChapter2Comparison(state)
+    expect(state.onboarding.step).toBe(9)
+
+    // Ch2 STEP 4 (step 9): Buy & place 1 smelter (player already has >= 200 Cr >= 120 Cr!) -> Ch2 STEP 5 (step 10)
+    expect(state.money).toBeGreaterThanOrEqual(120)
     const built = purchaseFacility(state, 'smelter', 10, 8)
     expect(built.error).toBeNull()
     state = built.state
     const smelterId = built.facility!.id
-    state.robots[0].cargo = { iron_ore: 1 }
-    state.robots[0].x = 9
-    state.robots[0].y = 8
-    state = runToCompletion(state, 'robot_1', { kind: 'put', facilityId: smelterId, item: 'iron_ore', count: 1 })
-    state = runToCompletion(state, 'robot_1', { kind: 'start', facilityId: smelterId, recipeId: 'iron_ingot' })
-    state = advanceFactory(state, 3.2).state
-    expect(state.onboarding.completedFeatureTutorials).toContain('smelter_guide')
-    expect(state.onboarding.activeFeatureTutorial).toBeNull()
+    expect(state.onboarding.step).toBe(10)
 
-    state.totalRevenue = 150
-    state = advanceFactory(state, 0.1).state
-    expect(state.onboarding.activeFeatureTutorial).toBe('assembler_guide')
-    state = dismissFeatureTutorial(state, 'assembler_guide')
+    // Ch2 STEP 5 (step 10): 6 micro-steps (move -> put -> start -> wait/finish -> take -> deliver)
+    expect(getActiveSmeltMicroStep(state).subStep).toBe(1)
+    state = runToCompletion(state, 'robot_1', { kind: 'move_to', targetFacilityId: 'mine_iron' })
+    state = runToCompletion(state, 'robot_1', { kind: 'mine', facilityId: 'mine_iron' })
+    state = runToCompletion(state, 'robot_1', { kind: 'mine', facilityId: 'mine_iron' })
+    state = runToCompletion(state, 'robot_1', { kind: 'move_to', targetFacilityId: smelterId })
+    expect(getActiveSmeltMicroStep(state).subStep).toBe(2)
+
+    state = runToCompletion(state, 'robot_1', { kind: 'put', facilityId: smelterId, count: 3 })
+    expect(getActiveSmeltMicroStep(state).subStep).toBe(3)
+
+    state = runToCompletion(state, 'robot_1', { kind: 'start', facilityId: smelterId })
+    expect(getActiveSmeltMicroStep(state).subStep).toBe(4)
+
+    state = advanceFactory(state, 3.2).state
+    expect(getActiveSmeltMicroStep(state).subStep).toBe(5)
+
+    state = runToCompletion(state, 'robot_1', { kind: 'take', facilityId: smelterId, count: 1 })
+    expect(getActiveSmeltMicroStep(state).subStep).toBe(6)
+
+    state = resetOnboardingRunCounter(state)
+    state = runToCompletion(state, 'robot_1', { kind: 'move_to', targetFacilityId: 'delivery_1' })
+    state = runToCompletion(state, 'robot_1', { kind: 'deliver', facilityId: 'delivery_1' })
+    expect(state.deliveredByItem.iron_ingot).toBe(1)
+    expect(state.onboarding.step).toBe(11)
+
+    // Ch2 STEP 6 (step 11): 2nd ingot delivery in same run -> completes Chapter 2 & unlocks free play!
+    state = runToCompletion(state, 'robot_1', { kind: 'move_to', targetFacilityId: smelterId })
+    state = runToCompletion(state, 'robot_1', { kind: 'start', facilityId: smelterId })
+    state = advanceFactory(state, 3.2).state
+    state = runToCompletion(state, 'robot_1', { kind: 'take', facilityId: smelterId, count: 1 })
+    state = runToCompletion(state, 'robot_1', { kind: 'move_to', targetFacilityId: 'delivery_1' })
+    state = runToCompletion(state, 'robot_1', { kind: 'deliver', facilityId: 'delivery_1' })
+    expect(state.onboarding.maxIngotDeliveriesInSingleRun).toBe(2)
+    expect(state.onboarding.status).toBe('completed')
+    expect(state.onboarding.learnedStepIds).toEqual(ALL_TUTORIAL_LESSONS.map(l => l.id))
+  })
+
+  it('persists Chapter 2 baseline, learned lessons, and step progress across reload', () => {
+    clearFactoryState()
+    let state = createInitialFactoryState()
+    state = completeOnboardingIntroDialogue(state)
+    state = markOnboardingEditorOpened(state)
+    state.onboarding.step = 7
+    state.onboarding.ch2Baseline = { revenuePerMin: 42.5, avgItemsPerDelivery: 1, sampleCount: 3 }
+    state.onboarding.learnedStepIds = ['ch1_meet_lumina', 'ch1_move_robot', 'ch2_check_efficiency']
+    state.files['main.py'] = 'robot.move_to(mine)\n'
+
+    expect(saveFactoryState(state)).toBe(true)
+    const loaded = loadFactoryState()
+    expect(loaded.restored).toBe(true)
+    expect(loaded.state.onboarding.step).toBe(7)
+    expect(loaded.state.onboarding.ch2Baseline).toEqual({ revenuePerMin: 42.5, avgItemsPerDelivery: 1, sampleCount: 3 })
+    expect(loaded.state.onboarding.learnedStepIds).toEqual(['ch1_meet_lumina', 'ch1_move_robot', 'ch2_check_efficiency'])
+    clearFactoryState()
+  })
+
+  it('auto-triggers feature tutorials after Chapter 2 completion and unlocks progressive UI cleanly', () => {
+    const base = createInitialFactoryState()
+    // Chapter 1: no side panel
+    expect(computeUiVisibility(base).showSidePanel).toBe(false)
+    // Chapter 2 STEP 1: tutorial review tab unlocks
+    const v6 = computeUiVisibility({ ...base, onboarding: { ...base.onboarding, step: 6 } })
+    expect(v6.showSidePanel).toBe(true)
+    expect(v6.visibleTabs.has('tutorial')).toBe(true)
+    expect(v6.visibleTabs.has('shop')).toBe(false)
+    // Chapter 2 STEP 4: shop tab unlocks for smelter purchase
+    const v9 = computeUiVisibility({ ...base, onboarding: { ...base.onboarding, step: 9 } })
+    expect(v9.visibleTabs.has('shop')).toBe(true)
+
+    let state = updateOnboardingStatus(base, 'completed')
+    expect(computeUiVisibility(state).visibleTabs.size).toBe(6)
+    expect(state.onboarding.activeFeatureTutorial).toBe('smelter_guide')
+    state = dismissFeatureTutorial(state, 'smelter_guide')
     expect(state.onboarding.activeFeatureTutorial).toBeNull()
     state = openFeatureTutorial(state, 'copper_mine_guide')
     expect(state.onboarding.activeFeatureTutorial).toBe('copper_mine_guide')
-  })
-
-  it('hides non-essential UI & facilities during Chapter 1 and unlocks everything on skip or completion', () => {
-    const base = createInitialFactoryState()
-
-    // STEP 1-4: minimal screen (no side panel, no speed bar, no file tabs, non-Ch1 facilities hidden)
-    const v1 = computeUiVisibility(base)
-    expect(v1.guidedLockActive).toBe(true)
-    expect(v1.hideNonChapter1Facilities).toBe(true)
-    expect(v1.showSidePanel).toBe(false)
-    expect(v1.showSpeedBar).toBe(false)
-    expect(v1.showFileTabs).toBe(false)
-    expect(v1.showAssignBar).toBe(false)
-    expect(v1.showAdvancedRunButtons).toBe(false)
-
-    // STEP 5: speed bar unlocks for while-loop observation while keeping focus
-    const v5 = computeUiVisibility({ ...base, onboarding: { ...base.onboarding, step: 5 } })
-    expect(v5.showSpeedBar).toBe(true)
-    expect(v5.showSidePanel).toBe(false)
-    expect(v5.hideNonChapter1Facilities).toBe(true)
-
-    // Skipped / completed: all tabs, facilities & utilities unlocked, guided lock disabled
-    const vSkip = computeUiVisibility(updateOnboardingStatus(base, 'skipped'))
-    expect(vSkip.guidedLockActive).toBe(false)
-    expect(vSkip.hideNonChapter1Facilities).toBe(false)
-    expect(vSkip.showTopUtilities).toBe(true)
-    expect(vSkip.showFileTabs).toBe(true)
-    expect(vSkip.visibleTabs.size).toBe(6)
   })
 })

@@ -333,8 +333,10 @@ describe('RobotFactoryApp UI integration test', () => {
     expect(container.textContent).toContain('並列稼働の幕開け')
 
     await clickTab('ガイド')
+    expect(container.textContent).toContain('学習済みの復習')
     expect(container.textContent).toContain('初回チュートリアル')
     expect(container.textContent).toContain('ロボットの移動')
+    expect(container.textContent).toContain('まとめて採掘する')
 
     await clickTab('API')
     expect(container.textContent).toContain('robot.move_to(target)')

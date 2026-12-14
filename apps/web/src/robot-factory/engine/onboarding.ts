@@ -1,5 +1,5 @@
-import { CHAPTER1_LESSONS } from './chapter1Tutorial'
-import type { Chapter1LessonId } from './chapter1Tutorial'
+import { ALL_TUTORIAL_LESSONS, CHAPTER2_SMELT_MICRO_STEPS } from './chapter1Tutorial'
+import type { TutorialLessonId } from './chapter1Tutorial'
 import type { FactoryState } from './types'
 
 export type OnboardingStatus = 'active' | 'paused' | 'skipped' | 'completed'
@@ -15,18 +15,35 @@ export type OnboardingHighlightUi =
   | 'shop-tab'
   | 'robots-tab'
   | 'metrics-tab'
+  | 'tutorial-tab'
   | 'money-kpi'
+
+export type Chapter2EfficiencyRecord = Readonly<{
+  revenuePerMin: number
+  avgItemsPerDelivery: number
+  sampleCount: number
+}>
 
 export type OnboardingState = {
   status: OnboardingStatus
-  step: number // 1..5 (Chapter 1)
+  step: number // 1..5 (Chapter 1), 6..11 (Chapter 2)
   introDialogueDone: boolean
   editorOpenedOnce: boolean
-  learnedStepIds: Chapter1LessonId[]
+  learnedStepIds: TutorialLessonId[]
   arrivedAtIronMine: boolean
   minedIronCount: number
   deliveriesInCurrentRun: number
   maxDeliveriesInSingleRun: number
+  // Chapter 2 efficiency comparison & smelting micro-step progress
+  ch2Baseline: Chapter2EfficiencyRecord | null
+  ch2ImprovedSamples: Array<{ timeSec: number; revenue: number; count: number }>
+  ch2ComparisonConfirmed: boolean
+  arrivedAtSmelter: boolean
+  putOreInSmelter: boolean
+  startedSmelter: boolean
+  tookIngotFromSmelter: boolean
+  ingotDeliveriesInCurrentRun: number
+  maxIngotDeliveriesInSingleRun: number
   namedFunctionDelivered: boolean
   concurrentRobotsSeen: number
   usedCrossFileImport: boolean
@@ -78,12 +95,14 @@ export function computeUiVisibility(state: FactoryState): UiVisibility {
 
   const step = ob.step
   const tabs = new Set<'robots' | 'shop' | 'metrics' | 'achievements' | 'tutorial' | 'api'>()
+  if (step >= 6) tabs.add('tutorial') // Review learned Chapter 1 & 2 commands anytime in Chapter 2
+  if (step >= 9) tabs.add('shop') // Unlock Shop & Smelter in Chapter 2 STEP 4
 
   return {
-    showFullKpis: false,
+    showFullKpis: step >= 6,
     showSpeedBar: step >= 5,
     showTopUtilities: ob.status === 'paused',
-    showSidePanel: false,
+    showSidePanel: tabs.size > 0,
     visibleTabs: tabs,
     showFileTabs: false,
     showAssignBar: false,
@@ -111,9 +130,9 @@ export type OnboardingStepSpec = Readonly<{
 export const ONBOARDING_STEPS: readonly OnboardingStepSpec[] = [
   {
     step: 1,
-    title: CHAPTER1_LESSONS[0].title,
-    topic: CHAPTER1_LESSONS[0].topic,
-    prompt: CHAPTER1_LESSONS[0].luminaLine,
+    title: ALL_TUTORIAL_LESSONS[0].title,
+    topic: ALL_TUTORIAL_LESSONS[0].topic,
+    prompt: ALL_TUTORIAL_LESSONS[0].luminaLine,
     typePrompt: null,
     exampleMode: 'hint-only',
     hint: 'マップ上のロボット R-1 をクリックするか、「コードエディターを開く」を押すと命令を書けるようになります。',
@@ -123,10 +142,10 @@ export const ONBOARDING_STEPS: readonly OnboardingStepSpec[] = [
   },
   {
     step: 2,
-    title: CHAPTER1_LESSONS[1].title,
-    topic: CHAPTER1_LESSONS[1].topic,
-    prompt: CHAPTER1_LESSONS[1].luminaLine,
-    typePrompt: CHAPTER1_LESSONS[1].codeExample,
+    title: ALL_TUTORIAL_LESSONS[1].title,
+    topic: ALL_TUTORIAL_LESSONS[1].topic,
+    prompt: ALL_TUTORIAL_LESSONS[1].luminaLine,
+    typePrompt: ALL_TUTORIAL_LESSONS[1].codeExample,
     exampleMode: 'type-along',
     hint: 'エディターに robot.move_to(mine) と入力して「▶ 実行」を押しましょう。',
     exampleCode: 'robot.move_to(mine)\n',
@@ -135,10 +154,10 @@ export const ONBOARDING_STEPS: readonly OnboardingStepSpec[] = [
   },
   {
     step: 3,
-    title: CHAPTER1_LESSONS[2].title,
-    topic: CHAPTER1_LESSONS[2].topic,
-    prompt: CHAPTER1_LESSONS[2].luminaLine,
-    typePrompt: CHAPTER1_LESSONS[2].codeExample,
+    title: ALL_TUTORIAL_LESSONS[2].title,
+    topic: ALL_TUTORIAL_LESSONS[2].topic,
+    prompt: ALL_TUTORIAL_LESSONS[2].luminaLine,
+    typePrompt: ALL_TUTORIAL_LESSONS[2].codeExample,
     exampleMode: 'type-along',
     hint: 'robot.mine(mine) を入力して「▶ 実行」を押すと鉄鉱石を採掘します。',
     exampleCode: 'robot.mine(mine)\n',
@@ -147,10 +166,10 @@ export const ONBOARDING_STEPS: readonly OnboardingStepSpec[] = [
   },
   {
     step: 4,
-    title: CHAPTER1_LESSONS[3].title,
-    topic: CHAPTER1_LESSONS[3].topic,
-    prompt: CHAPTER1_LESSONS[3].luminaLine,
-    typePrompt: CHAPTER1_LESSONS[3].codeExample,
+    title: ALL_TUTORIAL_LESSONS[3].title,
+    topic: ALL_TUTORIAL_LESSONS[3].topic,
+    prompt: ALL_TUTORIAL_LESSONS[3].luminaLine,
+    typePrompt: ALL_TUTORIAL_LESSONS[3].codeExample,
     exampleMode: 'type-along',
     hint: 'robot.move_to(delivery) と robot.deliver(delivery) を入力して「▶ 実行」を押すと売却できます。',
     exampleCode: 'robot.move_to(delivery)\nrobot.deliver(delivery)\n',
@@ -159,17 +178,125 @@ export const ONBOARDING_STEPS: readonly OnboardingStepSpec[] = [
   },
   {
     step: 5,
-    title: CHAPTER1_LESSONS[4].title,
-    topic: CHAPTER1_LESSONS[4].topic,
-    prompt: CHAPTER1_LESSONS[4].luminaLine,
-    typePrompt: CHAPTER1_LESSONS[4].codeExample,
+    title: ALL_TUTORIAL_LESSONS[4].title,
+    topic: ALL_TUTORIAL_LESSONS[4].topic,
+    prompt: ALL_TUTORIAL_LESSONS[4].luminaLine,
+    typePrompt: ALL_TUTORIAL_LESSONS[4].codeExample,
     exampleMode: 'type-along',
     hint: 'while True: の下の4行を半角スペース4つで字下げして「▶ 実行」を押し、自動で複数回納品させましょう。',
     exampleCode: 'while True:\n    robot.move_to(mine)\n    robot.mine(mine)\n    robot.move_to(delivery)\n    robot.deliver(delivery)\n',
     highlightUi: ['editor', 'run-btn'],
     highlight3d: ['mine_iron', 'delivery_1'],
   },
+  // === Chapter 2 (steps 6..11) ===
+  {
+    step: 6,
+    title: ALL_TUTORIAL_LESSONS[5].title,
+    topic: ALL_TUTORIAL_LESSONS[5].topic,
+    prompt: ALL_TUTORIAL_LESSONS[5].luminaLine,
+    typePrompt: null,
+    exampleMode: 'hint-only',
+    hint: '現在の売上効率（Cr/分）を確認し、「基準値を記録して次へ」を押しましょう。',
+    exampleCode: null,
+    highlightUi: ['money-kpi'],
+    highlight3d: ['robot_1'],
+  },
+  {
+    step: 7,
+    title: ALL_TUTORIAL_LESSONS[6].title,
+    topic: ALL_TUTORIAL_LESSONS[6].topic,
+    prompt: ALL_TUTORIAL_LESSONS[6].luminaLine,
+    typePrompt: null,
+    exampleMode: 'hint-only',
+    hint: 'for _ in range(3): を使うと同じ命令を3回繰り返せます。3個まとめて納品してみよう！',
+    exampleCode: `${ALL_TUTORIAL_LESSONS[6].codeExample}\n`,
+    highlightUi: ['editor', 'run-btn'],
+    highlight3d: ['mine_iron', 'robot_1'],
+  },
+  {
+    step: 8,
+    title: ALL_TUTORIAL_LESSONS[7].title,
+    topic: ALL_TUTORIAL_LESSONS[7].topic,
+    prompt: ALL_TUTORIAL_LESSONS[7].luminaLine,
+    typePrompt: null,
+    exampleMode: 'hint-only',
+    hint: '改善前後の Cr/分・1回あたりの納品数・改善率を確認して次へ進みましょう。',
+    exampleCode: null,
+    highlightUi: ['money-kpi'],
+    highlight3d: ['delivery_1'],
+  },
+  {
+    step: 9,
+    title: ALL_TUTORIAL_LESSONS[8].title,
+    topic: ALL_TUTORIAL_LESSONS[8].topic,
+    prompt: ALL_TUTORIAL_LESSONS[8].luminaLine,
+    typePrompt: null,
+    exampleMode: 'hint-only',
+    hint: '右メニューの「ショップ」を開き、精錬所（120 Cr）を購入してマップの空きマスへ配置しましょう。',
+    exampleCode: null,
+    highlightUi: ['shop-tab'],
+    highlight3d: [],
+  },
+  {
+    step: 10,
+    title: ALL_TUTORIAL_LESSONS[9].title,
+    topic: ALL_TUTORIAL_LESSONS[9].topic,
+    prompt: ALL_TUTORIAL_LESSONS[9].luminaLine,
+    typePrompt: 'robot.move_to(smelter)',
+    exampleMode: 'type-along',
+    hint: '精錬所への移動・搬入・精錬開始・待機・回収・納品を1ステップずつ進めます。',
+    exampleCode: `${ALL_TUTORIAL_LESSONS[9].codeExample}\n`,
+    highlightUi: ['editor', 'run-btn'],
+    highlight3d: ['robot_1'],
+  },
+  {
+    step: 11,
+    title: ALL_TUTORIAL_LESSONS[10].title,
+    topic: ALL_TUTORIAL_LESSONS[10].topic,
+    prompt: ALL_TUTORIAL_LESSONS[10].luminaLine,
+    typePrompt: null,
+    exampleMode: 'hint-only',
+    hint: 'while True: で採掘→精錬→待機→回収→納品を繰り返し、手動再実行なしで複数回インゴットを納品しましょう。',
+    exampleCode: `${ALL_TUTORIAL_LESSONS[10].codeExample}\n`,
+    highlightUi: ['editor', 'run-btn'],
+    highlight3d: ['mine_iron', 'delivery_1'],
+  },
 ] as const
+
+export function getActiveSmeltMicroStep(state: FactoryState) {
+  const ob = state.onboarding
+  if (!ob.arrivedAtSmelter) return CHAPTER2_SMELT_MICRO_STEPS[0]
+  if (!ob.putOreInSmelter) return CHAPTER2_SMELT_MICRO_STEPS[1]
+  if (!ob.startedSmelter) return CHAPTER2_SMELT_MICRO_STEPS[2]
+  if (state.smeltedTotal < 1) return CHAPTER2_SMELT_MICRO_STEPS[3]
+  if (!ob.tookIngotFromSmelter) return CHAPTER2_SMELT_MICRO_STEPS[4]
+  return CHAPTER2_SMELT_MICRO_STEPS[5]
+}
+
+/**
+ * Computes steady-state Cr/min and average items per delivery from consecutive delivery cycles
+ * so transient single-delivery spikes never skew before/after efficiency comparisons.
+ */
+export function computeSteadyEfficiency(
+  samples: readonly { timeSec: number; revenue: number; count: number }[],
+): Chapter2EfficiencyRecord | null {
+  if (samples.length < 2) return null
+  const first = samples[0]
+  const last = samples[samples.length - 1]
+  const dt = last.timeSec - first.timeSec
+  if (dt <= 0.1) return null
+  let revenueAfterFirst = 0
+  let totalItems = 0
+  for (let i = 0; i < samples.length; i++) {
+    totalItems += samples[i].count
+    if (i > 0) revenueAfterFirst += samples[i].revenue
+  }
+  return {
+    revenuePerMin: Number(((revenueAfterFirst / dt) * 60).toFixed(1)),
+    avgItemsPerDelivery: Number((totalItems / samples.length).toFixed(1)),
+    sampleCount: samples.length,
+  }
+}
 
 export type FeatureTutorialSpec = Readonly<{
   id: FeatureTutorialId
@@ -258,14 +385,23 @@ export function createInitialOnboardingState(status: OnboardingStatus = 'active'
   const alreadyDone = status === 'completed'
   return {
     status,
-    step: alreadyDone ? 5 : 1,
+    step: alreadyDone ? ALL_TUTORIAL_LESSONS.length : 1,
     introDialogueDone: alreadyDone,
     editorOpenedOnce: alreadyDone,
-    learnedStepIds: alreadyDone ? CHAPTER1_LESSONS.map(l => l.id) : [],
+    learnedStepIds: alreadyDone ? ALL_TUTORIAL_LESSONS.map(l => l.id) : [],
     arrivedAtIronMine: false,
     minedIronCount: 0,
     deliveriesInCurrentRun: 0,
     maxDeliveriesInSingleRun: 0,
+    ch2Baseline: null,
+    ch2ImprovedSamples: [],
+    ch2ComparisonConfirmed: alreadyDone,
+    arrivedAtSmelter: alreadyDone,
+    putOreInSmelter: alreadyDone,
+    startedSmelter: alreadyDone,
+    tookIngotFromSmelter: alreadyDone,
+    ingotDeliveriesInCurrentRun: 0,
+    maxIngotDeliveriesInSingleRun: 0,
     namedFunctionDelivered: false,
     concurrentRobotsSeen: 0,
     usedCrossFileImport: false,
@@ -291,6 +427,18 @@ export function isOnboardingStepComplete(state: FactoryState, step: number): boo
       return state.deliveredTotal >= 1 && state.totalRevenue > 0
     case 5:
       return ob.maxDeliveriesInSingleRun >= 2
+    case 6:
+      return ob.ch2Baseline !== null
+    case 7:
+      return state.maxBulkDelivery >= 3
+    case 8:
+      return ob.ch2ComparisonConfirmed
+    case 9:
+      return state.facilities.some(f => f.type === 'smelter')
+    case 10:
+      return (state.deliveredByItem.iron_ingot ?? 0) >= 1
+    case 11:
+      return ob.maxIngotDeliveriesInSingleRun >= 2
     default:
       return false
   }
@@ -332,15 +480,15 @@ export function syncOnboardingProgress(state: FactoryState): void {
   }
 
   if (ob.status === 'active') {
-    while (ob.step <= CHAPTER1_LESSONS.length && isOnboardingStepComplete(state, ob.step)) {
-      const lesson = CHAPTER1_LESSONS.find(l => l.step === ob.step)
+    while (ob.step <= ALL_TUTORIAL_LESSONS.length && isOnboardingStepComplete(state, ob.step)) {
+      const lesson = ALL_TUTORIAL_LESSONS.find(l => l.step === ob.step)
       if (lesson && !ob.learnedStepIds.includes(lesson.id)) {
         ob.learnedStepIds.push(lesson.id)
       }
       ob.step += 1
     }
-    if (ob.step > CHAPTER1_LESSONS.length) {
-      ob.step = CHAPTER1_LESSONS.length
+    if (ob.step > ALL_TUTORIAL_LESSONS.length) {
+      ob.step = ALL_TUTORIAL_LESSONS.length
       ob.status = 'completed'
     } else {
       return

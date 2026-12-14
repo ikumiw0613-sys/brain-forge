@@ -71,7 +71,7 @@ export function RobotFactory2DFallback({
     }
 
     const visibleFacilities = hideNonChapter1Facilities
-      ? state.facilities.filter(f => f.id === 'mine_iron' || f.id === 'delivery_1')
+      ? state.facilities.filter(f => f.id === 'mine_iron' || f.id === 'delivery_1' || f.type === 'smelter')
       : state.facilities
     for (const f of visibleFacilities) {
       const spec = FACILITY_CATALOG[f.type]

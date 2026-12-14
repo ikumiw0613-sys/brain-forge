@@ -43,9 +43,20 @@ export const LUMINA_INTRO_DIALOGUE: readonly GuideDialogueLine[] = [
   },
 ]
 
-export const LUMINA_CHAPTER1_CLEAR_DIALOGUE: readonly GuideDialogueLine[] = [
+export const LUMINA_CHAPTER2_START_DIALOGUE: readonly GuideDialogueLine[] = [
   {
-    text: '自動化に成功しましたね、工場長！これで第1章のチュートリアルは完了です。',
+    text: '工場長、鉱石の自動納品ができるようになりましたね。これで第1章は完了です！',
+    expression: 'smile',
+  },
+  {
+    text: '第2章では、プログラムの改善と精錬所の導入で生産効率を高めていきましょう。',
+    expression: 'explain',
+  },
+]
+
+export const LUMINA_CHAPTER2_CLEAR_DIALOGUE: readonly GuideDialogueLine[] = [
+  {
+    text: 'インゴットの自動生産に成功しましたね、工場長！これで第2章のチュートリアルは完了です。',
     expression: 'smile',
   },
   {

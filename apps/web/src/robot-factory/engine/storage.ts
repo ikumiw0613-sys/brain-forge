@@ -10,10 +10,10 @@ import {
   isItemId,
 } from './config'
 import type { FacilityType, ItemId } from './config'
-import { CHAPTER1_LESSONS } from './chapter1Tutorial'
-import type { Chapter1LessonId } from './chapter1Tutorial'
+import { ALL_TUTORIAL_LESSONS } from './chapter1Tutorial'
+import type { TutorialLessonId } from './chapter1Tutorial'
 import { FEATURE_TUTORIALS, createInitialOnboardingState } from './onboarding'
-import type { FeatureTutorialId, OnboardingState, OnboardingStatus } from './onboarding'
+import type { Chapter2EfficiencyRecord, FeatureTutorialId, OnboardingState, OnboardingStatus } from './onboarding'
 import { createInitialFactoryState } from './simulation'
 import type { EfficiencySnapshot, Facility, FacilityGroup, FactoryState, InventoryMap, ProgramAssignment, Robot } from './types'
 
@@ -371,20 +371,37 @@ function sanitizeOnboarding(raw: unknown, deliveredTotal: number): OnboardingSta
       ? o.status
       : 'active'
   const rawStep = isNonNegInt(o.step) && o.step >= 1 ? o.step : 1
-  if (validStatus === 'active' && rawStep > CHAPTER1_LESSONS.length) {
+  if (validStatus === 'active' && rawStep > ALL_TUTORIAL_LESSONS.length) {
     validStatus = 'completed'
   }
-  const step = Math.min(CHAPTER1_LESSONS.length, rawStep)
+  const step = Math.min(ALL_TUTORIAL_LESSONS.length, rawStep)
   const validFeatureIds = new Set<string>(FEATURE_TUTORIALS.map(t => t.id))
   const isFeatureId = (v: unknown): v is FeatureTutorialId => typeof v === 'string' && validFeatureIds.has(v)
-  const validLessonIds = new Set<string>(CHAPTER1_LESSONS.map(l => l.id))
-  const isLessonId = (v: unknown): v is Chapter1LessonId => typeof v === 'string' && validLessonIds.has(v)
+  const validLessonIds = new Set<string>(ALL_TUTORIAL_LESSONS.map(l => l.id))
+  const isLessonId = (v: unknown): v is TutorialLessonId => typeof v === 'string' && validLessonIds.has(v)
   const introDialogueDone = typeof o.introDialogueDone === 'boolean'
     ? o.introDialogueDone
     : (step > 1 || validStatus === 'completed')
   const editorOpenedOnce = typeof o.editorOpenedOnce === 'boolean'
     ? o.editorOpenedOnce
     : (step > 1 || validStatus === 'completed')
+  const rawBaseline = o.ch2Baseline as Partial<Chapter2EfficiencyRecord> | null | undefined
+  const ch2Baseline: Chapter2EfficiencyRecord | null = rawBaseline
+    && isFiniteNonNeg(rawBaseline.revenuePerMin)
+    && isFiniteNonNeg(rawBaseline.avgItemsPerDelivery)
+    && isNonNegInt(rawBaseline.sampleCount)
+    ? {
+        revenuePerMin: rawBaseline.revenuePerMin,
+        avgItemsPerDelivery: rawBaseline.avgItemsPerDelivery,
+        sampleCount: rawBaseline.sampleCount,
+      }
+    : null
+  const ch2ImprovedSamples = Array.isArray(o.ch2ImprovedSamples)
+    ? o.ch2ImprovedSamples.filter(
+        (s): s is { timeSec: number; revenue: number; count: number } =>
+          Boolean(s && typeof s === 'object' && isFiniteNonNeg(s.timeSec) && isFiniteNonNeg(s.revenue) && isNonNegInt(s.count)),
+      )
+    : []
   return {
     status: validStatus,
     step,
@@ -397,6 +414,15 @@ function sanitizeOnboarding(raw: unknown, deliveredTotal: number): OnboardingSta
     minedIronCount: isNonNegInt(o.minedIronCount) ? o.minedIronCount : 0,
     deliveriesInCurrentRun: 0,
     maxDeliveriesInSingleRun: isNonNegInt(o.maxDeliveriesInSingleRun) ? o.maxDeliveriesInSingleRun : 0,
+    ch2Baseline,
+    ch2ImprovedSamples,
+    ch2ComparisonConfirmed: Boolean(o.ch2ComparisonConfirmed),
+    arrivedAtSmelter: Boolean(o.arrivedAtSmelter),
+    putOreInSmelter: Boolean(o.putOreInSmelter),
+    startedSmelter: Boolean(o.startedSmelter),
+    tookIngotFromSmelter: Boolean(o.tookIngotFromSmelter),
+    ingotDeliveriesInCurrentRun: 0,
+    maxIngotDeliveriesInSingleRun: isNonNegInt(o.maxIngotDeliveriesInSingleRun) ? o.maxIngotDeliveriesInSingleRun : 0,
     namedFunctionDelivered: Boolean(o.namedFunctionDelivered),
     concurrentRobotsSeen: isNonNegInt(o.concurrentRobotsSeen) ? o.concurrentRobotsSeen : 0,
     usedCrossFileImport: Boolean(o.usedCrossFileImport),
