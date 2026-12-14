@@ -641,12 +641,19 @@ class RobotProxy:
         })
 
     async def wait(self, target=0.5):
-        if isinstance(target, (int, float)) and not isinstance(target, bool):
-            return await self._call_action({"kind": "wait", "seconds": float(target)})
-        fid = _resolve_facility_id(target)
-        if not fid:
-            return ActionResult(False, "not_found")
-        return await self._call_action({"kind": "wait", "facilityId": fid})
+        if isinstance(target, bool):
+            raise TypeError("robot.wait() には秒数（数値）または設備（smelter 等）を指定してください")
+        if isinstance(target, (int, float)):
+            secs = float(target)
+            if math.isnan(secs) or math.isinf(secs) or secs < 0:
+                raise ValueError("robot.wait() の待機秒数には 0 以上の数値を指定してください")
+            return await self._call_action({"kind": "wait", "seconds": secs})
+        if isinstance(target, (FacilityProxy, str)):
+            fid = _resolve_facility_id(target)
+            if not fid:
+                return ActionResult(False, "not_found")
+            return await self._call_action({"kind": "wait", "facilityId": fid})
+        raise TypeError("robot.wait() には秒数（数値）または設備（smelter 等）を指定してください")
 
     def __repr__(self):
         return f"Robot({self.id!r}, name={self.name!r}, pos=({self.x:.1f}, {self.y:.1f}))"

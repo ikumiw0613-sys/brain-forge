@@ -165,9 +165,9 @@ export const CHAPTER2_LESSONS: readonly TutorialLesson[] = [
     topic: 'put / start / wait / take',
     summary: '精錬所への移動・搬入・精錬開始・完了待機・回収・納品の流れを順番に実行します。',
     usage: 'robot.put(smelter, count=3) → robot.start(smelter) → robot.wait(smelter) → robot.take(smelter, count=1) → robot.deliver(delivery)',
-    luminaLine: '精錬には少し時間がかかります。加工が終わるまで、ロボットに待機するよう命令しましょう。',
+    luminaLine: '工場長、精錬には時間がかかります。加工が終わるまでロボットを待機させましょう。',
     codeExample: 'robot.move_to(smelter)\nrobot.put(smelter, count=3)\nrobot.start(smelter)\nrobot.wait(smelter)\nrobot.take(smelter, count=1)\nrobot.move_to(delivery)\nrobot.deliver(delivery)',
-    availableVariables: ['robot', 'mine', 'delivery', 'smelter'],
+    availableVariables: ['robot', 'mine', 'iron_mine', 'delivery', 'smelter'],
   },
   {
     id: 'ch2_automate_smelting',
@@ -179,8 +179,8 @@ export const CHAPTER2_LESSONS: readonly TutorialLesson[] = [
     summary: '採掘・搬入・精錬開始・完了待機・回収・納品を while True: で組み合わせ、高単価インゴットを自動生産します。',
     usage: '3個採掘 → 精錬所へ搬入 → 3回 start / wait(smelter) / take → 納品所へ運ぶ流れを繰り返します。',
     luminaLine: 'これまでの命令を組み合わせて、採掘からインゴットの納品までを自動化してみましょう。',
-    codeExample: 'while True:\n    robot.move_to(mine)\n\n    for _ in range(3):\n        robot.mine(mine)\n\n    robot.move_to(smelter)\n    robot.put(smelter, count=3)\n\n    for _ in range(3):\n        robot.start(smelter)\n        robot.wait(smelter)\n        robot.take(smelter, count=1)\n\n    robot.move_to(delivery)\n    robot.deliver(delivery)',
-    availableVariables: ['robot', 'mine', 'delivery', 'smelter'],
+    codeExample: 'while True:\n    robot.move_to(iron_mine)\n\n    for _ in range(3):\n        robot.mine(iron_mine)\n\n    robot.move_to(smelter)\n    robot.put(smelter, count=3)\n\n    for _ in range(3):\n        robot.start(smelter)\n        robot.wait(smelter)\n        robot.take(smelter, count=1)\n\n    robot.move_to(delivery)\n    robot.deliver(delivery)',
+    availableVariables: ['robot', 'mine', 'iron_mine', 'delivery', 'smelter'],
   },
 ] as const
 
@@ -226,7 +226,7 @@ export const CHAPTER2_SMELT_MICRO_STEPS: readonly SmeltMicroStep[] = [
   {
     subStep: 4,
     label: '4/6 加工完了を待つ',
-    luminaLine: '精錬には少し時間がかかります。加工が終わるまで、ロボットに待機するよう命令しましょう。',
+    luminaLine: '工場長、精錬には時間がかかります。加工が終わるまでロボットを待機させましょう。',
     codePrompt: 'robot.wait(smelter)',
     hint: 'robot.wait(smelter) で精錬所の加工が終わるまで待機します（秒数指定の robot.wait(3) も使えます）。',
   },
@@ -262,7 +262,7 @@ export const TUTORIAL_REVIEW_EXTRAS: readonly TutorialReviewExtra[] = [
     unlockedBy: 'ch2_make_ingot',
     title: 'wait()：時間待機と加工完了待機',
     topic: 'robot.wait',
-    luminaLine: '精錬には少し時間がかかります。加工が終わるまで、ロボットに待機するよう命令しましょう。',
+    luminaLine: '工場長、精錬には時間がかかります。加工が終わるまでロボットを待機させましょう。',
     usage: '数値を渡すと指定秒数だけ待機し、設備（smelter 等）を渡すとその設備の加工完了まで待機します（未稼働時は即終了）。',
     codeExample: 'robot.wait(3)        # 3秒間待機\nrobot.wait(smelter)  # 精錬所の加工完了まで待機',
   },
