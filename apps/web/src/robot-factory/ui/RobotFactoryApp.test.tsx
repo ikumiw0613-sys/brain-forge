@@ -4,9 +4,11 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createInitialFactoryState } from '../engine/simulation'
 import { clearFactoryState } from '../engine/storage'
 import type { RobotWorkerCommand, RobotWorkerEvent } from '../python/protocol'
 import { RobotPythonRuntime } from '../python/robotPythonRuntime'
+import { computeDeliveryFloaters } from '../scene3d/deliveryFloaters'
 import { GuideDialogue } from './GuideDialogue'
 import { RobotFactoryApp } from './RobotFactoryApp'
 
@@ -42,6 +44,7 @@ describe('RobotFactoryApp UI integration test', () => {
     container.remove()
     clearFactoryState()
     window.localStorage.removeItem('brain-forge:robot-code-window')
+    window.localStorage.removeItem('brain-forge:robot-code-opacity')
     window.localStorage.removeItem('brain-forge:robot-side-panel')
     window.localStorage.removeItem('brain-forge:workspace-layout')
     window.localStorage.removeItem('brain-forge:lumina-intro-seen')
@@ -150,6 +153,17 @@ describe('RobotFactoryApp UI integration test', () => {
     expect(parseInt(frame().style.top)).toBe(movedTop + 36)
     const saved = window.localStorage.getItem(layoutKey)
     expect(saved).not.toBeNull()
+
+    // Editor background opacity control defaults to 88% and persists user adjustment
+    const opacityInput = frame().querySelector<HTMLInputElement>('input[aria-label="エディター背景の不透明度"]')!
+    expect(opacityInput.value).toBe('88')
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(opacityInput, '75')
+      opacityInput.dispatchEvent(new Event('input', { bubbles: true }))
+      opacityInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(window.localStorage.getItem('brain-forge:robot-code-opacity')).toBe('0.75')
 
     const view = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!
     const source = 'robot.wait(0.1)'
@@ -325,6 +339,25 @@ describe('RobotFactoryApp UI integration test', () => {
     }
     await clickTab('分析')
     expect(container.textContent).toContain('毎分売上')
+    expect(container.textContent).toContain('稼働時間')
+    expect(container.textContent).toContain('Python実行環境')
+    // Top HUD omits normal Python status & uptime to keep header uncluttered
+    expect(container.querySelector('.rf-top-kpis')!.textContent).not.toContain('稼働時間')
+    expect(container.querySelector('.rf-top-kpis')!.textContent).not.toContain('累計売上')
+
+    // Delivery +Cr floaters coalesce rapid deliveries and cap visible count to 3
+    const st = createInitialFactoryState()
+    st.timeSec = 10.5
+    st.recentDeliveries = [
+      { timeSec: 5.0, revenue: 10, count: 1, item: 'iron_ore' }, // expired (>1.6s)
+      { timeSec: 9.2, revenue: 35, count: 1, item: 'iron_ingot' },
+      { timeSec: 9.3, revenue: 35, count: 1, item: 'iron_ingot' }, // coalesced -> +70 Cr
+      { timeSec: 9.9, revenue: 35, count: 1, item: 'iron_ingot' },
+      { timeSec: 10.4, revenue: 105, count: 3, item: 'iron_ingot' },
+    ]
+    const floaters = computeDeliveryFloaters(st)
+    expect(floaters).toHaveLength(3)
+    expect(floaters.map(f => f.revenue)).toEqual([70, 35, 105])
     const baselineBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('ベースライン記録'))!
     await act(async () => baselineBtn.click())
     expect(container.textContent).toContain('Cr/分')

@@ -3,6 +3,7 @@ import type { MouseEvent, PointerEvent } from 'react'
 import { FACILITY_CATALOG, FIXED_MINES, MAP_HEIGHT, MAP_WIDTH } from '../engine/config'
 import type { FactoryState } from '../engine/types'
 import { FacilityMapInfo, LockedMineMapInfo, RobotMapInfo } from './FactoryMapInfo'
+import { computeDeliveryFloaters } from './deliveryFloaters'
 import type { GroupHighlight, MapSelection, PlacementIntent } from './RobotFactory3D'
 
 const CELL = 32
@@ -122,6 +123,20 @@ export function RobotFactory2DFallback({
       ctx.beginPath()
       ctx.arc(cx, cy, 9, 0, Math.PI * 2)
       ctx.fill()
+    }
+
+    const deliveryDepot = visibleFacilities.find(f => f.type === 'delivery')
+    const floaters = computeDeliveryFloaters(state)
+    if (deliveryDepot && floaters.length > 0) {
+      for (const floater of floaters) {
+        const fx = (deliveryDepot.x + 0.5) * CELL
+        const fy = deliveryDepot.y * CELL - 8 - floater.offsetIndex * 16
+        ctx.fillStyle = '#58f0c8'
+        ctx.font = 'bold 12px Consolas, monospace'
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'middle'
+        ctx.fillText(`+${floater.revenue} Cr`, fx, Math.max(10, fy))
+      }
     }
   }, [state, selection, groupHighlight, hideNonChapter1Facilities])
 

@@ -26,6 +26,7 @@ import {
 } from '../engine/simulation'
 import type { Facility, FactoryState, ProgramAssignment } from '../engine/types'
 import { listPlayerFunctions } from '../python/robotPythonRuntime'
+import type { RobotPythonStatus } from '../python/robotPythonRuntime'
 import type { MapSelection, PlacementIntent } from '../scene3d/RobotFactory3D'
 import { sidePanelId } from './sidePanelLayout'
 import type { SideTab } from './sidePanelLayout'
@@ -65,6 +66,7 @@ export function SidePanels({
   tab: activeTab,
   open,
   state,
+  pythonStatus = 'ready',
   selection,
   placement,
   highlightUi = [],
@@ -88,6 +90,7 @@ export function SidePanels({
   tab: SideTab
   open: boolean
   state: FactoryState
+  pythonStatus?: RobotPythonStatus
   selection: MapSelection
   placement: PlacementIntent
   highlightUi?: readonly OnboardingHighlightUi[]
@@ -616,15 +619,22 @@ export function SidePanels({
             </div>
             <dl className="rf-metric-grid">
               <div><dt>所持金</dt><dd>{metrics.money.toLocaleString('ja-JP')} Cr</dd></div>
-              <div><dt>累計売上</dt><dd>{metrics.totalRevenue.toLocaleString('ja-JP')} Cr</dd></div>
+              <div><dt>累計売上</dt><dd data-testid="rf-revenue">{metrics.totalRevenue.toLocaleString('ja-JP')} Cr</dd></div>
               <div><dt>毎分売上</dt><dd>{metrics.revenuePerMin.toFixed(1)} Cr/分</dd></div>
               <div><dt>毎分生産量</dt><dd>{metrics.productionPerMin.toFixed(1)} 個/分</dd></div>
               <div><dt>所有ロボット数</dt><dd>{metrics.robotCount} 台</dd></div>
+              <div><dt>稼働時間</dt><dd>{formatDuration(metrics.timeSec)}</dd></div>
               <div><dt>ロボット稼働率</dt><dd>{metrics.robotUtilizationPct.toFixed(1)} %</dd></div>
               <div><dt>設備稼働率</dt><dd>{metrics.facilityUtilizationPct.toFixed(1)} %</dd></div>
               <div><dt>移動時間</dt><dd>{formatDuration(metrics.moveTimeSec)} ({metrics.moveSharePct.toFixed(0)}%)</dd></div>
               <div><dt>作業時間</dt><dd>{formatDuration(metrics.workTimeSec)} ({metrics.workSharePct.toFixed(0)}%)</dd></div>
               <div><dt>待機時間</dt><dd>{formatDuration(metrics.waitTimeSec)} ({metrics.waitSharePct.toFixed(0)}%)</dd></div>
+              <div>
+                <dt>Python実行環境</dt>
+                <dd className="rf-py-status" data-status={pythonStatus}>
+                  {pythonStatus === 'ready' ? '✓ 準備完了' : pythonStatus === 'loading' ? '◷ 読込中...' : '⚠ エラー'}
+                </dd>
+              </div>
             </dl>
 
             <div className="rf-card">

@@ -63,6 +63,7 @@ export function RobotFactoryApp({
   const [confirmReset, setConfirmReset] = useState(false)
   const [showChapter2StartDialogue, setShowChapter2StartDialogue] = useState(false)
   const [showChapter2ClearDialogue, setShowChapter2ClearDialogue] = useState(false)
+  const [dismissedEventKey, setDismissedEventKey] = useState<string | null>(null)
   const prevOnboardingStatus = useRef(onboardingStatus)
   const prevOnboardingStep = useRef(onboardingStep)
   const [externalCodeEdits, setExternalCodeEdits] = useState<ExternalCodeEdits>()
@@ -76,6 +77,17 @@ export function RobotFactoryApp({
 
   const metrics = computeMetrics(game.state)
   const latestEvent = game.state.events.at(-1) ?? null
+  const latestEventKey = latestEvent ? `${latestEvent.timeSec}:${latestEvent.text}` : null
+  const showEventPill = Boolean(latestEvent && latestEventKey !== dismissedEventKey)
+
+  // Auto-hide transient map event/unlock pill so it never occupies the viewport permanently
+  useEffect(() => {
+    if (!latestEventKey) return
+    const timer = window.setTimeout(() => {
+      setDismissedEventKey(latestEventKey)
+    }, 5200)
+    return () => window.clearTimeout(timer)
+  }, [latestEventKey])
   const visibility = computeUiVisibility(game.state)
   const activeSideTab = visibility.visibleTabs.has(sidePanel.tab)
     ? sidePanel.tab
@@ -190,10 +202,6 @@ export function RobotFactoryApp({
           {visibility.showFullKpis && (
             <>
               <div>
-                <dt>累計売上</dt>
-                <dd data-testid="rf-revenue">{metrics.totalRevenue.toLocaleString('ja-JP')} <small>Cr</small></dd>
-              </div>
-              <div>
                 <dt>毎分売上</dt>
                 <dd>{metrics.revenuePerMin.toFixed(0)} <small>Cr/分</small></dd>
               </div>
@@ -201,18 +209,16 @@ export function RobotFactoryApp({
                 <dt>ロボット</dt>
                 <dd>{metrics.robotCount} <small>台</small></dd>
               </div>
-              <div>
-                <dt>稼働時間</dt>
-                <dd>{formatClock(metrics.timeSec)}</dd>
-              </div>
             </>
           )}
-          <div>
-            <dt>Python</dt>
-            <dd className="rf-py-status" data-status={game.pythonStatus}>
-              {game.pythonStatus === 'ready' ? '準備完了' : game.pythonStatus === 'loading' ? '読込中...' : 'エラー'}
-            </dd>
-          </div>
+          {game.pythonStatus !== 'ready' && (
+            <div>
+              <dt>Python</dt>
+              <dd className="rf-py-status" data-status={game.pythonStatus}>
+                {game.pythonStatus === 'loading' ? '読込中...' : '⚠ エラー'}
+              </dd>
+            </div>
+          )}
         </dl>
 
         <div className="rf-top-controls">
@@ -351,7 +357,7 @@ export function RobotFactoryApp({
             ) : (
               fallbackMap
             )}
-            {latestEvent && (
+            {showEventPill && latestEvent && (
               <div className="rf-event-pill" data-kind={latestEvent.kind} role="status">
                 [{formatClock(latestEvent.timeSec)}] {latestEvent.text}
               </div>
@@ -411,6 +417,7 @@ export function RobotFactoryApp({
             tab={activeSideTab}
             open={sidePanelOpen}
             state={game.state}
+            pythonStatus={game.pythonStatus}
             selection={selection}
             placement={placement}
             highlightUi={highlightUi}

@@ -14,6 +14,7 @@ import {
 import type { BuildableFacilityType, ItemId } from '../engine/config'
 import { isCellOccupied } from '../engine/simulation'
 import type { Facility, FactoryState, Robot } from '../engine/types'
+import { computeDeliveryFloaters } from './deliveryFloaters'
 import { FacilityMapInfo, LockedMineMapInfo, RobotMapInfo } from './FactoryMapInfo'
 
 export type PlacementIntent =
@@ -31,6 +32,8 @@ export type GroupHighlight = Readonly<{
   facilityIds: readonly string[]
   robotIds: readonly string[]
 }> | null
+
+const INITIAL_ORBIT_TARGET: [number, number, number] = [-0.5, 0, 0.5]
 
 const CENTER_X = (MAP_WIDTH - 1) / 2
 const CENTER_Z = (MAP_HEIGHT - 1) / 2
@@ -422,12 +425,14 @@ export function RobotFactory3D({
     ? []
     : FIXED_MINES.filter(m => !state.facilities.some(f => f.id === m.id))
   const hoverEnabled = placement.mode === 'none'
+  const deliveryDepot = visibleFacilities.find(f => f.type === 'delivery') ?? null
+  const deliveryFloaters = computeDeliveryFloaters(state)
 
   return (
     <div className="rf-3d-stage" aria-label="3D工場マップ">
       <Canvas
         shadows
-        camera={{ position: [0, 17, 15], fov: 42, near: 0.5, far: 120 }}
+        camera={{ position: [-0.5, 11.5, 10.5], fov: 40, near: 0.5, far: 120 }}
       >
         <color attach="background" args={['#101926']} />
         <ambientLight intensity={0.72} />
@@ -469,11 +474,27 @@ export function RobotFactory3D({
           />
         ))}
 
+        {deliveryDepot && deliveryFloaters.map(floater => {
+          const [dx, dz] = toWorld(deliveryDepot.x, deliveryDepot.y)
+          return (
+            <Html
+              key={floater.key}
+              position={[dx, 1.45 + floater.offsetIndex * 0.42, dz]}
+              center
+              distanceFactor={16}
+              style={{ pointerEvents: 'none' }}
+            >
+              <div className="rf-delivery-floater">+{floater.revenue.toLocaleString('ja-JP')} Cr</div>
+            </Html>
+          )
+        })}
+
         <OrbitControls
+          target={INITIAL_ORBIT_TARGET}
           enableDamping
           dampingFactor={0.08}
-          minDistance={8}
-          maxDistance={34}
+          minDistance={5}
+          maxDistance={32}
           maxPolarAngle={Math.PI * 0.44}
           minPolarAngle={Math.PI * 0.14}
           screenSpacePanning
