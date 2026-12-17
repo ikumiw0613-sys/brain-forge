@@ -9,6 +9,7 @@ import {
   getNextRobotPrice,
 } from '../engine/config'
 import type { BuildableFacilityType } from '../engine/config'
+import { TutorialIndex } from './OnboardingGuide'
 import { ALL_TUTORIAL_LESSONS, TUTORIAL_REVIEW_EXTRAS } from '../engine/chapter1Tutorial'
 import { ROBOT_API_CATALOG, getAvailableScriptVariables } from '../engine/robotApiCatalog'
 import {
@@ -16,7 +17,6 @@ import {
   ONBOARDING_STEPS,
   isFeatureTutorialComplete,
   isFeatureTutorialUnlocked,
-  isOnboardingStepComplete,
 } from '../engine/onboarding'
 import type { FeatureTutorialId, OnboardingHighlightUi } from '../engine/onboarding'
 import {
@@ -84,6 +84,7 @@ export function SidePanels({
   onStartRobots,
   onStopRobots,
   onCaptureBaseline,
+  onViewStep,
   onResumeOnboarding,
   onRestartOnboarding,
   onOpenFeatureGuide,
@@ -108,6 +109,7 @@ export function SidePanels({
   onStartRobots: (robotIds: readonly string[]) => BulkActionFeedback
   onStopRobots: (robotIds: readonly string[]) => BulkActionFeedback
   onCaptureBaseline: (label?: string) => void
+  onViewStep: (step: number | null) => void
   onResumeOnboarding: () => void
   onRestartOnboarding: () => void
   onOpenFeatureGuide: (id: FeatureTutorialId) => void
@@ -181,7 +183,8 @@ export function SidePanels({
       aria-label="工場管理パネル"
       hidden={!open}
       data-tutorial-highlight={
-        highlightUi.includes('shop-tab')
+        activeTab === 'tutorial' || (state.onboarding.step >= 12 && activeTab === 'api')
+        || highlightUi.includes('shop-tab')
         || highlightUi.includes('robots-tab')
         || highlightUi.includes('metrics-tab')
           ? 'true'
@@ -723,6 +726,10 @@ export function SidePanels({
         {/* TAB: TUTORIAL & LEARNED REVIEW */}
         {activeTab === 'tutorial' && (
           <div className="rf-stack">
+            <details>
+              <summary>章・STEP一覧</summary>
+              <TutorialIndex state={state} onViewStep={onViewStep} />
+            </details>
             <div className="rf-section-head">
               <h3>学習済みの復習 ({state.onboarding.learnedStepIds.length} / {ALL_TUTORIAL_LESSONS.length})</h3>
             </div>
@@ -760,9 +767,9 @@ export function SidePanels({
             ))}
 
             <div className="rf-section-head">
-              <h3>初回チュートリアル ({ONBOARDING_STEPS.filter(s => isOnboardingStepComplete(state, s.step)).length} / {ONBOARDING_STEPS.length})</h3>
+              <h3>初回チュートリアル ({state.onboarding.learnedStepIds.length} / {ONBOARDING_STEPS.length})</h3>
               <div className="rf-reset-group">
-                {state.onboarding.status !== 'active' && (
+                {(state.onboarding.status === 'paused' || state.onboarding.status === 'skipped') && (
                   <button type="button" className="rf-btn rf-btn-xs rf-btn-primary" onClick={onResumeOnboarding}>
                     再開
                   </button>
@@ -778,20 +785,6 @@ export function SidePanels({
                   : state.onboarding.status === 'skipped' ? 'スキップ済み'
                     : '完了済み'}（再受講しても資金・設備・コードは消えません）
             </p>
-            {ONBOARDING_STEPS.map(item => {
-              const done = isOnboardingStepComplete(state, item.step)
-              const current = state.onboarding.status === 'active' && state.onboarding.step === item.step
-              return (
-                <div key={item.step} className="rf-card" data-done={done || undefined} data-selected={current || undefined}>
-                  <div className="rf-card-head">
-                    <strong>{done ? '✓' : `STEP ${item.step}.`} {item.title}</strong>
-                    <span className="rf-pill">{item.topic}</span>
-                  </div>
-                  <p className="rf-muted">{item.prompt}</p>
-                </div>
-              )
-            })}
-
             <h3 className="rf-subhead">機能別チュートリアル（解放・建設で自動案内）</h3>
             {FEATURE_TUTORIALS.map(spec => {
               const unlocked = isFeatureTutorialUnlocked(state, spec.id)

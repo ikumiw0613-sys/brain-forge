@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createInitialFactoryState } from '../engine/simulation'
-import { clearFactoryState } from '../engine/storage'
+import { clearFactoryState, loadFactoryState, saveFactoryState } from '../engine/storage'
 import type { RobotWorkerCommand, RobotWorkerEvent } from '../python/protocol'
 import { RobotPythonRuntime } from '../python/robotPythonRuntime'
 import { computeDeliveryFloaters } from '../scene3d/deliveryFloaters'
@@ -50,6 +50,76 @@ describe('RobotFactoryApp UI integration test', () => {
     window.localStorage.removeItem('brain-forge:lumina-intro-seen')
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+  })
+
+  it('browses locked steps on demand and resumes the preview without granting progress', async () => {
+    const state = createInitialFactoryState()
+    state.onboarding.step = 2
+    state.onboarding.introDialogueDone = true
+    state.onboarding.editorOpenedOnce = true
+    state.onboarding.learnedStepIds = ['ch1_meet_lumina']
+    expect(saveFactoryState(state)).toBe(true)
+    await act(async () => {
+      root.render(<RobotFactoryApp runtimeFactory={callbacks =>
+        new RobotPythonRuntime(callbacks, () => new StubRobotWorker() as unknown as Worker)} />)
+    })
+    const click = (text: string) => act(async () => {
+      Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes(text))!.click()
+    })
+    const guide = () => container.querySelector('.rf-guide-spotlight')!
+    const index = () => guide().querySelector('nav')
+    expect(index()).toBeNull()
+    await click('誘導を解除')
+    expect(container.querySelector('.rf-tutorial-scrim')).toBeNull()
+    await click('誘導を戻す')
+    expect(container.querySelector('.rf-tutorial-scrim')).not.toBeNull()
+    await click('一覧')
+    expect(index()?.textContent).toContain('クリア済み')
+    expect(index()?.querySelector('[aria-current="step"]')?.textContent).toContain('閲覧中 · ○ 未クリア')
+    await click('第3章')
+    await click('STEP 7 ')
+    expect(index()).toBeNull()
+    expect(guide().textContent).toContain('第3章 STEP 7 / 8')
+    expect(guide().textContent).toContain('精錬所を設置')
+    expect(guide().textContent).not.toContain('入力補助')
+    await click('次へ')
+    expect(guide().textContent).toContain('第3章 STEP 8 / 8')
+    expect(guide().textContent).not.toContain('比較を終えて')
+    await click('前へ')
+    await click('一時中断')
+    await click('チュートリアル再開')
+    expect(guide().textContent).toContain('第3章 STEP 7 / 8')
+    expect(loadFactoryState().state.onboarding).toMatchObject({ step: 2, viewStep: 18, learnedStepIds: ['ch1_meet_lumina'] })
+    await click('進行中のSTEPに戻る')
+    expect(guide().textContent).toContain('第1章 STEP 2 / 5')
+  })
+
+  it('guides the Chapter 3 purchase, preserves main.py and opens the API reference', async () => {
+    const state = createInitialFactoryState()
+    state.onboarding.step = 12
+    state.onboarding.soloRate = 120
+    state.files['main.py'] = '# Chapter 2'
+    expect(saveFactoryState(state)).toBe(true)
+    await act(async () => {
+      root.render(<RobotFactoryApp runtimeFactory={callbacks =>
+        new RobotPythonRuntime(callbacks, () => new StubRobotWorker() as unknown as Worker)} />)
+    })
+    const guide = () => container.querySelector('.rf-guide-spotlight')!.textContent
+    const click = (label: string) => act(async () => {
+      Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes(label))!.click()
+    })
+    expect(guide()).toContain('第3章 STEP 1 / 8')
+    expect(guide()).toContain('120 Cr/分')
+    await click('1台の効率を記録')
+    expect(guide()).toContain('第3章 STEP 2 / 8')
+    await click('ロボットを購入')
+    expect(guide()).toContain('def と引数')
+    expect(container.querySelector('.cm-content')?.textContent).toContain('# Chapter 2')
+    await click('? API')
+    const panel = container.querySelector('.rf-sidepanel')!
+    expect(panel.getAttribute('data-tutorial-highlight')).toBe('true')
+    expect(panel.textContent).toContain('smelter.input_count')
+    expect(panel.textContent).toContain('smelter.is_full')
   })
 
   it('shows Lumina intro dialogue on first launch, advances lines with expressions, hides on finish, and supports reusable dialogue lines', async () => {
@@ -386,8 +456,18 @@ describe('RobotFactoryApp UI integration test', () => {
     await clickTab('ガイド')
     expect(container.textContent).toContain('学習済みの復習')
     expect(container.textContent).toContain('初回チュートリアル')
-    expect(container.textContent).toContain('ロボットの移動')
-    expect(container.textContent).toContain('まとめて採掘する')
+    const list = container.querySelector<HTMLElement>('.rf-sidepanel .rf-tutorial-index')!
+    const details = list.closest('details')!
+    expect(details.open).toBe(false)
+    await act(async () => details.querySelector('summary')!.click())
+    expect(details.open).toBe(true)
+    expect(list.textContent).toContain('ロボットの移動')
+    await act(async () => Array.from(list.querySelectorAll('button')).find(b => b.textContent === '第2章')!.click())
+    expect(list.textContent).toContain('まとめて採掘する')
+    await act(async () => Array.from(list.querySelectorAll('button')).find(b => b.textContent?.includes('まとめて採掘する'))!.click())
+    expect(container.querySelector('.rf-guide-spotlight')?.textContent).toContain('第2章 STEP 2 / 6')
+    expect(loadFactoryState().state.onboarding.status).toBe('skipped')
+    await act(async () => Array.from(container.querySelectorAll('button')).find(b => b.textContent === '閲覧を閉じる')!.click())
 
     await clickTab('API')
     expect(container.textContent).toContain('robot.move_to(target)')

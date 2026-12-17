@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { BuildableFacilityType, GameSpeed } from '../engine/config'
+import { viewTutorialStep } from '../engine/onboarding'
 import type { FeatureTutorialId } from '../engine/onboarding'
 import {
   addFacilityToGroup as addFacilityToGroupState,
@@ -12,6 +13,7 @@ import {
   bulkAssignRobotProgram as bulkAssignRobotProgramState,
   completeOnboardingIntroDialogue,
   confirmChapter2Comparison,
+  confirmRoleEfficiency,
   createEfficiencySnapshot,
   createFacilityGroup,
   createInitialFactoryState,
@@ -497,6 +499,16 @@ export function useRobotFactory(
     flashNotice('現在の効率をベースラインとして記録しました')
   }, [commit, flashNotice])
 
+  const viewStep = useCallback((step: number | null) => {
+    commit(viewTutorialStep(stateRef.current, step), true)
+  }, [commit])
+
+  const toggleGuidance = useCallback(() => {
+    const state = stateRef.current
+    const ob = state.onboarding
+    commit({ ...state, onboarding: { ...ob, guidanceOff: !ob.guidanceOff } }, true)
+  }, [commit])
+
   const pauseOnboarding = useCallback(() => {
     commit(updateOnboardingStatus(stateRef.current, 'paused'), true)
   }, [commit])
@@ -531,6 +543,10 @@ export function useRobotFactory(
 
   const confirmCh2Comparison = useCallback(() => {
     commit(confirmChapter2Comparison(stateRef.current), true)
+  }, [commit])
+
+  const confirmRoles = useCallback(() => {
+    commit(confirmRoleEfficiency(stateRef.current), true)
   }, [commit])
 
   const openFeatureGuide = useCallback((id: FeatureTutorialId) => {
@@ -594,6 +610,8 @@ export function useRobotFactory(
     startRobots,
     stopRobots,
     captureBaseline,
+    viewStep,
+    toggleGuidance,
     pauseOnboarding,
     resumeOnboarding,
     skipOnboarding,
@@ -603,6 +621,7 @@ export function useRobotFactory(
     markEditorOpened,
     recordCh2Baseline,
     confirmCh2Comparison,
+    confirmRoles,
     openFeatureGuide,
     dismissFeatureGuide,
     manualSave,

@@ -19,7 +19,12 @@ import {
   isItemId,
 } from './config'
 import type { BuildableFacilityType, FacilityType, ItemId, RecipeDefinition } from './config'
-import { computeSteadyEfficiency, createInitialOnboardingState, syncOnboardingProgress } from './onboarding'
+import {
+  computeSteadyEfficiency, createInitialOnboardingState, recordTutorialArrival,
+  recordTutorialResult, resetLessonCycle, syncOnboardingProgress,
+} from './onboarding'
+import { ALL_TUTORIAL_LESSONS } from './chapter1Tutorial'
+import { createRoleRun, deliveryRate, recordRoleAction } from './roleProgress'
 import type { FeatureTutorialId, OnboardingStatus } from './onboarding'
 import { computeRobotPath } from './pathfinding'
 import type {
@@ -35,6 +40,7 @@ import type {
   ProgramAssignment,
   PythonFactorySnapshot,
   Robot,
+  RoleTrace,
 } from './types'
 
 export function inventoryTotal(inv: InventoryMap): number {
@@ -205,6 +211,7 @@ export function cloneFactoryState(state: FactoryState): FactoryState {
     comparisonBaseline: state.comparisonBaseline ? { ...state.comparisonBaseline } : null,
     onboarding: {
       ...state.onboarding,
+      roleRun: { ...state.onboarding.roleRun },
       learnedStepIds: [...state.onboarding.learnedStepIds],
       ch2Baseline: state.onboarding.ch2Baseline ? { ...state.onboarding.ch2Baseline } : null,
       ch2ImprovedSamples: state.onboarding.ch2ImprovedSamples.map(s => ({ ...s })),
@@ -585,6 +592,9 @@ export function assignRobotProgram(
 
 export function resetOnboardingRunCounter(state: FactoryState): FactoryState {
   const next = cloneFactoryState(state)
+  const ob = next.onboarding
+  if (ob.step >= 11) ob.roleRun = createRoleRun(ob.roleRun.id + 1)
+  if ([5, 7, 11].includes(next.onboarding.step)) resetLessonCycle(next.onboarding)
   next.onboarding.deliveriesInCurrentRun = 0
   next.onboarding.ingotDeliveriesInCurrentRun = 0
   return next
@@ -612,8 +622,10 @@ export function updateOnboardingStatus(
     pushEvent(next, 'チュートリアルを STEP 1 から再スタートしました（資金・設備・コードは保持されます）', 'info')
   } else {
     next.onboarding.status = status
+    next.onboarding.reviewOpen = false
+    if (status === 'active' && next.onboarding.viewStep === next.onboarding.step) next.onboarding.viewStep = null
     if (status === 'completed') {
-      next.onboarding.step = 11
+      next.onboarding.step = ALL_TUTORIAL_LESSONS.length
       pushEvent(next, 'チュートリアル完了！自由な自律工場運営をスタートしました。', 'achievement')
       syncOnboardingProgress(next)
     } else if (status === 'skipped') {
@@ -645,6 +657,7 @@ export function markOnboardingEditorOpened(state: FactoryState): FactoryState {
 }
 
 export function recordChapter2Baseline(state: FactoryState): FactoryState {
+  if (state.onboarding.status !== 'active' || state.onboarding.step !== 6) return state
   const next = cloneFactoryState(state)
   const steady = computeSteadyEfficiency(next.recentDeliveries)
   const metrics = computeMetrics(next)
@@ -658,8 +671,19 @@ export function recordChapter2Baseline(state: FactoryState): FactoryState {
   return next
 }
 
+export function confirmRoleEfficiency(state: FactoryState): FactoryState {
+  const ob = state.onboarding
+  if (ob.status !== 'active') return state
+  const next = cloneFactoryState(state)
+  if (ob.step === 12 && ob.soloRate !== null) next.onboarding.soloConfirmed = true
+  else if (ob.step === 19 && ob.soloRate !== null && ob.teamRate !== null) next.onboarding.teamConfirmed = true
+  else return state
+  syncOnboardingProgress(next)
+  return next
+}
+
 export function confirmChapter2Comparison(state: FactoryState): FactoryState {
-  if (state.onboarding.ch2ComparisonConfirmed) return state
+  if (state.onboarding.status !== 'active' || state.onboarding.step !== 8) return state
   const next = cloneFactoryState(state)
   next.onboarding.ch2ComparisonConfirmed = true
   syncOnboardingProgress(next)
@@ -711,7 +735,7 @@ function releaseRobotMineSlot(state: FactoryState, robotId: string): void {
   }
 }
 
-export type RobotActionCommand =
+export type RobotActionCommand = { role?: RoleTrace } & (
   | Readonly<{ kind: 'move_to'; targetFacilityId?: string | null; x?: number; y?: number }>
   | Readonly<{ kind: 'mine'; facilityId: string }>
   | Readonly<{ kind: 'take'; facilityId: string; item?: string | null; count?: number }>
@@ -719,6 +743,7 @@ export type RobotActionCommand =
   | Readonly<{ kind: 'start'; facilityId: string; recipeId?: string | null }>
   | Readonly<{ kind: 'deliver'; facilityId: string; item?: string | null; count?: number | null }>
   | Readonly<{ kind: 'wait'; seconds?: number; facilityId?: string }>
+)
 
 function failResult(reason: string): ActionResult {
   return { ok: false, reason, item: null, count: 0 }
@@ -761,6 +786,17 @@ function findApplicableRecipe(
  * returns `immediateResult` so the Python coroutine receives `ActionResult(ok=False, reason=...)` right away.
  */
 export function beginRobotAction(
+  state: FactoryState, robotId: string, callId: number, cmd: RobotActionCommand,
+): { state: FactoryState; immediateResult: ActionResult | null } {
+  const started = startAction(state, robotId, callId, cmd)
+  if (cmd.role && !started.immediateResult) {
+    const robot = started.state.robots.find(r => r.id === robotId)
+    if (robot?.activeAction) robot.activeAction = { ...robot.activeAction, role: cmd.role }
+  }
+  return started
+}
+
+function startAction(
   state: FactoryState,
   robotId: string,
   callId: number,
@@ -795,13 +831,9 @@ export function beginRobotAction(
         robot.currentTaskLabel = `${targetLabel} に到着`
         robot.activeAction = null
         next.movedOnce = true
-        const ironMine = next.facilities.find(f => f.id === 'mine_iron')
-        if (ironMine && dist2D(robot.x, robot.y, ironMine.x, ironMine.y) <= ROBOT_INTERACT_RANGE) {
-          next.onboarding.arrivedAtIronMine = true
-        }
-        const smelter = next.facilities.find(f => f.type === 'smelter')
-        if (smelter && dist2D(robot.x, robot.y, smelter.x, smelter.y) <= ROBOT_INTERACT_RANGE) {
-          next.onboarding.arrivedAtSmelter = true
+        const target = next.facilities.find(f => f.id === targetFacilityId)
+        if (target && dist2D(robot.x, robot.y, target.x, target.y) <= ROBOT_INTERACT_RANGE) {
+          recordTutorialArrival(next.onboarding, target)
         }
         if (next.onboarding.usedCrossFileImport) {
           next.onboarding.crossFileImportActionDone = true
@@ -814,6 +846,7 @@ export function beginRobotAction(
       robot.activeAction = {
         callId,
         kind: 'move_to',
+        targetFacilityId,
         waypoints,
         waypointIndex: 0,
         targetLabel,
@@ -1017,12 +1050,6 @@ function commitDelivery(state: FactoryState, item: ItemId, qty: number): void {
       state.onboarding.ch2ImprovedSamples = state.onboarding.ch2ImprovedSamples.slice(-20)
     }
   }
-  if (item === 'iron_ingot') {
-    state.onboarding.ingotDeliveriesInCurrentRun += 1
-    if (state.onboarding.ingotDeliveriesInCurrentRun > state.onboarding.maxIngotDeliveriesInSingleRun) {
-      state.onboarding.maxIngotDeliveriesInSingleRun = state.onboarding.ingotDeliveriesInCurrentRun
-    }
-  }
 }
 
 /**
@@ -1039,6 +1066,14 @@ export function advanceFactory(
   next.timeSec += dtSec
   const completedCalls: CompletedRobotCall[] = []
 
+  const ob = next.onboarding
+  const run = ob.roleRun
+  if (ob.status === 'active' && (ob.step === 17 || ob.step === 18) && run.assigned &&
+      [run.miner, run.refiner].every(id => next.robots.some(r => r.id === id && r.activeAction?.role?.run === run.id))) {
+    run.overlap = true
+  }
+  const tutorialSmelterId = ob.step <= 11 ? ob.smelterId : next.facilities.find(f => f.type === 'smelter')?.id
+  let producedAt: string | undefined
   // 1. Advance independent processing facilities (smelters & assemblers)
   for (const fac of next.facilities) {
     if (!fac.busy || !fac.activeRecipeId) continue
@@ -1057,6 +1092,7 @@ export function advanceFactory(
           addInventory(fac.outputInventory, recipe.output, added)
           if (fac.type === 'smelter') {
             next.smeltedTotal += added
+            if (recipe.output === 'iron_ingot' && fac.id === tutorialSmelterId) producedAt = fac.id
           } else if (fac.type === 'assembler') {
             next.craftedTotal += added
             if (Object.keys(recipe.inputs).length >= 2) {
@@ -1109,13 +1145,9 @@ export function advanceFactory(
       }
       if (arrived) {
         next.movedOnce = true
-        const ironMine = next.facilities.find(f => f.id === 'mine_iron')
-        if (ironMine && dist2D(robot.x, robot.y, ironMine.x, ironMine.y) <= ROBOT_INTERACT_RANGE) {
-          next.onboarding.arrivedAtIronMine = true
-        }
-        const smelter = next.facilities.find(f => f.type === 'smelter')
-        if (smelter && dist2D(robot.x, robot.y, smelter.x, smelter.y) <= ROBOT_INTERACT_RANGE) {
-          next.onboarding.arrivedAtSmelter = true
+        const target = next.facilities.find(f => f.id === action.targetFacilityId)
+        if (target && dist2D(robot.x, robot.y, target.x, target.y) <= ROBOT_INTERACT_RANGE) {
+          recordTutorialArrival(next.onboarding, target)
         }
         if (next.onboarding.usedCrossFileImport) {
           next.onboarding.crossFileImportActionDone = true
@@ -1148,6 +1180,12 @@ export function advanceFactory(
             result: failResult('not_found'),
           })
         } else if (!fac.busy) {
+          if (producedAt === fac.id && action.role) {
+            recordRoleAction(next, robot, action, { ok: true, reason: 'ok', item: null, count: 0 })
+          }
+          if (ob.status === 'active' && ob.smeltSubStep === 4 && ob.smelterId === fac.id && producedAt === fac.id) {
+            ob.smeltSubStep = 5
+          }
           robot.activeAction = null
           robot.state = 'idle'
           robot.currentTaskLabel = `${fac.name} の加工完了`
@@ -1188,6 +1226,7 @@ export function advanceFactory(
     // Action completed — atomically validate & commit against latest state!
     robot.activeAction = null
     robot.state = 'idle'
+    const deliveryStart = next.recentDeliveries.length
     let result: ActionResult = failResult('unknown')
 
     if (action.kind === 'mine') {
@@ -1199,9 +1238,6 @@ export function advanceFactory(
         result = failResult('full')
       } else {
         addInventory(robot.cargo, mine.resource, 1)
-        if (mine.resource === 'iron_ore') {
-          next.onboarding.minedIronCount += 1
-        }
         if (next.onboarding.usedCrossFileImport) {
           next.onboarding.crossFileImportActionDone = true
         }
@@ -1225,9 +1261,6 @@ export function advanceFactory(
           if (fac.type === 'warehouse' && taken > 0) {
             next.onboarding.usedWarehouseTake = true
           }
-          if (fac.type === 'smelter' && targetItem === 'iron_ingot' && taken > 0) {
-            next.onboarding.tookIngotFromSmelter = true
-          }
           robot.currentTaskLabel = `${ITEMS[targetItem].label} ×${taken} 取得`
           result = { ok: true, reason: 'ok', item: targetItem, count: taken }
         }
@@ -1244,10 +1277,6 @@ export function advanceFactory(
           const qty = removeInventory(robot.cargo, targetItem, action.count)
           commitDelivery(next, targetItem, qty)
           if (qty > next.maxBulkDelivery) next.maxBulkDelivery = qty
-          next.onboarding.deliveriesInCurrentRun += 1
-          if (next.onboarding.deliveriesInCurrentRun > next.onboarding.maxDeliveriesInSingleRun) {
-            next.onboarding.maxDeliveriesInSingleRun = next.onboarding.deliveriesInCurrentRun
-          }
           if (robot.assignment && robot.assignment.func !== '<script>') {
             next.onboarding.namedFunctionDelivered = true
           }
@@ -1266,9 +1295,6 @@ export function advanceFactory(
             addInventory(targetInv, targetItem, moved)
             if (fac.type === 'warehouse' && moved > 0) {
               next.onboarding.usedWarehousePut = true
-            }
-            if (fac.type === 'smelter' && moved > 0) {
-              next.onboarding.putOreInSmelter = true
             }
             robot.currentTaskLabel = `${ITEMS[targetItem].label} ×${moved} 搬入`
             result = { ok: true, reason: 'ok', item: targetItem, count: moved }
@@ -1296,9 +1322,6 @@ export function advanceFactory(
           fac.activeRecipeId = check.recipe.id
           fac.processTotalSec = check.recipe.durationSec
           fac.processRemainingSec = check.recipe.durationSec
-          if (fac.type === 'smelter') {
-            next.onboarding.startedSmelter = true
-          }
           robot.currentTaskLabel = `${fac.name} を起動`
           result = { ok: true, reason: 'ok', item: check.recipe.output, count: check.recipe.outputCount }
         }
@@ -1315,10 +1338,6 @@ export function advanceFactory(
         } else {
           commitDelivery(next, action.item, qty)
           if (qty > next.maxBulkDelivery) next.maxBulkDelivery = qty
-          next.onboarding.deliveriesInCurrentRun += 1
-          if (next.onboarding.deliveriesInCurrentRun > next.onboarding.maxDeliveriesInSingleRun) {
-            next.onboarding.maxDeliveriesInSingleRun = next.onboarding.deliveriesInCurrentRun
-          }
           if (robot.assignment && robot.assignment.func !== '<script>') {
             next.onboarding.namedFunctionDelivered = true
           }
@@ -1343,10 +1362,6 @@ export function advanceFactory(
           result = failResult('empty')
         } else {
           if (totalDelivered > next.maxBulkDelivery) next.maxBulkDelivery = totalDelivered
-          next.onboarding.deliveriesInCurrentRun += 1
-          if (next.onboarding.deliveriesInCurrentRun > next.onboarding.maxDeliveriesInSingleRun) {
-            next.onboarding.maxDeliveriesInSingleRun = next.onboarding.deliveriesInCurrentRun
-          }
           if (robot.assignment && robot.assignment.func !== '<script>') {
             next.onboarding.namedFunctionDelivered = true
           }
@@ -1359,6 +1374,24 @@ export function advanceFactory(
       }
     }
 
+    const before = state.robots.find(r => r.id === robot.id)
+    const ingot = action.kind === 'deliver' && result.ok
+      ? next.recentDeliveries.slice(deliveryStart).find(d => d.item === 'iron_ingot')
+      : undefined
+    if (before && ob.step <= 11) {
+      const previous = ob.ingotDeliveriesInCurrentRun
+      recordTutorialResult(ob, action, result, before.cargo)
+      if (ob.step === 11 && ob.ingotDeliveriesInCurrentRun > previous) {
+        if (run.refiner !== robot.id) {
+          run.refiner = robot.id
+          run.lastDelivery = null
+          ob.ingotDeliveriesInCurrentRun = 1
+        }
+        if (ingot && run.lastDelivery !== null) ob.soloRate = deliveryRate(ingot, run.lastDelivery)
+        run.lastDelivery = next.timeSec
+      }
+    }
+    if (action.role) recordRoleAction(next, robot, action, result, ingot)
     completedCalls.push({ robotId: robot.id, callId: action.callId, result })
   }
 
@@ -1529,6 +1562,8 @@ function syncProgressUnlocksAndAchievements(state: FactoryState): void {
 
 export function buildPythonSnapshot(state: FactoryState): PythonFactorySnapshot {
   return {
+    ...(state.onboarding.status === 'active' && state.onboarding.step >= 14 && state.onboarding.step <= 18
+      ? { tutorialRun: state.onboarding.roleRun.id } : {}),
     time: Number(state.timeSec.toFixed(2)),
     money: state.money,
     total_revenue: state.totalRevenue,

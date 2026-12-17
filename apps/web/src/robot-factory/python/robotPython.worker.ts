@@ -12,6 +12,7 @@ import asyncio
 import bisect
 import collections
 import contextvars
+from contextlib import contextmanager
 import functools
 import heapq
 import importlib.abc
@@ -33,6 +34,26 @@ ROBOT_ACTION_METHODS = frozenset({"move_to", "mine", "take", "put", "start", "de
 ALLOWED_STDLIB = frozenset({"math", "collections", "heapq", "bisect", "random", "itertools", "functools"})
 
 _CURRENT_ROBOT = contextvars.ContextVar("_current_robot", default="__main__")
+_ROLE_RUN = contextvars.ContextVar("role_run", default=None)
+_ROLE_TEST = contextvars.ContextVar("role_test", default=None)
+
+@contextmanager
+def _role_branch():
+    token = _ROLE_TEST.set({"reading": True})
+    try:
+        yield
+    finally:
+        _ROLE_TEST.reset(token)
+
+def _role_condition(value):
+    _ROLE_TEST.get()["reading"] = False
+    return value
+
+def _record_check(fid, check):
+    test = _ROLE_TEST.get()
+    if test and test["reading"]:
+        test[fid] = check
+
 _STEP_COUNTS = {}
 _SHARED_DATA = {}
 _VIRTUAL_FILES = {}
@@ -232,6 +253,15 @@ class _RobotCodeTransformer(ast.NodeTransformer):
     def _guard_stmt(self):
         return ast.Expr(value=ast.Call(func=ast.Name(id="_step_guard", ctx=ast.Load()), args=[], keywords=[]))
 
+    def visit_If(self, node):
+        self.generic_visit(node)
+        if not self._in_async or "tutorialRun" not in _SNAPSHOT:
+            return node
+        # Keep reads local to the executed condition and its branch, even across awaits.
+        node.test = ast.Call(func=ast.Name(id="__role_condition", ctx=ast.Load()), args=[node.test], keywords=[])
+        scope = ast.Call(func=ast.Name(id="__role_branch", ctx=ast.Load()), args=[], keywords=[])
+        return ast.copy_location(ast.With(items=[ast.withitem(context_expr=scope)], body=[node]), node)
+
     def visit_While(self, node):
         self.generic_visit(node)
         node.body.insert(0, self._guard_stmt())
@@ -311,6 +341,7 @@ class _PlayerModuleLoader(importlib.abc.Loader):
         mod.__builtins__ = _SAFE_BUILTINS
         mod._step_guard = _step_guard
         mod._maybe_await = _maybe_await
+        mod.__dict__.update(__role_branch=_role_branch, __role_condition=_role_condition)
         mod.__dict__["_source_file"] = self.filename
         return mod
 
@@ -441,6 +472,8 @@ class FacilityProxy:
         return inv.get(item, 0) if item else sum(inv.values())
     def input_count(self, item=None):
         inv = self.input_inventory
+        if item in (None, "iron_ore") and inv.get("iron_ore", 0) > 0:
+            _record_check(self.id, "ore")
         return inv.get(item, 0) if item else sum(inv.values())
     def output_count(self, item=None):
         inv = self.output_inventory
@@ -448,7 +481,9 @@ class FacilityProxy:
     def is_full(self):
         if self.type == "warehouse":
             return self.count() >= self.input_capacity
-        return self.input_count() >= self.input_capacity
+        full = self.input_count() >= self.input_capacity
+        _record_check(self.id, None if full else "space")
+        return full
     def __repr__(self):
         return f"Facility({self.id!r}, type={self.type!r}, pos=({self.x}, {self.y}))"
 
@@ -581,6 +616,24 @@ class RobotProxy:
         loop = asyncio.get_running_loop()
         fut = loop.create_future()
         _PENDING_FUTURES[(self._id, call_id)] = fut
+        role = _ROLE_RUN.get()
+        if role and self._id == _CURRENT_ROBOT.get():
+            # Attribute nested helpers to the outer player function, up to the script wrapper.
+            fn = role[2] if role[1] else None
+            frame = sys._getframe(1)
+            while frame and not role[1]:
+                if frame.f_code.co_filename in _VIRTUAL_FILES:
+                    if frame.f_code.co_name in ("__script_entry__", "<module>"):
+                        break
+                    fn = frame.f_code.co_name
+                frame = frame.f_back
+            if fn:
+                test = _ROLE_TEST.get()
+                command["role"] = {
+                    "run": role[0], "assigned": role[1], "fn": fn,
+                    "guard": test.get(command.get("facilityId")) if test and not test["reading"] else None,
+                }
+            del frame
         _js_emit(json.dumps({
             "type": "actionRequest",
             "robotId": self._id,
@@ -708,7 +761,7 @@ class FactoryProxy:
         if self._pending_assignments is not None:
             self._pending_assignments[rid] = (file_name, func_name, fn)
         else:
-            _launch_robot_task(rid, file_name, func_name, fn)
+            _launch_robot_task(rid, file_name, func_name, fn, assigned=True)
 
 def _cancel_robot_task(robot_id):
     task = _ROBOT_TASKS.pop(robot_id, None)
@@ -731,7 +784,8 @@ def _format_runtime_error(err):
         return f"{player_frame.filename}:{player_frame.lineno}行目 - {type(err).__name__}: {err}"
     return f"{type(err).__name__}: {err}"
 
-def _launch_robot_task(robot_id, file_name, func_name, fn):
+def _launch_robot_task(robot_id, file_name, func_name, fn, assigned=False):
+    run = _SNAPSHOT.get("tutorialRun")
     _cancel_robot_task(robot_id)
     _js_emit(json.dumps({
         "type": "robotAssigned",
@@ -741,6 +795,7 @@ def _launch_robot_task(robot_id, file_name, func_name, fn):
 
     async def _runner():
         token = _CURRENT_ROBOT.set(robot_id)
+        _ROLE_RUN.set((run, assigned, func_name) if run is not None else None)
         _reset_steps(robot_id)
         try:
             res = fn(RobotProxy(robot_id), FactoryProxy())
@@ -855,6 +910,8 @@ def _compile_script_entry(entry_file, code):
         "_source_file": entry_file,
         "_step_guard": _step_guard,
         "_maybe_await": _maybe_await,
+        "__role_branch": _role_branch,
+        "__role_condition": _role_condition,
     }
     exec(compile(transformed, entry_file, "exec"), ns, ns)
     raw_fn = ns["__script_entry__"]
@@ -895,7 +952,7 @@ def _cmd_run_main(entry_file, files_json, snap_json):
                 finally:
                     _CURRENT_ROBOT.reset(token)
             for rid, (file_name, func_name, fn) in pending.items():
-                _launch_robot_task(rid, file_name, func_name, fn)
+                _launch_robot_task(rid, file_name, func_name, fn, assigned=True)
             _js_emit(json.dumps({"type": "mainResult", "ok": True, "assignedCount": len(pending), "error": None}, ensure_ascii=False))
         else:
             # 1-line / beginner script mode: execute top-level statements directly on R-1

@@ -12,6 +12,7 @@ import {
 import type { FacilityType, ItemId } from './config'
 import { ALL_TUTORIAL_LESSONS } from './chapter1Tutorial'
 import type { TutorialLessonId } from './chapter1Tutorial'
+import { createRoleRun } from './roleProgress'
 import { FEATURE_TUTORIALS, createInitialOnboardingState } from './onboarding'
 import type { Chapter2EfficiencyRecord, FeatureTutorialId, OnboardingState, OnboardingStatus } from './onboarding'
 import { createInitialFactoryState } from './simulation'
@@ -374,7 +375,13 @@ function sanitizeOnboarding(raw: unknown, deliveredTotal: number): OnboardingSta
   if (validStatus === 'active' && rawStep > ALL_TUTORIAL_LESSONS.length) {
     validStatus = 'completed'
   }
-  const step = Math.min(ALL_TUTORIAL_LESSONS.length, rawStep)
+  let step = Math.min(ALL_TUTORIAL_LESSONS.length, rawStep)
+  // A comparison cannot be confirmed without its measurement. Replay just the
+  // measurement lesson, keeping learned IDs, production and player code intact.
+  if (validStatus !== 'completed') {
+    if (step >= 12 && !isFiniteNonNeg(o.soloRate)) step = 11
+    if (step === 19 && !isFiniteNonNeg(o.teamRate)) step = 18
+  }
   const validFeatureIds = new Set<string>(FEATURE_TUTORIALS.map(t => t.id))
   const isFeatureId = (v: unknown): v is FeatureTutorialId => typeof v === 'string' && validFeatureIds.has(v)
   const validLessonIds = new Set<string>(ALL_TUTORIAL_LESSONS.map(l => l.id))
@@ -405,22 +412,32 @@ function sanitizeOnboarding(raw: unknown, deliveredTotal: number): OnboardingSta
   return {
     status: validStatus,
     step,
+    viewStep: isNonNegInt(o.viewStep) && o.viewStep >= 1 && o.viewStep <= ALL_TUTORIAL_LESSONS.length
+      && (validStatus !== 'active' || o.viewStep !== step) ? o.viewStep : null,
+    guidanceOff: o.guidanceOff === true,
+    reviewOpen: false,
+    roleRun: createRoleRun(),
+    soloRate: isFiniteNonNeg(o.soloRate) ? o.soloRate : null,
+    teamRate: step === 19 && isFiniteNonNeg(o.teamRate) ? o.teamRate : null,
+    soloConfirmed: step > 12,
+    teamConfirmed: validStatus === 'completed',
+    supplyFunction: step > 14 && typeof o.supplyFunction === 'string' ? o.supplyFunction : null,
     introDialogueDone,
     editorOpenedOnce,
     learnedStepIds: Array.isArray(o.learnedStepIds)
       ? o.learnedStepIds.filter(isLessonId)
-      : [],
-    arrivedAtIronMine: Boolean(o.arrivedAtIronMine),
-    minedIronCount: isNonNegInt(o.minedIronCount) ? o.minedIronCount : 0,
+      : ALL_TUTORIAL_LESSONS.filter(l => l.step < step || (l.step === step && validStatus === 'completed')).map(l => l.id),
+    arrivedAtIronMine: false,
+    minedIronCount: 0,
     deliveriesInCurrentRun: 0,
     maxDeliveriesInSingleRun: isNonNegInt(o.maxDeliveriesInSingleRun) ? o.maxDeliveriesInSingleRun : 0,
     ch2Baseline,
     ch2ImprovedSamples,
     ch2ComparisonConfirmed: Boolean(o.ch2ComparisonConfirmed),
-    arrivedAtSmelter: Boolean(o.arrivedAtSmelter),
-    putOreInSmelter: Boolean(o.putOreInSmelter),
-    startedSmelter: Boolean(o.startedSmelter),
-    tookIngotFromSmelter: Boolean(o.tookIngotFromSmelter),
+    deliveryTarget: (step === 4 || step === 10) && typeof o.deliveryTarget === 'string' ? o.deliveryTarget : null,
+    smelterId: step === 10 && typeof o.smelterId === 'string' ? o.smelterId : null,
+    smeltSubStep: step === 10 && typeof o.smelterId === 'string' && isNonNegInt(o.smeltSubStep)
+      && o.smeltSubStep >= 2 && o.smeltSubStep <= 6 ? o.smeltSubStep : 1,
     ingotDeliveriesInCurrentRun: 0,
     maxIngotDeliveriesInSingleRun: isNonNegInt(o.maxIngotDeliveriesInSingleRun) ? o.maxIngotDeliveriesInSingleRun : 0,
     namedFunctionDelivered: Boolean(o.namedFunctionDelivered),

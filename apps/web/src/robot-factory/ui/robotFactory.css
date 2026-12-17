@@ -834,6 +834,8 @@
   font-size: 0.9rem;
 }
 
+button.rf-guide-step-pill { border: 1px solid #58bda5; cursor: pointer; }
+
 .rf-guide-step-pill {
   padding: 1px 7px;
   border-radius: 4px;
@@ -859,43 +861,45 @@
 }
 
 .rf-guide-actions {
+  max-width: 100%;
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: 6px;
   flex: none;
 }
 
-.rf-guide-dots {
-  display: flex;
-  align-items: center;
+.rf-tutorial-index {
+  display: grid;
   gap: 4px;
-  margin-right: 4px;
-}
-
-.rf-guide-dot {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: #1a2d40;
+  padding: 8px;
+  max-height: 38vh;
+  overflow-y: auto;
   border: 1px solid #35526d;
-  color: #9cb8cf;
-  font: 700 0.7rem Consolas, monospace;
+  border-radius: 6px;
+  background: #0b131e;
 }
 
-.rf-guide-dot[data-done="true"] {
-  background: #1c6652;
-  border-color: #58e6b7;
-  color: #e6fff6;
+.rf-tutorial-index > button {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+  text-align: left;
+  font-size: 0.8rem;
+  background: #152a3d;
+  color: #dceeff;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 6px;
+  cursor: pointer;
 }
 
-.rf-guide-dot[data-current="true"] {
-  background: #b56c1e;
-  border-color: #ffd166;
-  color: #fff;
-  box-shadow: 0 0 0 2px rgba(255, 209, 102, 0.35);
+.rf-tutorial-index button:hover,
+.rf-tutorial-index button[aria-pressed="true"],
+.rf-tutorial-index button[aria-current="step"] {
+  background: #164e53;
+  border-color: #58e6d9;
 }
 
 .rf-guide-action-strip {
@@ -948,6 +952,8 @@
   background: #0b131e;
   border: 1px solid #2b455d;
 }
+
+.rf-guide-spoiler-body pre { max-height: 28vh; overflow-y: auto; }
 
 .rf-guide-spoiler-body pre,
 .rf-guide-example pre {

@@ -1,24 +1,26 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
 import { ALL_TUTORIAL_LESSONS } from './chapter1Tutorial'
-import { computeSteadyEfficiency, computeUiVisibility, getActiveSmeltMicroStep } from './onboarding'
+import { computeSteadyEfficiency, computeUiVisibility, getActiveSmeltMicroStep, isTutorialPreview, viewTutorialStep } from './onboarding'
 import {
   advanceFactory,
   assignRobotProgram,
   beginRobotAction,
   completeOnboardingIntroDialogue,
   confirmChapter2Comparison,
+  confirmRoleEfficiency,
   createInitialFactoryState,
   dismissFeatureTutorial,
   markOnboardingEditorOpened,
   openFeatureTutorial,
   purchaseFacility,
+  purchaseRobot,
   recordChapter2Baseline,
   resetOnboardingRunCounter,
   updateOnboardingStatus,
 } from './simulation'
 import type { RobotActionCommand } from './simulation'
-import { clearFactoryState, loadFactoryState, saveFactoryState } from './storage'
+import { clearFactoryState, loadFactoryState, restoreFactoryState, saveFactoryState, serializeFactoryState } from './storage'
 import type { FactoryState } from './types'
 
 function runToCompletion(initial: FactoryState, robotId: string, cmd: RobotActionCommand): FactoryState {
@@ -34,7 +36,7 @@ function runToCompletion(initial: FactoryState, robotId: string, cmd: RobotActio
 }
 
 describe('Chapter 1 & Chapter 2 behavioral onboarding tutorial', () => {
-  it('progresses cleanly from Chapter 1 STEP 1-5 into Chapter 2 STEP 1-6 strictly via in-game actions, measures steady efficiency, and unlocks free play', () => {
+  it('progresses cleanly from Chapter 1 STEP 1-5 into Chapter 2 STEP 1-6 strictly via in-game actions, measures steady efficiency, and enters Chapter 3', () => {
     let state = createInitialFactoryState()
     expect(state.onboarding.status).toBe('active')
     expect(state.onboarding.step).toBe(1)
@@ -60,11 +62,14 @@ describe('Chapter 1 & Chapter 2 behavioral onboarding tutorial', () => {
     state = runToCompletion(state, 'robot_1', { kind: 'deliver', facilityId: 'delivery_1' })
     expect(state.onboarding.step).toBe(5)
 
-    // STEP 5: 2nd delivery in same run -> transitions naturally to Chapter 2 STEP 1 (step 6)!
-    state = runToCompletion(state, 'robot_1', { kind: 'move_to', targetFacilityId: 'mine_iron' })
-    state = runToCompletion(state, 'robot_1', { kind: 'mine', facilityId: 'mine_iron' })
-    state = runToCompletion(state, 'robot_1', { kind: 'move_to', targetFacilityId: 'delivery_1' })
-    state = runToCompletion(state, 'robot_1', { kind: 'deliver', facilityId: 'delivery_1' })
+    // STEP 5: two new cycles in the same run
+    for (let cycle = 0; cycle < 2; cycle++) {
+      expect(state.onboarding.step).toBe(5)
+      state = runToCompletion(state, 'robot_1', { kind: 'move_to', targetFacilityId: 'mine_iron' })
+      state = runToCompletion(state, 'robot_1', { kind: 'mine', facilityId: 'mine_iron' })
+      state = runToCompletion(state, 'robot_1', { kind: 'move_to', targetFacilityId: 'delivery_1' })
+      state = runToCompletion(state, 'robot_1', { kind: 'deliver', facilityId: 'delivery_1' })
+    }
     expect(state.onboarding.status).toBe('active')
     expect(state.onboarding.step).toBe(6)
     expect(state.onboarding.learnedStepIds).toContain('ch1_automate_loop')
@@ -119,7 +124,29 @@ describe('Chapter 1 & Chapter 2 behavioral onboarding tutorial', () => {
     state = runToCompletion(state, 'robot_1', { kind: 'start', facilityId: smelterId })
     expect(getActiveSmeltMicroStep(state).subStep).toBe(4)
 
-    state = advanceFactory(state, 3.2).state
+    const waiting = beginRobotAction(state, 'robot_1', 2, { kind: 'wait', facilityId: smelterId })
+    expect(waiting.immediateResult).toBeNull()
+    expect(getActiveSmeltMicroStep(advanceFactory(waiting.state, 0.1).state).subStep).toBe(4)
+    const other = { ...state.facilities.find(f => f.id === smelterId)!, id: 'other' }
+    const wrong = runToCompletion({ ...state, facilities: [...state.facilities, other] },
+      'robot_1', { kind: 'wait', facilityId: other.id })
+    expect(wrong.smeltedTotal).toBe(2)
+    expect(getActiveSmeltMicroStep(wrong).subStep).toBe(4)
+
+    const expired = advanceFactory(state, 3.2).state
+    expect(getActiveSmeltMicroStep(expired).subStep).toBe(4)
+    const idle = runToCompletion(expired, 'robot_1', { kind: 'wait', facilityId: smelterId })
+    expect(getActiveSmeltMicroStep(idle).subStep).toBe(4)
+    let skipped = runToCompletion(state, 'robot_1', { kind: 'wait', seconds: 4 })
+    skipped = runToCompletion(skipped, 'robot_1', { kind: 'take', facilityId: smelterId, count: 1 })
+    skipped = runToCompletion(skipped, 'robot_1', { kind: 'move_to', targetFacilityId: 'delivery_1' })
+    skipped = runToCompletion(skipped, 'robot_1', { kind: 'deliver', facilityId: 'delivery_1' })
+    expect(skipped.deliveredByItem.iron_ingot).toBe(1)
+    expect(skipped.onboarding.step).toBe(10)
+    expect(getActiveSmeltMicroStep(skipped).subStep).toBe(4)
+
+    state = resetOnboardingRunCounter(state)
+    state = runToCompletion(state, 'robot_1', { kind: 'wait', facilityId: smelterId })
     expect(getActiveSmeltMicroStep(state).subStep).toBe(5)
 
     state = runToCompletion(state, 'robot_1', { kind: 'take', facilityId: smelterId, count: 1 })
@@ -131,16 +158,119 @@ describe('Chapter 1 & Chapter 2 behavioral onboarding tutorial', () => {
     expect(state.deliveredByItem.iron_ingot).toBe(1)
     expect(state.onboarding.step).toBe(11)
 
-    // Ch2 STEP 6 (step 11): 2nd ingot delivery in same run -> completes Chapter 2 & unlocks free play!
-    state = runToCompletion(state, 'robot_1', { kind: 'move_to', targetFacilityId: smelterId })
-    state = runToCompletion(state, 'robot_1', { kind: 'start', facilityId: smelterId })
-    state = advanceFactory(state, 3.2).state
-    state = runToCompletion(state, 'robot_1', { kind: 'take', facilityId: smelterId, count: 1 })
+    // Ch2 STEP 6: deliveries from separate runs cannot be combined.
+    for (let cycle = 0; cycle < 3; cycle++) {
+      expect(state.onboarding.status).toBe('active')
+      if (cycle === 1) state = resetOnboardingRunCounter(state)
+      state = runToCompletion(state, 'robot_1', { kind: 'move_to', targetFacilityId: 'mine_iron' })
+      state = runToCompletion(state, 'robot_1', { kind: 'mine', facilityId: 'mine_iron' })
+      state = runToCompletion(state, 'robot_1', { kind: 'move_to', targetFacilityId: smelterId })
+      state = runToCompletion(state, 'robot_1', { kind: 'put', facilityId: smelterId, count: 1 })
+      state = runToCompletion(state, 'robot_1', { kind: 'start', facilityId: smelterId })
+      state = runToCompletion(state, 'robot_1', { kind: 'wait', facilityId: smelterId })
+      state = runToCompletion(state, 'robot_1', { kind: 'take', facilityId: smelterId, count: 1 })
+      state = runToCompletion(state, 'robot_1', { kind: 'move_to', targetFacilityId: 'delivery_1' })
+      state = runToCompletion(state, 'robot_1', { kind: 'deliver', facilityId: 'delivery_1' })
+    }
+    expect(state.onboarding.maxIngotDeliveriesInSingleRun).toBe(2)
+    expect(state.onboarding.status).toBe('active')
+    expect(state.onboarding.step).toBe(12)
+    expect(state.onboarding.soloRate).toBeGreaterThan(0)
+    expect(state.onboarding.learnedStepIds).toEqual(ALL_TUTORIAL_LESSONS.slice(0, 11).map(l => l.id))
+  })
+
+  it('ignores pre-lesson calls, failed actions, old records and unexecuted code', () => {
+    let state = createInitialFactoryState()
+    state.files['main.py'] = 'robot.move_to(mine)\nrobot.mine(mine)\n'
+    state = runToCompletion(state, 'robot_1', { kind: 'move_to', targetFacilityId: 'mine_iron' })
+    state = runToCompletion(state, 'robot_1', { kind: 'mine', facilityId: 'mine_iron' })
+    state = markOnboardingEditorOpened(state)
+    expect(state.onboarding.step).toBe(2)
+    state = runToCompletion(state, 'robot_1', { kind: 'move_to', targetFacilityId: 'mine_iron' })
+    expect(state.onboarding.step).toBe(3)
+    const failed = beginRobotAction(state, 'robot_1', 2, { kind: 'mine', facilityId: 'missing' })
+    expect(failed.immediateResult?.ok).toBe(false)
+    expect(advanceFactory(failed.state, 1).state.onboarding.step).toBe(3)
+
+    state.deliveredTotal = 50
+    state.totalRevenue = 500
+    state.maxBulkDelivery = 3
+    state.onboarding.maxDeliveriesInSingleRun = 10
+    state = runToCompletion(state, 'robot_1', { kind: 'mine', facilityId: 'mine_iron' })
+    expect(state.onboarding.step).toBe(4)
     state = runToCompletion(state, 'robot_1', { kind: 'move_to', targetFacilityId: 'delivery_1' })
     state = runToCompletion(state, 'robot_1', { kind: 'deliver', facilityId: 'delivery_1' })
-    expect(state.onboarding.maxIngotDeliveriesInSingleRun).toBe(2)
-    expect(state.onboarding.status).toBe('completed')
-    expect(state.onboarding.learnedStepIds).toEqual(ALL_TUTORIAL_LESSONS.map(l => l.id))
+    expect(state.onboarding.step).toBe(5)
+    state.onboarding.step = 6
+    expect(recordChapter2Baseline(state).onboarding.step).toBe(7)
+  })
+
+  it('keeps the viewed lesson separate from actions, learned IDs and factory state across reload', () => {
+    const initial = markOnboardingEditorOpened(createInitialFactoryState())
+    initial.files['main.py'] = 'robot.move_to(mine)'
+    const preview = viewTutorialStep(initial, 18)
+    expect(isTutorialPreview(preview)).toBe(true)
+    expect(computeUiVisibility(preview).guidedLockActive).toBe(false)
+    expect(preview.onboarding.step).toBe(2)
+    expect(preview.onboarding.learnedStepIds).toEqual(['ch1_meet_lumina'])
+    expect(preview.facilities).toBe(initial.facilities)
+    expect(preview.money).toBe(initial.money)
+    expect(preview.files).toBe(initial.files)
+    expect(viewTutorialStep(preview, 20)).toBe(preview)
+    const paused = updateOnboardingStatus(preview, 'paused')
+    const saved: unknown = JSON.parse(serializeFactoryState(paused))
+    const resumed = updateOnboardingStatus(restoreFactoryState(saved)!, 'active')
+    expect(resumed.onboarding.viewStep).toBe(18)
+    expect(resumed.onboarding.step).toBe(2)
+    expect(resumed.files).toEqual(initial.files)
+    const active = viewTutorialStep(resumed, 2)
+    expect(computeUiVisibility(active).guidedLockActive).toBe(true)
+    active.onboarding.guidanceOff = true
+    expect(computeUiVisibility(active).guidedLockActive).toBe(false)
+    const advanced = runToCompletion(active, 'robot_1', { kind: 'move_to', targetFacilityId: 'mine_iron' })
+    expect(advanced.onboarding.step).toBe(3)
+    expect(advanced.onboarding.viewStep).toBeNull()
+    expect(advanced.onboarding.learnedStepIds).toEqual(['ch1_meet_lumina', 'ch1_move_robot'])
+    expect(restoreFactoryState(JSON.parse(serializeFactoryState(advanced)))!.onboarding.guidanceOff).toBe(true)
+  })
+
+  it.each([12, 19])('recovers a missing rate at comparison step %i without losing work', step => {
+    const state = createInitialFactoryState()
+    state.onboarding.step = step
+    if (step === 19) state.onboarding.soloRate = 120
+    state.onboarding.learnedStepIds = ALL_TUTORIAL_LESSONS.slice(0, step - 1).map(l => l.id)
+    state.files['main.py'] = '# saved work'
+    const raw: unknown = JSON.parse(serializeFactoryState(state))
+    const restored = restoreFactoryState(raw)!
+    expect(restored.onboarding.step).toBe(step - 1)
+    expect(restored.onboarding.learnedStepIds).toEqual(state.onboarding.learnedStepIds)
+    expect(restored.files).toEqual(state.files)
+    expect(advanceFactory(restored, 0.1).state.onboarding.step).toBe(step - 1)
+  })
+
+  it('cannot finish a team comparison with a missing solo measurement', () => {
+    const state = createInitialFactoryState()
+    state.onboarding.step = 19
+    state.onboarding.teamRate = 180
+    expect(confirmRoleEfficiency(state).onboarding.status).toBe('active')
+    const raw: unknown = JSON.parse(serializeFactoryState(state))
+    expect(restoreFactoryState(raw)?.onboarding).toMatchObject({ step: 11, teamRate: null })
+  })
+
+  it('defaults old and invalid bookmarks to the actual step and preserves completed free play', () => {
+    const initial = markOnboardingEditorOpened(createInitialFactoryState())
+    const saved: unknown = JSON.parse(serializeFactoryState(initial))
+    if (!saved || typeof saved !== 'object') throw new Error('Missing save')
+    const { step, learnedStepIds } = initial.onboarding
+    const legacy = { ...saved, onboarding: { step, learnedStepIds } }
+    expect(restoreFactoryState(legacy)?.onboarding).toMatchObject({ step: 2, viewStep: null, guidanceOff: false })
+    const invalid = { ...saved, onboarding: { step, learnedStepIds, viewStep: 999 } }
+    expect(restoreFactoryState(invalid)?.onboarding.viewStep).toBeNull()
+    const done = updateOnboardingStatus(initial, 'completed')
+    const review = viewTutorialStep(done, 1)
+    expect(review.onboarding.reviewOpen).toBe(true)
+    expect(viewTutorialStep(review, null).onboarding).toMatchObject({ status: 'completed', reviewOpen: false })
+    expect(review.onboarding.learnedStepIds).toEqual(done.onboarding.learnedStepIds)
   })
 
   it('persists Chapter 2 baseline, learned lessons, and step progress across reload', () => {
@@ -162,7 +292,40 @@ describe('Chapter 1 & Chapter 2 behavioral onboarding tutorial', () => {
     clearFactoryState()
   })
 
-  it('auto-triggers feature tutorials after Chapter 2 completion and unlocks progressive UI cleanly', () => {
+  it('keeps solo measurements and code, drops in-flight evidence and rejects stale or failed calls', () => {
+    clearFactoryState()
+    let state = createInitialFactoryState()
+    const code = ALL_TUTORIAL_LESSONS[10].codeExample!
+    state.files['main.py'] = code
+    state.onboarding.step = 12
+    state.onboarding.soloRate = 125
+    state = confirmRoleEfficiency(state)
+    state.money = 0
+    expect(purchaseRobot(state).state.onboarding.step).toBe(13)
+    state.money = 500
+    state = purchaseFacility(state, 'smelter', 10, 8).state
+    state = purchaseRobot(state).state
+    expect(state.onboarding.step).toBe(14)
+    expect(state.files['main.py']).toBe(code)
+    const role = { run: state.onboarding.roleRun.id, fn: 'collect', assigned: false, guard: null }
+    state = resetOnboardingRunCounter(state)
+    state = runToCompletion(state, 'robot_1', { kind: 'move_to', targetFacilityId: 'mine_iron' })
+    state = runToCompletion(state, 'robot_1', { kind: 'mine', facilityId: 'mine_iron', role })
+    expect(state.onboarding.roleRun.miner).toBe('')
+    state.onboarding.step = 18
+    state.onboarding.roleRun.overlap = true
+    state.onboarding.roleRun.lastDelivery = 42
+    expect(saveFactoryState(state)).toBe(true)
+    const loaded = loadFactoryState().state
+    expect(loaded.onboarding.step).toBe(18)
+    expect(loaded.onboarding.soloRate).toBe(125)
+    expect(loaded.onboarding.roleRun.overlap).toBe(false)
+    expect(loaded.onboarding.roleRun.lastDelivery).toBeNull()
+    expect(confirmRoleEfficiency(loaded).onboarding.step).toBe(18)
+    clearFactoryState()
+  })
+
+  it('auto-triggers feature tutorials after tutorial completion and unlocks progressive UI cleanly', () => {
     const base = createInitialFactoryState()
     // Chapter 1: no side panel
     expect(computeUiVisibility(base).showSidePanel).toBe(false)

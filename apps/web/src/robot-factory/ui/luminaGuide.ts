@@ -60,6 +60,17 @@ export const LUMINA_CHAPTER2_CLEAR_DIALOGUE: readonly GuideDialogueLine[] = [
     expression: 'smile',
   },
   {
+    text: '第3章は「ロボットの分業」です。精錬の間にもう1台が採掘できたら、どれくらい生産が増えるでしょう？',
+    expression: 'default',
+  },
+]
+
+export const LUMINA_CHAPTER3_CLEAR_DIALOGUE: readonly GuideDialogueLine[] = [
+  {
+    text: '第3章クリアです、工場長！2台がそれぞれの仕事を受け持ち、材料と空きを確かめて動けるようになりましたね。',
+    expression: 'smile',
+  },
+  {
     text: 'ここからはすべての設備と管理パネルが解放されます。自由に工場を発展させてください。',
     expression: 'default',
   },

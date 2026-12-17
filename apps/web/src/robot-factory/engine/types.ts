@@ -5,10 +5,18 @@ export type InventoryMap = Partial<Record<ItemId, number>>
 
 export type RobotStateKind = 'idle' | 'moving' | 'working' | 'waiting' | 'error'
 
-export type ActiveRobotAction =
+export type RoleTrace = Readonly<{
+  run: number
+  fn: string
+  assigned: boolean
+  guard: 'space' | 'ore' | null
+}>
+
+export type ActiveRobotAction = { role?: RoleTrace } & (
   | Readonly<{
       callId: number
       kind: 'move_to'
+      targetFacilityId: string | null
       waypoints: readonly { x: number; y: number }[]
       waypointIndex: number
       targetLabel: string
@@ -62,6 +70,7 @@ export type ActiveRobotAction =
       remainingSec: number
       totalSec: number
     }>
+)
 
 export type ProgramAssignment = Readonly<{
   file: string
@@ -204,6 +213,7 @@ export type CompletedRobotCall = Readonly<{
 
 /** Read-only JSON-serializable snapshot sent into Python Worker so scripts can inspect live factory state. */
 export type PythonFactorySnapshot = Readonly<{
+  tutorialRun?: number
   time: number
   money: number
   total_revenue: number

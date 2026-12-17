@@ -1,39 +1,92 @@
 import { useState } from 'react'
+import { ALL_TUTORIAL_LESSONS } from '../engine/chapter1Tutorial'
 import {
   FEATURE_TUTORIALS,
   ONBOARDING_STEPS,
   computeSteadyEfficiency,
   getActiveSmeltMicroStep,
-  isOnboardingStepComplete,
+  isTutorialPreview,
+  tutorialRequirement,
 } from '../engine/onboarding'
 import type { FeatureTutorialId } from '../engine/onboarding'
 import { computeMetrics } from '../engine/simulation'
 import type { FactoryState } from '../engine/types'
 import { LUMINA_CHARACTER, resolveLuminaPortrait } from './luminaGuide'
 
+type NavigationProps = {
+  state: FactoryState
+  onViewStep: (step: number | null) => void
+}
+
+export function TutorialIndex({ state, onViewStep }: NavigationProps) {
+  const ob = state.onboarding
+  const viewed = ob.viewStep ?? ob.step
+  const [chapter, setChapter] = useState(ALL_TUTORIAL_LESSONS[viewed - 1].chapter)
+  return (
+    <nav className="rf-tutorial-index" aria-label="章とSTEPの一覧">
+      <div className="rf-guide-actions" role="group" aria-label="章一覧">
+        {ALL_TUTORIAL_LESSONS.filter(l => l.chapterStep === 1).map(l => (
+          <button key={l.chapter} type="button" className="rf-btn rf-btn-xs"
+            aria-pressed={chapter === l.chapter} onClick={() => setChapter(l.chapter)}>
+            第{l.chapter}章
+          </button>
+        ))}
+      </div>
+      {ALL_TUTORIAL_LESSONS.filter(l => l.chapter === chapter).map(lesson => {
+        const done = ob.learnedStepIds.includes(lesson.id)
+        const current = viewed === lesson.step
+        const requires = tutorialRequirement(state, lesson.step)
+        return (
+          <button type="button" key={lesson.id} aria-current={current ? 'step' : undefined}
+            onClick={() => onViewStep(lesson.step)}>
+            <span>STEP {lesson.chapterStep} {lesson.title}</span>
+            <span>
+              {current && '閲覧中 · '}{requires && '閲覧のみ · '}
+              {done ? '✓ クリア済み' : '○ 未クリア'}
+            </span>
+          </button>
+        )
+      })}
+    </nav>
+  )
+}
+
 export function OnboardingGuide({
   state,
+  onViewStep,
+  onToggleGuidance,
   onApplyExample,
   onOpenEditor,
   onRecordCh2Baseline,
+  onConfirmRoles,
   onConfirmCh2Comparison,
   onPause,
   onSkip,
-}: {
-  state: FactoryState
+}: NavigationProps & {
+  onToggleGuidance: () => void
   onApplyExample: (code: string) => void
   onOpenEditor: () => void
+  onConfirmRoles: () => void
   onRecordCh2Baseline: () => void
   onConfirmCh2Comparison: () => void
   onPause: () => void
   onSkip: () => void
 }) {
   const [confirmApply, setConfirmApply] = useState(false)
-  const currentStep = ONBOARDING_STEPS.find(s => s.step === state.onboarding.step) ?? ONBOARDING_STEPS[0]
-  const isChapter2 = currentStep.step >= 6
-  const chapterSteps = ONBOARDING_STEPS.filter(s => (isChapter2 ? s.step >= 6 : s.step <= 5))
-  const chapterStepNum = isChapter2 ? currentStep.step - 5 : currentStep.step
-  const smeltMicro = currentStep.step === 10 ? getActiveSmeltMicroStep(state) : null
+  const [indexOpen, setIndexOpen] = useState(false)
+  const ob = state.onboarding
+  const currentStep = ONBOARDING_STEPS[(ob.viewStep ?? ob.step) - 1]
+  const lesson = ALL_TUTORIAL_LESSONS[currentStep.step - 1]
+  const { chapter, chapterStep } = lesson
+  const chapterSteps = ALL_TUTORIAL_LESSONS.filter(s => s.chapter === chapter)
+  const preview = isTutorialPreview(state)
+  const requirement = tutorialRequirement(state, currentStep.step)
+  const select = (step: number | null) => {
+    setIndexOpen(false)
+    onViewStep(step)
+  }
+  const { soloRate, teamRate, roleRun } = state.onboarding
+  const smeltMicro = !preview && currentStep.step === 10 ? getActiveSmeltMicroStep(state) : null
 
   const liveMetrics = computeMetrics(state)
   const liveSteady = computeSteadyEfficiency(state.recentDeliveries)
@@ -54,9 +107,10 @@ export function OnboardingGuide({
           />
           <div className="rf-guide-text">
             <div className="rf-guide-meta">
-              <span className="rf-guide-step-pill">
-                第{isChapter2 ? 2 : 1}章 STEP {chapterStepNum} / {chapterSteps.length}
-              </span>
+              <button type="button" className="rf-guide-step-pill" aria-expanded={indexOpen}
+                aria-label="章・STEP一覧" onClick={() => setIndexOpen(!indexOpen)}>
+                第{chapter}章 STEP {chapterStep} / {chapterSteps.length} 一覧 ▾
+              </button>
               <span className="rf-guide-topic">{smeltMicro ? smeltMicro.label : currentStep.topic}</span>
               <strong>{LUMINA_CHARACTER.name}：{currentStep.title}</strong>
             </div>
@@ -65,29 +119,45 @@ export function OnboardingGuide({
         </div>
 
         <div className="rf-guide-actions">
-          <div className="rf-guide-dots" aria-label="進行状況">
-            {chapterSteps.map((s, idx) => {
-              const done = s.step < currentStep.step || isOnboardingStepComplete(state, s.step)
-              return (
-                <span
-                  key={s.step}
-                  className="rf-guide-dot"
-                  data-done={done || undefined}
-                  data-current={s.step === currentStep.step || undefined}
-                >
-                  {done ? '✓' : idx + 1}
-                </span>
-              )
-            })}
-          </div>
-          <button type="button" className="rf-btn rf-btn-xs" onClick={onPause}>一時中断</button>
-          <button type="button" className="rf-btn rf-btn-xs" onClick={onSkip}>スキップ</button>
+          <button type="button" className="rf-btn rf-btn-xs" disabled={currentStep.step === 1}
+            onClick={() => select(currentStep.step - 1)}>前へ</button>
+          <button type="button" className="rf-btn rf-btn-xs" disabled={currentStep.step === ONBOARDING_STEPS.length}
+            onClick={() => select(currentStep.step + 1)}>次へ</button>
+          {ob.status === 'active' ? (
+            <>
+              {!preview && (
+                <button type="button" className="rf-btn rf-btn-xs" aria-pressed={!ob.guidanceOff}
+                  onClick={onToggleGuidance}>{ob.guidanceOff ? '誘導を戻す' : '誘導を解除'}</button>
+              )}
+              <button type="button" className="rf-btn rf-btn-xs" onClick={onPause}>一時中断</button>
+              <button type="button" className="rf-btn rf-btn-xs" onClick={onSkip}>スキップ</button>
+            </>
+          ) : (
+            <button type="button" className="rf-btn rf-btn-xs" onClick={() => select(null)}>閲覧を閉じる</button>
+          )}
         </div>
       </div>
 
-      {/* Single focused action aid for the current step only */}
+      {indexOpen && <TutorialIndex state={state} onViewStep={select} />}
       <div className="rf-guide-action-strip">
-        {currentStep.step === 1 ? (
+        {preview ? (
+          <div className="rf-guide-hint-row">
+            <strong>{ob.learnedStepIds.includes(lesson.id) ? '✓ クリア済み' : '○ 未クリア'} · 閲覧のみ</strong>
+            {requirement && <span>{requirement}</span>}
+            <span>{lesson.usage}</span>
+            {lesson.codeExample && (
+              <details className="rf-guide-spoiler-inline">
+                <summary>コード例を見る</summary>
+                <div className="rf-guide-spoiler-body"><pre>{lesson.codeExample}</pre></div>
+              </details>
+            )}
+            {ob.status === 'active' && ob.viewStep !== null && (
+              <button type="button" className="rf-btn rf-btn-xs rf-btn-primary" onClick={() => select(null)}>
+                進行中のSTEPに戻る
+              </button>
+            )}
+          </div>
+        ) : currentStep.step === 1 ? (
           <div className="rf-guide-finish-row">
             <span>{currentStep.hint}</span>
             <button
@@ -133,6 +203,21 @@ export function OnboardingGuide({
               onClick={onConfirmCh2Comparison}
             >
               確認して次へ
+            </button>
+          </div>
+        ) : currentStep.step === 12 || currentStep.step === 19 ? (
+          <div className="rf-guide-finish-row">
+            <span>
+              1台 <strong>{soloRate ?? '—'} Cr/分</strong>
+              {currentStep.step === 19 && teamRate !== null && (
+                <> → 分業 <strong>{teamRate} Cr/分</strong>
+                  {soloRate !== null && soloRate > 0 && `（${teamRate >= soloRate ? '+' : ''}${Math.round((teamRate / soloRate - 1) * 100)}%）`}
+                </>
+              )}
+            </span>
+            <span>{currentStep.hint}</span>
+            <button type="button" className="rf-btn rf-btn-primary" onClick={onConfirmRoles}>
+              {currentStep.step === 12 ? '1台の効率を記録して次へ' : '比較を終えて第3章をクリア'}
             </button>
           </div>
         ) : smeltMicro ? (
@@ -204,6 +289,9 @@ export function OnboardingGuide({
           <div className="rf-guide-hint-row">
             <span className="rf-guide-label">ヒント:</span>
             <span>{currentStep.hint}</span>
+            {currentStep.step === 18 && (
+              <span>空き確認後の搬入 {roleRun.supplied ? '✓' : '未完了'} ／ 材料確認後の納品 {roleRun.delivered ? 1 : 0} / 2</span>
+            )}
             {currentStep.exampleCode && (
               <details className="rf-guide-spoiler-inline">
                 <summary>コード例を見る</summary>

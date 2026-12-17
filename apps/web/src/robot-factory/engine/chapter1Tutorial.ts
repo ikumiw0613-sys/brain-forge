@@ -13,13 +13,13 @@ export type Chapter2LessonId =
   | 'ch2_make_ingot'
   | 'ch2_automate_smelting'
 
-export type TutorialLessonId = Chapter1LessonId | Chapter2LessonId
+export type TutorialLessonId = Chapter1LessonId | Chapter2LessonId | (typeof roleLessons)[number][0]
 
 export type TutorialLesson = Readonly<{
   id: TutorialLessonId
-  chapter: 1 | 2
+  chapter: 1 | 2 | 3
   chapterStep: number
-  step: number // 1..11 global progression
+  step: number // 1..19 global progression
   title: string
   topic: string
   summary: string
@@ -184,9 +184,115 @@ export const CHAPTER2_LESSONS: readonly TutorialLesson[] = [
   },
 ] as const
 
+const supply = `def supply(robot, factory):
+    iron_mine = factory.mines[0]
+    smelter = factory.smelters[0]
+    robot.move_to(iron_mine)
+    for _ in range(3):
+        robot.mine(iron_mine)
+    robot.move_to(smelter)
+    robot.put(smelter, count=3)`
+
+const refine = `def refine(robot, factory):
+    smelter = factory.smelters[0]
+    delivery = factory.deliveries[0]
+    robot.move_to(smelter)
+    for _ in range(3):
+        robot.start(smelter)
+        robot.wait(smelter)
+        robot.take(smelter, count=1)
+    robot.move_to(delivery)
+    robot.deliver(delivery)`
+
+const setup = `def setup(factory):
+    factory.assign(factory.robots[0], supply)
+    factory.assign(factory.robots[1], refine)`
+
+const parallel = `def supply(robot, factory):
+    iron_mine = factory.mines[0]
+    smelter = factory.smelters[0]
+    while True:
+        robot.move_to(iron_mine)
+        for _ in range(3):
+            robot.mine(iron_mine)
+        robot.move_to(smelter)
+        robot.put(smelter, count=3)
+
+def refine(robot, factory):
+    smelter = factory.smelters[0]
+    delivery = factory.deliveries[0]
+    while True:
+        robot.move_to(smelter)
+        for _ in range(3):
+            robot.start(smelter)
+            robot.wait(smelter)
+            robot.take(smelter, count=1)
+        robot.move_to(delivery)
+        robot.deliver(delivery)
+
+${setup}`
+
+const guarded = `def supply(robot, factory):
+    iron_mine = factory.mines[0]
+    smelter = factory.smelters[0]
+    while True:
+        robot.move_to(iron_mine)
+        for _ in range(3):
+            robot.mine(iron_mine)
+        robot.move_to(smelter)
+        for _ in range(3):
+            while True:
+                if not smelter.is_full():
+                    robot.put(smelter, count=1)
+                    break
+                robot.wait(0.5)
+
+def refine(robot, factory):
+    smelter = factory.smelters[0]
+    delivery = factory.deliveries[0]
+    while True:
+        robot.move_to(smelter)
+        for _ in range(3):
+            while True:
+                if smelter.input_count("iron_ore") > 0:
+                    robot.start(smelter)
+                    robot.wait(smelter)
+                    robot.take(smelter, count=1)
+                    break
+                robot.wait(0.5)
+        robot.move_to(delivery)
+        robot.deliver(delivery)
+
+${setup}`
+
+const roleLessons = [
+  ['ch3_limit', '1台の限界', 'ロボットの分業', '精錬を待つ間、採掘が止まっていますね。今の売上を記録して、作業を2台に分けましょう。', '第2章の最後の2回の鉄インゴット納品から、1分あたりの売上を求めます。', null],
+  ['ch3_buy', '仲間を増やす', '2台目の購入', 'ショップの「ロボットを購入」で、精錬を担当する仲間を迎えましょう。', '資金が足りなければ、第2章のコードを動かして納品を続けましょう。', null],
+  ['ch3_supply', '採掘と搬入をまとめる', 'def と引数', '第2章の while True をいったん外し、採掘から搬入までを def で囲みましょう。', 'def は処理に名前を付けます。引数 robot は作業するロボット、factory は工場です。factory.mines[0] と factory.smelters[0] は先頭の鉱山と精錬所。最後に supply(robot, factory) で1回呼びます。', `${supply}
+
+supply(robot, factory)`],
+  ['ch3_refine', '精錬と納品をまとめる', '別の関数を呼ぶ', '次は精錬から納品までを別の関数にしましょう。先ほど入れた鉱石を使えます。', 'supply の定義は残し、最後の呼び出しを refine(robot, factory) に替えます。factory.deliveries[0] は納品所です。材料が空なら先に supply を呼びましょう。', `${supply}
+
+${refine}
+
+refine(robot, factory)`],
+  ['ch3_assign', '役割を渡す', 'factory.assign()', '2つの関数をそれぞれ繰り返しにして、別々のロボットに渡しましょう。', '直接の呼び出しを消し、実行時に呼ばれる setup(factory) を追加します。factory.robots[0] は1台目、[1] は2台目。assign の第2引数には、関数名を括弧なしで渡します。', parallel],
+  ['ch3_parallel', '2台を同時に動かす', '並列稼働', '2台の動きを見てください。採掘担当が搬入し、精錬担当がインゴットを納品できるでしょうか？', 'そのまま稼働させましょう。停止中なら実行してください。材料より先に精錬担当が着くと、起動に失敗することがあります。', parallel],
+  ['ch3_guard', '材料と空きを確かめる', 'if と設備の状態', '材料がない時や満杯の時は、少し待ってからもう一度確認しましょう。', 'if は条件が成り立つ時だけ字下げした行を実行します。not is_full() なら空きあり、input_count("iron_ore") > 0 なら材料あり。成功後は break で内側の繰り返しを抜けます。変更して再実行しましょう。', guarded],
+  ['ch3_compare', '分業の効果を調べる', '売上効率の比較', '1台の時と、2台で分業した時の売上を比べましょう。どちらのロボットが長く待っていますか？', '鉄インゴットの連続する納品間隔と売上で比較します。伸びが小さい時は、運ぶ個数と待機時間を見直してみましょう。', guarded],
+] as const
+
+export const CHAPTER3_LESSONS: readonly TutorialLesson[] = roleLessons.map(
+  ([id, title, topic, luminaLine, usage, codeExample], i) => ({
+    id, chapter: 3, chapterStep: i + 1, step: 12 + i, title, topic, summary: luminaLine,
+    usage, luminaLine, codeExample, availableVariables: ['robot', 'factory'],
+  }),
+)
+
 export const ALL_TUTORIAL_LESSONS: readonly TutorialLesson[] = [
   ...CHAPTER1_LESSONS,
   ...CHAPTER2_LESSONS,
+  ...CHAPTER3_LESSONS,
 ]
 
 export const CHAPTER1_LESSON_BY_STEP: Readonly<Record<number, TutorialLesson>> = Object.fromEntries(
@@ -228,7 +334,7 @@ export const CHAPTER2_SMELT_MICRO_STEPS: readonly SmeltMicroStep[] = [
     label: '4/6 加工完了を待つ',
     luminaLine: '工場長、精錬には時間がかかります。加工が終わるまでロボットを待機させましょう。',
     codePrompt: 'robot.wait(smelter)',
-    hint: 'robot.wait(smelter) で精錬所の加工が終わるまで待機します（秒数指定の robot.wait(3) も使えます）。',
+    hint: '精錬が終わっていたら、鉱石を補充して robot.start(smelter) と robot.wait(smelter) を続けて実行しましょう。',
   },
   {
     subStep: 5,

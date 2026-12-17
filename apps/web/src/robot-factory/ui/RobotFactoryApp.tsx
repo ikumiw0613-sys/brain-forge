@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { frameId } from '../../game/workspace/WindowFrame'
 import { isWebGLAvailable } from '../../features/factory3d/adapters/webglSupport'
 import { FACILITY_CATALOG, SPEED_OPTIONS } from '../engine/config'
-import { FEATURE_TUTORIALS, ONBOARDING_STEPS, computeUiVisibility } from '../engine/onboarding'
+import { FEATURE_TUTORIALS, ONBOARDING_STEPS, computeUiVisibility, isTutorialPreview } from '../engine/onboarding'
 import { computeMetrics } from '../engine/simulation'
 import type { RobotPythonRuntime, RobotRuntimeCallbacks } from '../python/robotPythonRuntime'
 import { RobotFactory2DFallback } from '../scene3d/RobotFactory2DFallback'
@@ -11,7 +11,7 @@ import { CodeWorkspace } from './CodeWorkspace'
 import type { ExternalCodeEdits } from './CodeWorkspace'
 import { FacilityGroupsPanel } from './FacilityGroupsPanel'
 import { GuideDialogue } from './GuideDialogue'
-import { LUMINA_CHAPTER2_CLEAR_DIALOGUE, LUMINA_CHAPTER2_START_DIALOGUE, LUMINA_INTRO_DIALOGUE } from './luminaGuide'
+import { LUMINA_CHAPTER2_CLEAR_DIALOGUE, LUMINA_CHAPTER2_START_DIALOGUE, LUMINA_CHAPTER3_CLEAR_DIALOGUE, LUMINA_INTRO_DIALOGUE } from './luminaGuide'
 import { FeatureTutorialBanner, OnboardingGuide } from './OnboardingGuide'
 import { RobotCodeWindow, robotCodeWindowId } from './RobotCodeWindow'
 import { SidePanels } from './SidePanels'
@@ -62,7 +62,7 @@ export function RobotFactoryApp({
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null)
   const [confirmReset, setConfirmReset] = useState(false)
   const [showChapter2StartDialogue, setShowChapter2StartDialogue] = useState(false)
-  const [showChapter2ClearDialogue, setShowChapter2ClearDialogue] = useState(false)
+  const [showClearDialogue, setShowClearDialogue] = useState(false)
   const [dismissedEventKey, setDismissedEventKey] = useState<string | null>(null)
   const prevOnboardingStatus = useRef(onboardingStatus)
   const prevOnboardingStep = useRef(onboardingStep)
@@ -96,10 +96,10 @@ export function RobotFactoryApp({
       : (visibility.visibleTabs.values().next().value ?? 'robots')
   const sidePanelOpen = sidePanel.open && !groupsOpen
   const showSidePanelHost = visibility.showSidePanel || (sidePanelOpen && sidePanel.tab === 'api')
-  const activeStepSpec = game.state.onboarding.status === 'active'
+  const activeStepSpec = visibility.guidedLockActive
     ? ONBOARDING_STEPS.find(s => s.step === game.state.onboarding.step) ?? null
     : null
-  const activeFeatureSpec = game.state.onboarding.status !== 'active' && game.state.onboarding.activeFeatureTutorial
+  const activeFeatureSpec = !game.state.onboarding.reviewOpen && game.state.onboarding.status !== 'active' && game.state.onboarding.activeFeatureTutorial
     ? FEATURE_TUTORIALS.find(t => t.id === game.state.onboarding.activeFeatureTutorial) ?? null
     : null
   const highlightUi = activeStepSpec?.highlightUi ?? activeFeatureSpec?.highlightUi ?? []
@@ -119,11 +119,18 @@ export function RobotFactoryApp({
     if (onboardingStatus === 'active' && prevOnboardingStep.current === 5 && onboardingStep === 6) {
       setShowChapter2StartDialogue(true)
     }
-    if (onboardingStatus === 'active' && prevOnboardingStep.current !== 9 && onboardingStep === 9) {
+    if (onboardingStatus === 'active' && prevOnboardingStep.current !== onboardingStep && [9, 13].includes(onboardingStep)) {
       setSidePanel({ tab: 'shop', open: true })
     }
+    if (prevOnboardingStep.current === 13 && onboardingStep === 14) {
+      setSidePanel(current => ({ ...current, open: false }))
+      setEditorOpen(true)
+    }
+    if (onboardingStatus === 'active' && prevOnboardingStep.current === 11 && onboardingStep === 12) {
+      setShowClearDialogue(true)
+    }
     if (prevOnboardingStatus.current === 'active' && onboardingStatus === 'completed') {
-      setShowChapter2ClearDialogue(true)
+      setShowClearDialogue(true)
     }
     prevOnboardingStatus.current = onboardingStatus
     prevOnboardingStep.current = onboardingStep
@@ -243,7 +250,7 @@ export function RobotFactoryApp({
 
           {game.state.onboarding.status === 'paused' && (
             <button type="button" className="rf-btn rf-btn-primary" onClick={game.resumeOnboarding}>
-              🎓 チュートリアル再開 (STEP {game.state.onboarding.step}/{ONBOARDING_STEPS.length})
+              🎓 チュートリアル再開 (STEP {game.state.onboarding.viewStep ?? onboardingStep}/{ONBOARDING_STEPS.length})
             </button>
           )}
 
@@ -284,7 +291,7 @@ export function RobotFactoryApp({
                       setExternalCodeEdits(undefined)
                       setEditorRevision(revision => revision + 1)
                       setShowChapter2StartDialogue(false)
-                      setShowChapter2ClearDialogue(false)
+                      setShowClearDialogue(false)
                       setSelection({ kind: 'robot', id: 'robot_1' })
                       setPlacement({ mode: 'none' })
                       setGroupsOpen(false)
@@ -323,11 +330,15 @@ export function RobotFactoryApp({
       )}
 
       {/* Interactive Conversational Onboarding Guide (when active) or Feature-Unlock Tutorial */}
-      {game.state.onboarding.status === 'active' ? (
+      {onboardingStatus === 'active' || game.state.onboarding.reviewOpen ? (
         <OnboardingGuide
+          key={game.state.onboarding.viewStep ?? onboardingStep}
+          onViewStep={game.viewStep}
+          onToggleGuidance={game.toggleGuidance}
           state={game.state}
           onApplyExample={handleApplyTutorialExample}
           onOpenEditor={handleOpenTutorialEditor}
+          onConfirmRoles={game.confirmRoles}
           onRecordCh2Baseline={game.recordCh2Baseline}
           onConfirmCh2Comparison={game.confirmCh2Comparison}
           onPause={game.pauseOnboarding}
@@ -445,6 +456,7 @@ export function RobotFactoryApp({
             onStartRobots={game.startRobots}
             onStopRobots={game.stopRobots}
             onCaptureBaseline={game.captureBaseline}
+            onViewStep={game.viewStep}
             onResumeOnboarding={game.resumeOnboarding}
             onRestartOnboarding={game.restartOnboarding}
             onOpenFeatureGuide={game.openFeatureGuide}
@@ -473,7 +485,7 @@ export function RobotFactoryApp({
 
       <GuideDialogue
         lines={LUMINA_INTRO_DIALOGUE}
-        open={game.state.onboarding.status === 'active' && game.state.onboarding.step === 1 && !game.state.onboarding.introDialogueDone}
+        open={!isTutorialPreview(game.state) && onboardingStep === 1 && !game.state.onboarding.introDialogueDone}
         onComplete={game.completeIntroDialogue}
       />
       <GuideDialogue
@@ -482,9 +494,9 @@ export function RobotFactoryApp({
         onComplete={() => setShowChapter2StartDialogue(false)}
       />
       <GuideDialogue
-        lines={LUMINA_CHAPTER2_CLEAR_DIALOGUE}
-        open={showChapter2ClearDialogue}
-        onComplete={() => setShowChapter2ClearDialogue(false)}
+        lines={onboardingStatus === 'completed' ? LUMINA_CHAPTER3_CLEAR_DIALOGUE : LUMINA_CHAPTER2_CLEAR_DIALOGUE}
+        open={showClearDialogue}
+        onComplete={() => setShowClearDialogue(false)}
       />
     </div>
   )
